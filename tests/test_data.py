@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from speedlimit.data import segment
+from gwsl.data import segment
 
 
 def test_segment_starts_at_or_before_the_requested_time():
