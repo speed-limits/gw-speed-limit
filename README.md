@@ -15,8 +15,3 @@ which is built by [`lvk-catalogue`](https://github.com/speed-limits/lvk-catalogu
 git clone https://github.com/speed-limits/gw-speed-limit && cd gw-speed-limit
 uv sync
 ```
-
-## Documentation
-
-The documentation is built with MkDocs (`uv run --group docs mkdocs serve`) and goes through the code in the same order
-as the optimisations are added.
