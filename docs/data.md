@@ -14,7 +14,7 @@ The files for one event are downloaded with `load_event`, which takes either the
 event:
 
 ```python
-from speedlimit.data import load_event
+from gwsl.data import load_event
 
 event = load_event("GW150914")
 event.detectors          # ['H1', 'L1']
@@ -26,7 +26,7 @@ f, psd = event.psd["H1"]
 Only the strain, the PSDs and the two metadata files are downloaded (about 6 MB for GW150914), and they are cached
 locally by `huggingface_hub`, such that a second call does not download anything. The dataset is private for now, so
 a Hugging Face token with read access to it is needed (`hf auth login`). The revision of the dataset is fixed by
-`speedlimit.data.REVISION`, which means that a given version of this code always reads the same data.
+`gwsl.data.REVISION`, which means that a given version of this code always reads the same data.
 
 ## The analysis segment in the frequency domain
 
@@ -34,7 +34,7 @@ The likelihood works with the Fourier transform of a short segment of data aroun
 the same frequencies. This is computed by `frequency_domain`:
 
 ```python
-from speedlimit.data import frequency_domain
+from gwsl.data import frequency_domain
 
 fd = frequency_domain(event)
 fd.f            # 3505 frequencies between 20 and 896 Hz, spaced by 0.25 Hz

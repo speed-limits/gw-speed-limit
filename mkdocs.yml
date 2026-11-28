@@ -26,4 +26,4 @@ nav:
   - Introduction: index.md
   - The data: data.md
   - Reference:
-      - speedlimit.data: reference/data.md
+      - gwsl.data: reference/data.md
