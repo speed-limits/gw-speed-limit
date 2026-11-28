@@ -1,7 +1,7 @@
 [project]
 name = "gw-speed-limit"
 version = "0.1.0"
-description = "GPU gravitational-wave parameter estimation, built up one optimisation at a time"
+description = "Rapid parameter estimation for gravitational-wave signals"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 dependencies = [

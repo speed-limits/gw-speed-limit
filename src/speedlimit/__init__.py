@@ -1,3 +1,3 @@
-"""GPU gravitational-wave parameter estimation, built up one optimisation at a time."""
+"""Rapid parameter estimation for gravitational-wave signals."""
 
 __version__ = "0.1.0"
