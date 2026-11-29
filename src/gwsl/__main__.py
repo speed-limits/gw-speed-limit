@@ -1,5 +1,7 @@
 """The command line: ``gwsl run GW150914 --seeds 1 2 3 --out results``."""
 import argparse
+import shlex
+import sys
 
 from .data import REVISION
 from .run import RUNG, analyse, save
@@ -24,6 +26,7 @@ def main(argv=None):
         for seed in args.seeds:
             result, info = analyse(event, seed, args.revision, log=lambda m: print(m, flush=True), n_live=args.n_live,
                                    n_delete=args.n_delete, n_inner_per_dim=args.n_inner_per_dim)
+            info["command"] = shlex.join(["gwsl", *(sys.argv[1:] if argv is None else argv)])
             path = save(result, info, args.out)
             print(f"{info['event']} seed {seed}: ln Z = {result.log_evidence:.2f} +/- {result.log_evidence_error:.2f}, "
                   f"{result.n_iterations} iterations, {result.time_sampling:.0f} s sampling -> {path}", flush=True)

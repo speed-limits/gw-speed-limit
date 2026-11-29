@@ -9,7 +9,7 @@ from gwsl.sampler import Result
 def test_save_writes_the_summary_and_samples_in_the_folder_of_the_run(tmp_path):
     samples = {"M_c": np.array([30.0, 31.0]), "q": np.array([0.8, 0.9])}
     settings = {"n_live": 2, "n_delete": 1, "n_inner_per_dim": 1, "seed": 3, "stop": -3.0}
-    result = Result(samples, np.array([0.25, 0.75]), 261.7, 0.1, 5, 12.0, 1.5, settings)
+    result = Result(samples, np.array([0.25, 0.75]), 261.7, 0.1, 5, 12.0, 1.5, settings, log_likelihood=np.array([1.0, 2.0]))
     info = {"event": "GW150914_095045", "waveform": "IMRPhenomD", "rung": "rung1", "hardware": {"label": "rtx-4500-ada"}}
     path = save(result, info, tmp_path)
     expected = tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung1" / "rtx-4500-ada" / "seed3"
@@ -18,6 +18,7 @@ def test_save_writes_the_summary_and_samples_in_the_folder_of_the_run(tmp_path):
     assert summary["log_evidence"] == 261.7 and summary["settings"]["seed"] == 3 and summary["ess"] == 1 / 0.625
     with np.load(path / "samples.npz") as z:
         assert np.array_equal(z["weights"], result.weights) and np.array_equal(z["M_c"], samples["M_c"])
+        assert np.array_equal(z["log_likelihood"], [1.0, 2.0]) and "log_prior" not in z
 
 
 def write_event(folder):
@@ -35,8 +36,9 @@ def test_events_are_read_from_local_folders_and_passed_through_as_they_are(tmp_p
     write_event(tmp_path / "event")
     event, source = get_event(tmp_path / "event")
     assert event.name == "GW000000_000000" and event.detectors == ["H1"]
-    assert event.strain["H1"][1:] == (100.0, 16.0) and source == {"data": str((tmp_path / "event").resolve())}
-    assert get_event(event) == (event, {"data": "in memory"})
+    assert event.strain["H1"][1:] == (100.0, 16.0) and source["source"] == str((tmp_path / "event").resolve())
+    assert sorted(source["sha256"]) == ["psd/H1.txt", "strain/H1.npz"]
+    assert get_event(event) == (event, {"source": "in memory"})
 
 
 def test_hardware_labels_are_short_and_readable():

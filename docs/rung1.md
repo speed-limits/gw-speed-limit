@@ -25,9 +25,22 @@ save(result, info, "results")
 ```
 
 Each run is saved as two files. `result.json` holds the evidence and its error, the number of iterations, the
-effective sample size, the times, the settings of the sampler, and what was run (the event, waveform, rung, where the
-data came from, version and commit of the code, and the hardware). `samples.npz` holds the dead points, in the sampled
-coordinates and in the physical parameters, together with their posterior weights.
+effective sample size, the times and the settings of the sampler, together with everything needed to say exactly what
+was run:
+
+- the event, waveform and rung, and the command line;
+- where the data came from (the dataset, its revision and the commit it points to, or a local folder), with the
+  sha256 of every strain and PSD file;
+- the analysis settings (the segment, the band, the roll-off of the window and the reference frequency) and the ranges
+  of the prior;
+- the version and commit of the code, the versions of Python and of the packages it uses, the sha256 of `uv.lock` and
+  `XLA_FLAGS`;
+- the hardware, and when the run started and finished.
+
+`samples.npz` holds the dead points, in the sampled coordinates and in the physical parameters, together with their
+posterior weights, log likelihoods, log prior densities and the likelihood thresholds at which they were drawn, as well
+as the log evidence for each draw of the prior volumes. This is everything needed to redo the nested sampling
+weights, or to reweight the posterior to a different likelihood, without running the sampler again.
 
 Since the aim is to compare the same analysis on different hardware, the hardware is part of both the record and the
 folder. `result.json` holds the platform (CPU or GPU), the name of the chip, the number of CPU threads available and the
