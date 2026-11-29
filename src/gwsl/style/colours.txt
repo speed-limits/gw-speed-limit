@@ -6,3 +6,4 @@ comparison2: #6a3d9a   # a third
 reference:   #808080   # published reference posteriors (the LVK), drawn filled in grey
 data:        #6baed6   # strain
 truth:       #000000   # truth or reference values, dashed
+comparison3: #08519c   # a fourth

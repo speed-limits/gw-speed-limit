@@ -9,6 +9,7 @@ from gwsl.sampler import Result
 
 def write_run(root, seed, chip, label, rng):
     samples = {k: rng.normal(size=500) for k in PARAMETERS}
+    samples["M_c"] += 30
     settings = {"n_live": 100, "n_delete": 10, "n_inner_per_dim": 1, "seed": seed, "stop": -3.0}
     result = Result(samples, np.full(500, 1 / 500), 261.7 + 0.1 * seed, 0.1, 50, 100.0 * seed, 2.0, settings)
     analysis = {"detectors": ["H1", "L1"], "trigger_time": 1126259462.391, "duration": 4.0,
@@ -28,9 +29,9 @@ def test_the_cards_put_every_run_of_a_setup_together(tmp_path):
     write_run(tmp_path, 1, "NVIDIA A100-SXM4-80GB", "a100-sxm4-80gb", rng)
     build(tmp_path, "speed-limits/test", log=lambda m: None)
     card = (tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung1" / "README.md").read_text()
-    assert card.count("| NVIDIA ") == 3 and "[2](rtx-4500-ada/seed2)" in card and "[1](a100-sxm4-80gb/seed1)" in card
-    assert (tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung1" / "plots" / "runs.png").exists()
-    assert (tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung1" / "plots" / "posterior.png").exists()
+    assert "3 runs on 2 kinds of hardware" in card and "[card.pdf](card.pdf)" in card
+    assert (tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung1" / "card.pdf").exists()
+    assert (tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung1" / "card.png").exists()
     assert "[rung 1](IMRPhenomD/rung1)" in (tmp_path / "GW150914_095045" / "README.md").read_text()
     with open(tmp_path / "runs.csv") as f:
         rows = list(csv.DictReader(f))
