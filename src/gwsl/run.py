@@ -1,0 +1,89 @@
+"""Running the analysis of an event, and saving the result.
+
+An analysis is fully set by the name of the event, the revision of the dataset, the rung and the settings of the
+sampler: everything else (the data, the PSDs, the band, the prior) comes from the LVK analysis of the event. At present
+there is a single rung, IMRPhenomD with the uncompressed likelihood.
+"""
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import jax
+import numpy as np
+
+from . import __version__
+from .data import DATASET, REVISION, frequency_domain, load_event
+from .detectors import sidereal_time
+from .likelihood import phase_marginalised_likelihood
+from .prior import Prior, lvk_bounds
+from .sampler import nested_sampling
+
+WAVEFORM = "IMRPhenomD"
+RUNG = "rung1"
+
+
+def setup(name, revision=REVISION):
+    """Load an event and build its likelihood and prior.
+
+    Returns:
+        The event (a ``gwsl.data.Event``), the log likelihood and the prior (a ``gwsl.prior.Prior``).
+    """
+    event = load_event(name, revision)
+    s = event.settings
+    log_likelihood = phase_marginalised_likelihood(frequency_domain(event), event.detectors, s["trigger_time"], s["f_ref"])
+    prior = Prior(lvk_bounds(event.priors, s["trigger_time"]), event.detectors, sidereal_time(s["trigger_time"]))
+    return event, log_likelihood, prior
+
+
+def analyse(name, seed=1, revision=REVISION, log=print, **settings):
+    """Analyse an event.
+
+    Args:
+        name: the name of the event, short (``GW150914``) or full (``GW150914_095045``).
+        seed: the random seed of the sampler.
+        revision: the revision of the dataset.
+        log: a function to report progress, or None.
+        **settings: settings of the sampler, which override the defaults of ``gwsl.sampler.nested_sampling``.
+
+    Returns:
+        The ``gwsl.sampler.Result``, and a dictionary that records what was run: the event, waveform, rung,
+        dataset revision, version of the code, device, and the time taken to load the data and build the likelihood.
+    """
+    t0 = time.perf_counter()
+    event, log_likelihood, prior = setup(name, revision)
+    time_setup = time.perf_counter() - t0
+    result = nested_sampling(log_likelihood, prior, seed=seed, log=log, **settings)
+    info = {"event": event.name, "waveform": WAVEFORM, "rung": RUNG, "dataset": DATASET, "revision": revision,
+            "version": __version__, "commit": _commit(), "device": str(jax.devices()[0]), "time_setup": time_setup}
+    return result, info
+
+
+def folder(out, event, seed, waveform=WAVEFORM, rung=RUNG):
+    """The folder of one run: ``<out>/<event>/<waveform>/<rung>/seed<seed>``."""
+    return Path(out) / event / waveform / rung / f"seed{seed}"
+
+
+def save(result, info, out):
+    """Write ``result.json`` (the evidence, timings, settings and ``info``) and ``samples.npz`` (the dead points and
+    their posterior weights) to the folder of the run under ``out``, and return the folder."""
+    path = folder(out, info["event"], result.settings["seed"], info["waveform"], info["rung"])
+    path.mkdir(parents=True, exist_ok=True)
+    summary = {**info, "log_evidence": result.log_evidence, "log_evidence_error": result.log_evidence_error,
+               "n_iterations": result.n_iterations, "ess": float(result.ess), "time_sampling": result.time_sampling,
+               "time_compile": result.time_compile, "settings": result.settings}
+    (path / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
+    np.savez(path / "samples.npz", weights=result.weights, **result.samples)
+    return path
+
+
+def _commit():
+    """The git commit of the code, with ``-dirty`` if it has uncommitted changes, or None outside a checkout."""
+    root = Path(__file__).resolve().parent
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=root, capture_output=True,
+                               text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return commit.strip() + ("-dirty" if dirty.strip() else "")
