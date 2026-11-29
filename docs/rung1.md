@@ -5,13 +5,13 @@ and gives the result for GW150914. This is the unoptimised analysis against whic
 
 ## Running an analysis
 
-An analysis is set entirely by the name of the event, the revision of the dataset and the settings of the sampler.
-Everything else (the data, the PSDs, the band, the reference frequency and the ranges of the prior) is taken from the
-LVK analysis of the event, so the same command runs on any event in the dataset that the code supports. From the
-command line,
+An analysis is set entirely by the event, the rung and the settings of the sampler. Everything else (the data, the
+PSDs, the band, the reference frequency and the ranges of the prior) comes with the event, from the LVK analysis for an
+event in the dataset, so the same command runs on any event in the dataset that the code supports. From the command
+line,
 
 ```bash
-gwsl GW150914 --seeds 1 2 3 --out results
+gwsl run GW150914 --seeds 1 2 3 --out results
 ```
 
 runs three seeds and writes each to `results/<event>/<waveform>/<rung>/seed<N>/`, e.g.
@@ -25,9 +25,19 @@ save(result, info, "results")
 ```
 
 Each run is saved as two files. `result.json` holds the evidence and its error, the number of iterations, the
-effective sample size, the times, the settings of the sampler, and what was run (the event, waveform, rung, revision
-of the dataset, version and commit of the code, and the device). `samples.npz` holds the dead points, in the sampled
+effective sample size, the times, the settings of the sampler, and what was run (the event, waveform, rung, where the
+data came from, version and commit of the code, and the device). `samples.npz` holds the dead points, in the sampled
 coordinates and in the physical parameters, together with their posterior weights.
+
+At present there is only the first rung (`--rung 1`, the default), and the later rungs will be added to the same
+command. To analyse data that are not in the dataset, e.g. simulated data, we write them to a folder with the same
+layout as an event in the dataset (see [The data](data.md)) and pass the folder in place of the name,
+
+```bash
+gwsl run path/to/event --out results
+```
+
+and from Python, an `Event` built in memory can be passed directly, which avoids writing anything to disk.
 
 The likelihood and the prior can also be built without running the sampler, e.g. to evaluate them at a few points:
 

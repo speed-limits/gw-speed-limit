@@ -1,8 +1,8 @@
 """Running the analysis of an event, and saving the result.
 
-An analysis is fully set by the name of the event, the revision of the dataset, the rung and the settings of the
-sampler: everything else (the data, the PSDs, the band, the prior) comes from the LVK analysis of the event. At present
-there is a single rung, IMRPhenomD with the uncompressed likelihood.
+An analysis is fully set by the event, the rung and the settings of the sampler: everything else (the data, the PSDs,
+the band, the prior) comes with the event, from the LVK analysis for an event in the dataset. At present there is a
+single rung, IMRPhenomD with the uncompressed likelihood.
 """
 import json
 import subprocess
@@ -13,7 +13,7 @@ import jax
 import numpy as np
 
 from . import __version__
-from .data import DATASET, REVISION, frequency_domain, load_event
+from .data import DATASET, REVISION, Event, frequency_domain, load_event, read_event
 from .detectors import sidereal_time
 from .likelihood import phase_marginalised_likelihood
 from .prior import Prior, lvk_bounds
@@ -23,38 +23,58 @@ WAVEFORM = "IMRPhenomD"
 RUNG = "rung1"
 
 
-def setup(name, revision=REVISION):
-    """Load an event and build its likelihood and prior.
+def get_event(event, revision=REVISION):
+    """An event from its name in the dataset, from a local folder with the same layout, or an ``Event`` as it is.
+
+    Returns:
+        The ``gwsl.data.Event``, and a record of where its data came from.
+    """
+    if isinstance(event, Event):
+        return event, {"data": "in memory"}
+    if Path(event).is_dir():
+        return read_event(event), {"data": str(Path(event).resolve())}
+    return load_event(event, revision), {"data": DATASET, "revision": revision}
+
+
+def setup(event, revision=REVISION):
+    """Get an event and build its likelihood and prior.
+
+    Args:
+        event: the name of an event in the dataset, a local folder with the layout of an event in the dataset, or a
+            ``gwsl.data.Event``.
+        revision: the revision of the dataset, if the event is read from it.
 
     Returns:
         The event (a ``gwsl.data.Event``), the log likelihood and the prior (a ``gwsl.prior.Prior``).
     """
-    event = load_event(name, revision)
+    event, _ = get_event(event, revision)
     s = event.settings
     log_likelihood = phase_marginalised_likelihood(frequency_domain(event), event.detectors, s["trigger_time"], s["f_ref"])
     prior = Prior(lvk_bounds(event.priors, s["trigger_time"]), event.detectors, sidereal_time(s["trigger_time"]))
     return event, log_likelihood, prior
 
 
-def analyse(name, seed=1, revision=REVISION, log=print, **settings):
+def analyse(event, seed=1, revision=REVISION, log=print, **settings):
     """Analyse an event.
 
     Args:
-        name: the name of the event, short (``GW150914``) or full (``GW150914_095045``).
+        event: the name of an event in the dataset, short (``GW150914``) or full (``GW150914_095045``), a local folder
+            with the layout of an event in the dataset, or a ``gwsl.data.Event``.
         seed: the random seed of the sampler.
-        revision: the revision of the dataset.
+        revision: the revision of the dataset, if the event is read from it.
         log: a function to report progress, or None.
         **settings: settings of the sampler, which override the defaults of ``gwsl.sampler.nested_sampling``.
 
     Returns:
-        The ``gwsl.sampler.Result``, and a dictionary that records what was run: the event, waveform, rung,
-        dataset revision, version of the code, device, and the time taken to load the data and build the likelihood.
+        The ``gwsl.sampler.Result``, and a dictionary that records what was run: the event, waveform, rung, where the
+        data came from, version of the code, device, and the time taken to load the data and build the likelihood.
     """
     t0 = time.perf_counter()
-    event, log_likelihood, prior = setup(name, revision)
+    event, source = get_event(event, revision)
+    event, log_likelihood, prior = setup(event)
     time_setup = time.perf_counter() - t0
     result = nested_sampling(log_likelihood, prior, seed=seed, log=log, **settings)
-    info = {"event": event.name, "waveform": WAVEFORM, "rung": RUNG, "dataset": DATASET, "revision": revision,
+    info = {"event": event.name, "waveform": WAVEFORM, "rung": RUNG, **source,
             "version": __version__, "commit": _commit(), "device": str(jax.devices()[0]), "time_setup": time_setup}
     return result, info
 
