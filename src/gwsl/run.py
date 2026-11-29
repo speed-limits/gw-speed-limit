@@ -5,11 +5,15 @@ the band, the prior) comes with the event, from the LVK analysis for an event in
 single rung, IMRPhenomD with the uncompressed likelihood.
 """
 import json
+import os
+import platform
+import re
 import subprocess
 import time
 from pathlib import Path
 
 import jax
+import jax.extend
 import numpy as np
 
 from . import __version__
@@ -67,7 +71,8 @@ def analyse(event, seed=1, revision=REVISION, log=print, **settings):
 
     Returns:
         The ``gwsl.sampler.Result``, and a dictionary that records what was run: the event, waveform, rung, where the
-        data came from, version of the code, device, and the time taken to load the data and build the likelihood.
+        data came from, version of the code, hardware (see ``hardware``), and the time taken to load the data and
+        build the likelihood.
     """
     t0 = time.perf_counter()
     event, source = get_event(event, revision)
@@ -75,19 +80,41 @@ def analyse(event, seed=1, revision=REVISION, log=print, **settings):
     time_setup = time.perf_counter() - t0
     result = nested_sampling(log_likelihood, prior, seed=seed, log=log, **settings)
     info = {"event": event.name, "waveform": WAVEFORM, "rung": RUNG, **source,
-            "version": __version__, "commit": _commit(), "device": str(jax.devices()[0]), "time_setup": time_setup}
+            "version": __version__, "commit": _commit(), "hardware": hardware(), "time_setup": time_setup}
     return result, info
 
 
-def folder(out, event, seed, waveform=WAVEFORM, rung=RUNG):
-    """The folder of one run: ``<out>/<event>/<waveform>/<rung>/seed<seed>``."""
-    return Path(out) / event / waveform / rung / f"seed{seed}"
+def hardware():
+    """The hardware the analysis runs on.
+
+    Returns:
+        A dictionary with the platform (``cpu`` or ``gpu``), the name of the chip (e.g. ``NVIDIA RTX 4500 Ada
+        Generation``), the number of CPU threads available, the versions of JAX and of the platform, and a short
+        ``label`` (e.g. ``rtx-4500-ada``, or ``intel-core-i9-14900k-16t`` on a CPU with 16 threads) under which the
+        results are saved.
+    """
+    device = jax.devices()[0]
+    threads = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    if device.platform == "cpu":
+        name = _cpu_name()
+        label = f"{_slug(name)}-{threads}t"
+    else:
+        name = device.device_kind
+        label = _slug(name)
+    backend = jax.extend.backend.get_backend()
+    return {"platform": "cpu" if device.platform == "cpu" else "gpu", "name": name, "label": label, "threads": threads,
+            "jax": jax.__version__, "platform_version": backend.platform_version.splitlines()[-1]}
+
+
+def folder(out, event, seed, waveform=WAVEFORM, rung=RUNG, label=None):
+    """The folder of one run: ``<out>/<event>/<waveform>/<rung>/<hardware label>/seed<seed>``."""
+    return Path(out) / event / waveform / rung / (label or hardware()["label"]) / f"seed{seed}"
 
 
 def save(result, info, out):
     """Write ``result.json`` (the evidence, timings, settings and ``info``) and ``samples.npz`` (the dead points and
-    their posterior weights) to the folder of the run under ``out``, and return the folder."""
-    path = folder(out, info["event"], result.settings["seed"], info["waveform"], info["rung"])
+    their posterior weights) to the folder of the run under ``out`` (see ``folder``), and return the folder."""
+    path = folder(out, info["event"], result.settings["seed"], info["waveform"], info["rung"], info["hardware"]["label"])
     path.mkdir(parents=True, exist_ok=True)
     summary = {**info, "log_evidence": result.log_evidence, "log_evidence_error": result.log_evidence_error,
                "n_iterations": result.n_iterations, "ess": float(result.ess), "time_sampling": result.time_sampling,
@@ -95,6 +122,23 @@ def save(result, info, out):
     (path / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
     np.savez(path / "samples.npz", weights=result.weights, **result.samples)
     return path
+
+
+def _cpu_name():
+    """The model name of the CPU, from ``/proc/cpuinfo`` on Linux."""
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def _slug(name):
+    """A short label for a chip, e.g. ``NVIDIA RTX 4500 Ada Generation`` -> ``rtx-4500-ada``."""
+    name = re.sub(r"\((r|tm)\)|\bnvidia\b|\bgeneration\b|\bprocessor\b|\bcpu @.*", "", name.lower())
+    return re.sub(r"[^a-z0-9]+", "-", name).strip("-")
 
 
 def _commit():

@@ -14,8 +14,8 @@ line,
 gwsl run GW150914 --seeds 1 2 3 --out results
 ```
 
-runs three seeds and writes each to `results/<event>/<waveform>/<rung>/seed<N>/`, e.g.
-`results/GW150914_095045/IMRPhenomD/rung1/seed1/`. The same can be done from Python:
+runs three seeds and writes each to `results/<event>/<waveform>/<rung>/<hardware>/seed<N>/`, e.g.
+`results/GW150914_095045/IMRPhenomD/rung1/rtx-4500-ada/seed1/`. The same can be done from Python:
 
 ```python
 from gwsl.run import analyse, save
@@ -26,8 +26,15 @@ save(result, info, "results")
 
 Each run is saved as two files. `result.json` holds the evidence and its error, the number of iterations, the
 effective sample size, the times, the settings of the sampler, and what was run (the event, waveform, rung, where the
-data came from, version and commit of the code, and the device). `samples.npz` holds the dead points, in the sampled
+data came from, version and commit of the code, and the hardware). `samples.npz` holds the dead points, in the sampled
 coordinates and in the physical parameters, together with their posterior weights.
+
+Since the aim is to compare the same analysis on different hardware, the hardware is part of both the record and the
+folder. `result.json` holds the platform (CPU or GPU), the name of the chip, the number of CPU threads available and the
+versions of JAX and of the platform (e.g. the CUDA version), and the folder is named by a short label of the chip, e.g.
+`rtx-4500-ada` or `a100-sxm4-80gb` for a GPU, and `intel-core-i9-14900k-16t` for a CPU with 16 threads. Runs of the
+same rung on different hardware then sit side by side, and the times in their `result.json` can be compared
+directly.
 
 At present there is only the first rung (`--rung 1`, the default), and the later rungs will be added to the same
 command. To analyse data that are not in the dataset, e.g. simulated data, we write them to a folder with the same
