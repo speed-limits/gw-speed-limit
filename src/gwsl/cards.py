@@ -24,6 +24,9 @@ from pathlib import Path
 
 import numpy as np
 
+from . import __version__
+from .run import _commit
+
 PARAMETERS = ["M_c", "q", "chi_1", "chi_2", "d_L", "iota", "ra", "dec", "psi", "t_c"]
 LABELS = {"M_c": r"$\mathcal{M}$ [M$_\odot$]", "q": r"$q$", "chi_1": r"$\chi_1$", "chi_2": r"$\chi_2$",
           "d_L": r"$d_L$ [Mpc]", "iota": r"$\iota$", "ra": r"$\alpha$", "dec": r"$\delta$", "psi": r"$\psi$",
@@ -326,7 +329,8 @@ def card(runs, folder, rng=None):
         rows.append([LABELS[k], _interval(pooled[k]), "-" if v is None else f"{v:.4f}"])
     _table(fig, W, H, cols, rows, y, row, xr + wr, fontsize=10.5)
 
-    fig.text(0.5 / W, 0.2 / H, _tex(f"Made by gwsl cards on {datetime.now(UTC):%Y-%m-%d} from the "
+    made = f"gwsl {__version__} ({(_commit() or 'unknown commit')[:7]})"
+    fig.text(0.5 / W, 0.2 / H, _tex(f"Made by {made} on {datetime.now(UTC):%Y-%m-%d} from the "
                                     f"{_count(len(runs), 'run')} in {info['event']}/{info['waveform']}/{info['rung']}. "
                                     "Each colour is one run and each line style one kind of hardware, and the contours "
                                     "hold 68 and 95 per cent of each run's posterior.\nThe signal is reconstructed from "
@@ -478,17 +482,19 @@ The cards are made from the runs alone by `gwsl cards`.
     (root / "README.md").write_text(text)
 
 
-def build(root, repo_id=None, log=print):
-    """Make the card of every setup under ``root``, and the READMEs of the events and of the folder."""
+def build(root, repo_id=None, only=None, log=print):
+    """Make the card of every setup under ``root`` (or only of the setups in ``only``, a set of (event, waveform,
+    rung)), and the READMEs of the events and of the folder."""
     runs = find_runs(root)
     setups = []
     for key in sorted({setup_of(r) for r in runs}):
         mine = [r for r in runs if setup_of(r) == key]
-        if log:
-            log(f"{'/'.join(key)}: {_count(len(mine), 'run')}")
         folder = Path(root).joinpath(*key)
-        card(mine, folder)
-        setup_readme(folder, mine)
+        if only is None or key in only:
+            if log:
+                log(f"{'/'.join(key)}: {_count(len(mine), 'run')}")
+            card(mine, folder)
+            setup_readme(folder, mine)
         setups.append({"event": key[0], "waveform": key[1], "rung": key[2], "runs": mine, "folder": folder,
                        "hardware": _by_hardware(mine)})
     for event in sorted({s["event"] for s in setups}):
@@ -497,14 +503,45 @@ def build(root, repo_id=None, log=print):
     return setups
 
 
-def publish(root, repo_id, private=True, message=None):
-    """Upload a folder of results with its cards to a dataset on Hugging Face, creating the dataset if needed."""
-    from huggingface_hub import HfApi
+def publish(root, repo_id, private=True, message=None, log=print):
+    """Add the runs in a local folder to a dataset on Hugging Face, and remake the cards of their setups.
 
+    The local folder only needs to hold the new runs. The other runs of the same setups are downloaded from the
+    dataset, the cards of those setups are remade from all of them, and the new runs and the cards are committed
+    together. The commit is made on top of the revision that was downloaded, so if someone else publishes to the
+    dataset in the meantime it fails, and running it again remakes the cards with their runs included. A run that is
+    already in the dataset at the same path is replaced. The dataset is created (private) if it does not exist.
+    """
+    import shutil
+    import tempfile
+
+    from huggingface_hub import CommitOperationAdd, HfApi, snapshot_download
+
+    local = find_runs(root)
+    if not local:
+        raise FileNotFoundError(f"there are no runs in {root}")
+    touched = {setup_of(r) for r in local}
     api = HfApi()
     api.create_repo(repo_id, repo_type="dataset", private=private, exist_ok=True)
-    return api.upload_folder(folder_path=str(root), repo_id=repo_id, repo_type="dataset",
-                             commit_message=message or "Update the results and their cards")
+    head = api.repo_info(repo_id, repo_type="dataset").sha
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        patterns = ["*/*/*/*/seed*/result.json", *(f"{'/'.join(k)}/*/seed*/samples.npz" for k in touched)]
+        snapshot_download(repo_id, repo_type="dataset", revision=head, local_dir=stage, allow_patterns=patterns)
+        files = []
+        for r in local:
+            path = r["dir"].relative_to(root)
+            (stage / path).mkdir(parents=True, exist_ok=True)
+            for name in ("result.json", "samples.npz"):
+                shutil.copyfile(r["dir"] / name, stage / path / name)
+                files.append(path / name)
+        build(stage, repo_id, only=touched, log=log)
+        files += [Path(*k) / name for k in sorted(touched) for name in ("card.pdf", "card.png", "README.md")]
+        files += [Path(e) / "README.md" for e in sorted({k[0] for k in touched})] + [Path("README.md"), Path("runs.csv")]
+        operations = [CommitOperationAdd(f.as_posix(), str(stage / f)) for f in files]
+        default = f"Add {_count(len(local), 'run')} to " + ", ".join("/".join(k) for k in sorted(touched))
+        return api.create_commit(repo_id, operations, commit_message=message or default, repo_type="dataset",
+                                 parent_commit=head)
 
 
 def _rung(rung):

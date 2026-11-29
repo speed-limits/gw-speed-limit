@@ -1,4 +1,5 @@
 import csv
+from pathlib import Path
 
 import numpy as np
 
@@ -44,3 +45,43 @@ def test_the_jensen_shannon_divergence_is_small_for_the_same_distribution_and_on
     rng = np.random.default_rng(1)
     assert jsd(rng.normal(size=5000), rng.normal(size=5000)) < 0.005
     assert jsd(rng.normal(size=5000), 100 + rng.normal(size=5000)) > 0.99
+
+
+def test_publishing_adds_new_runs_to_those_on_the_hub_and_remakes_their_cards(tmp_path, monkeypatch):
+    import shutil
+
+    import huggingface_hub
+
+    from gwsl.cards import publish
+
+    rng = np.random.default_rng(2)
+    remote, local = tmp_path / "remote", tmp_path / "local"
+    for seed in (1, 2):
+        write_run(remote, seed, "NVIDIA RTX 4500 Ada Generation", "rtx-4500-ada", rng)
+    write_run(local, 1, "NVIDIA A100-SXM4-80GB", "a100-sxm4-80gb", rng)
+    commits = []
+
+    class Api:
+        def create_repo(self, *args, **kwargs):
+            pass
+
+        def repo_info(self, *args, **kwargs):
+            return type("Info", (), {"sha": "abc"})
+
+        def create_commit(self, repo_id, operations, commit_message, repo_type, parent_commit):
+            runs = next(op for op in operations if op.path_in_repo == "runs.csv").path_or_fileobj
+            commits.append((parent_commit, sorted(op.path_in_repo for op in operations),
+                            len(Path(runs).read_text().splitlines()) - 1))
+            return "committed"
+
+    def snapshot_download(repo_id, repo_type, revision, local_dir, allow_patterns):
+        shutil.copytree(remote, local_dir, dirs_exist_ok=True)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    assert publish(local, "speed-limits/test", log=None) == "committed"
+    parent, paths, n_runs = commits[0]
+    setup = "GW150914_095045/IMRPhenomD/rung1"
+    assert parent == "abc" and f"{setup}/card.pdf" in paths and n_runs == 3
+    assert f"{setup}/a100-sxm4-80gb/seed1/samples.npz" in paths
+    assert not any("rtx-4500-ada" in p for p in paths)
