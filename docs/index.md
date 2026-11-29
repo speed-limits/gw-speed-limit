@@ -1,10 +1,10 @@
 # gw-speed-limit
 
-This code carries out Bayesian parameter estimation for gravitational-wave signals on CPUs and GPUs. The aim is to understand
-how fast a classical analysis (a likelihood, a prior and a nested sampler, with no neural networks) can be made whilst
-giving the same posteriors and evidences as the standard analyses. To do this, we start from a plain and correct
-analysis of GW150914, and then add the optimisations one at a time. We refer to each step as a *rung*, and the
-sequence of rungs for a given waveform model and event as a *ladder*.
+This code carries out Bayesian parameter estimation for gravitational-wave signals on CPUs and GPUs. The aim is to
+understand how fast a classical analysis (a likelihood, a prior and a nested sampler, with no neural networks) can be
+made whilst giving the same posteriors and evidences as the standard analyses. To do this, we start from an
+unoptimised analysis of GW150914, and then add the optimisations one at a time. We refer to each step as a *rung*,
+and the sequence of rungs for a given waveform model and event as a *ladder*.
 
 The ladders are organised as follows: each rung adds a single optimisation to the rung before it, and is only accepted
 once its posterior and evidence agree with the previous rung (and with an independent reference analysis). In other

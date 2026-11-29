@@ -1,12 +1,15 @@
 # The data
 
-All of the data used in this code come from the
+At present, the data used in this code come from the
 [`speed-limits/lvk-catalogue`](https://huggingface.co/datasets/speed-limits/lvk-catalogue) dataset on Hugging Face.
-For each event in the LVK catalogue with published parameter estimation, it holds the strain around the event for each
-detector, the PSDs and calibration envelopes of the LVK analysis, the LVK posterior samples, and the settings of that
-analysis. Importantly, the dataset only contains data and the choices made by the LVK, and none of the choices made
-in this code. It is built from GWOSC and Zenodo by [`lvk-catalogue`](https://github.com/speed-limits/lvk-catalogue),
+For each event in the LVK catalogue with published parameter estimation, the dataset holds the strain around the
+event for each detector, the PSDs and calibration envelopes of the LVK analysis, the LVK posterior samples, and the
+settings of that analysis. Importantly, it only contains data and the choices made by the LVK, and none of the choices
+made in this code. It is built from GWOSC and Zenodo by [`lvk-catalogue`](https://github.com/speed-limits/lvk-catalogue),
 so that it can always be regenerated from the public sources.
+
+The rest of the code only sees the data in the frequency domain (see below), so other sources of data can be added
+later without changing the analysis itself.
 
 ## Loading an event
 
