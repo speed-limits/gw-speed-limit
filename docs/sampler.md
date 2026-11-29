@@ -1,12 +1,14 @@
 # The sampler
 
 With the likelihood (see [The likelihood](likelihood.md)) and the prior (see [The prior](prior.md)) in place, the
-last piece of the first rung is the algorithm that explores them. We use nested sampling
-([Skilling 2006](https://doi.org/10.1214/06-BA127)), which gives the posterior and the evidence in the same run, and in
-particular the nested slice sampler of BlackJAX
-([Yallup, Kroupa & Handley 2026](https://arxiv.org/abs/2601.23252); see, e.g.,
-[Prathaban et al. 2025](https://arxiv.org/abs/2509.04336) and [Yallup et al. 2025](https://arxiv.org/abs/2509.24949)
-for its use in gravitational-wave inference). This is implemented in `gwsl.sampler`.
+last piece of the first rung is the algorithm that explores them. Throughout the code we use nested sampling
+([Skilling 2006](https://doi.org/10.1214/06-BA127)), which gives the posterior and the evidence in the same run. What
+changes along the ladder is how the new points are drawn at every iteration, and with which settings. The first rung
+uses the nested slice sampler of BlackJAX ([Yallup, Kroupa & Handley 2026](https://arxiv.org/abs/2601.23252); see,
+e.g., [Prathaban et al. 2025](https://arxiv.org/abs/2509.04336) and [Yallup et al. 2025](https://arxiv.org/abs/2509.24949)
+for its use in gravitational-wave inference) as a simple and well-tested starting point, and later rungs replace this
+step with faster alternatives, each of which is checked against it. This page describes the version used in the first
+rung, which is implemented in `gwsl.sampler`.
 
 ## Nested sampling
 
