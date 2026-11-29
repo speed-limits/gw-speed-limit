@@ -1,4 +1,9 @@
-"""The command line: ``gwsl run GW150914 --seeds 1 2 3 --out results``."""
+"""The command line.
+
+    gwsl run GW150914 --seeds 1 2 3 --out results       analyse an event and save the runs
+    gwsl cards results                                  write the cards of a folder of results
+    gwsl publish results --repo-id <namespace>/<name>   write the cards and upload the folder to Hugging Face
+"""
 import argparse
 import shlex
 import sys
@@ -21,7 +26,21 @@ def main(argv=None):
     run.add_argument("--n-live", type=int, default=2000)
     run.add_argument("--n-delete", type=int, default=200)
     run.add_argument("--n-inner-per-dim", type=int, default=10)
+    cards = commands.add_parser("cards", help="write the cards of a folder of results")
+    cards.add_argument("root", nargs="?", default="results", help="the folder of results (default ./results)")
+    cards.add_argument("--repo-id", help="the Hugging Face dataset the folder is published to, for the cards")
+    publish = commands.add_parser("publish", help="write the cards of a folder of results and upload it to Hugging Face")
+    publish.add_argument("root", nargs="?", default="results", help="the folder of results (default ./results)")
+    publish.add_argument("--repo-id", required=True, help="the Hugging Face dataset, e.g. speed-limits/gw-speed-limit-ladder")
+    publish.add_argument("--message", help="the commit message")
     args = parser.parse_args(argv)
+    if args.command in ("cards", "publish"):
+        from . import cards as c
+
+        c.build(args.root, args.repo_id, log=lambda m: print(m, flush=True))
+        if args.command == "publish":
+            print(c.publish(args.root, args.repo_id, message=args.message), flush=True)
+        return
     for event in args.events:
         for seed in args.seeds:
             result, info = analyse(event, seed, args.revision, log=lambda m: print(m, flush=True), n_live=args.n_live,
