@@ -32,10 +32,7 @@ class Result:
         time_compile: the time spent compiling the sampler [s].
         settings: the sampler settings.
         log_likelihood: the log likelihood of each dead point.
-        log_likelihood_birth: the likelihood threshold at which each dead point was drawn, which, together with
-            ``log_likelihood``, is all that is needed to redo the nested sampling weights, e.g. with anesthetic.
         log_prior: the log prior density of each dead point, in the sampled coordinates.
-        log_evidence_draws: the log evidence for each draw of the prior volumes.
     """
 
     samples: dict
@@ -47,9 +44,7 @@ class Result:
     time_compile: float
     settings: dict = field(default_factory=dict)
     log_likelihood: np.ndarray = None
-    log_likelihood_birth: np.ndarray = None
     log_prior: np.ndarray = None
-    log_evidence_draws: np.ndarray = None
 
     @property
     def ess(self):
@@ -115,5 +110,4 @@ def nested_sampling(log_likelihood, prior, n_live=2000, n_delete=200, n_inner_pe
     settings = {"n_live": n_live, "n_delete": n_delete, "n_inner_per_dim": n_inner_per_dim, "seed": seed, "stop": stop}
     particles = final.particles
     return Result(samples, np.asarray(weights), float(log_z.mean()), float(log_z.std()), n_iterations, time_sampling,
-                  time_compile, settings, np.asarray(particles.loglikelihood), np.asarray(particles.loglikelihood_birth),
-                  np.asarray(particles.logdensity), log_z)
+                  time_compile, settings, np.asarray(particles.loglikelihood), np.asarray(particles.logdensity))

@@ -37,10 +37,10 @@ was run:
   `XLA_FLAGS`;
 - the hardware, and when the run started and finished.
 
-`samples.npz` holds the dead points, in the sampled coordinates and in the physical parameters, together with their
-posterior weights, log likelihoods, log prior densities and the likelihood thresholds at which they were drawn, as well
-as the log evidence for each draw of the prior volumes. This is everything needed to redo the nested sampling
-weights, or to reweight the posterior to a different likelihood, without running the sampler again.
+`samples.npz` holds the samples, in the sampled coordinates and in the physical parameters, together with their
+posterior weights, log likelihoods and log prior densities. None of this is specific to nested sampling, so the same
+files can be compared between rungs that use different samplers, and a posterior can be reweighted to a different
+likelihood without running the sampler again.
 
 Since the aim is to compare the same analysis on different hardware, the hardware is part of both the record and the
 folder. `result.json` holds the platform (CPU or GPU), the name of the chip, the number of CPU threads available and the

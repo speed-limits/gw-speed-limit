@@ -151,10 +151,9 @@ def save(result, info, out):
     """Write the result of a run to its folder under ``out`` (see ``folder``), and return the folder.
 
     ``result.json`` holds the evidence, the number of iterations, the effective sample size, the times, the settings
-    of the sampler and ``info``. ``samples.npz`` holds the dead points (one array per parameter, in the sampled
-    coordinates and in the physical parameters), their posterior weights, their log likelihoods, the likelihood
-    thresholds at which they were drawn and their log prior densities, and the log evidence for each draw of the prior
-    volumes.
+    of the sampler and ``info``. ``samples.npz`` holds the samples (one array per parameter, in the sampled
+    coordinates and in the physical parameters), their posterior weights, their log likelihoods and their log prior
+    densities.
     """
     path = folder(out, info["event"], result.settings["seed"], info["waveform"], info["rung"], info["hardware"]["label"])
     path.mkdir(parents=True, exist_ok=True)
@@ -162,8 +161,7 @@ def save(result, info, out):
                "n_iterations": result.n_iterations, "n_samples": len(result.weights), "ess": float(result.ess),
                "time_sampling": result.time_sampling, "time_compile": result.time_compile, "settings": result.settings}
     (path / "result.json").write_text(json.dumps(summary, indent=2) + "\n")
-    extra = {k: getattr(result, k) for k in ("log_likelihood", "log_likelihood_birth", "log_prior", "log_evidence_draws")
-             if getattr(result, k) is not None}
+    extra = {k: getattr(result, k) for k in ("log_likelihood", "log_prior") if getattr(result, k) is not None}
     np.savez(path / "samples.npz", weights=result.weights, **extra, **result.samples)
     return path
 
