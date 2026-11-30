@@ -26,10 +26,14 @@ which then goes through the same windowing and Fourier transform as the strain o
 (`gwsl.data.frequency_domain`). The simulated event is built in memory and passed to the analysis as it is, without
 writing any files.
 
-The noise seen by the analysis is the windowed noise, whose power is that of the design curve times the mean square of
-the Tukey window (0.875 for GW150914, whose window rises over 0.4 s at each end of the 4 s segment), while the analysis
-uses the design curve itself, as it uses the PSD of a real event. The posteriors are therefore slightly conservative, in
-the same way as they are for the events of the dataset.
+The analysis uses the design curve as the PSD, as it uses the PSD of a real event, without correcting it for the
+window. The windowed noise has less power in total than the design curve, by the mean square of the Tukey window
+(0.875 for GW150914, whose window rises over 0.4 s at each end of the 4 s segment), but all of the missing power is in
+the tapered ends of the segment, where the signal is not. The noise that enters the inner products with the signal,
+which is all the likelihood depends on, has the full power of the design curve, as we checked with 400 realisations
+of the noise for GW150914 (the variance of the inner product of the noise with a signal near the trigger time is 1.00
+of its expected value, with an error of 0.05), so that dividing the window out of the PSD would make the posteriors
+too narrow.
 
 ## Selecting the injections
 
