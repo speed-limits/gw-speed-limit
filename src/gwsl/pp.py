@@ -117,7 +117,7 @@ def pp_plot(x, result, path):
                 label=f"{LABELS[k].split(' [')[0]} ({result['p'][k]:.2f})")
     ax.plot([0, 1], [0, 1], color=C["truth"], lw=0.6, ls="--")
     ax.set(xlim=(0, 1), ylim=(0, 1), xlabel="credible level", ylabel="fraction of injections")
-    ax.set_title(f"{n} injections, combined $p$ = {result['p_combined']:.3f}", fontsize="medium")
+    ax.set_title(f"{n} injection{'' if n == 1 else 's'}, combined $p$ = {result['p_combined']:.3f}", fontsize="medium")
     ax.legend(fontsize="x-small", loc="upper left", frameon=False)
     fig.savefig(path, bbox_inches="tight")
     fig.savefig(Path(path).with_suffix(".png"), bbox_inches="tight", dpi=150)
