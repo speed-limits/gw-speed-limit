@@ -10,6 +10,13 @@ both priors normalised on their own supports and zero outside ours, gives the LV
 
 the LVK evidence (against noise) on our prior, which can be compared with ours. The time priors (a detector's or the
 geocentre's arrival time, +-0.1 s) are flat across the posterior and not reweighted.
+
+GWTC-1 released fewer columns (GW170817: the detector-frame component masses, the spin magnitudes and the cosines of
+their tilts and of theta_jn, the tidal deformabilities, and no time or polarisation); the chirp mass, mass ratio and
+angles are computed from them, and the parameters it lacks are NaN. For the aligned-spin waveforms the samples also
+carry the spin components along the orbital angular momentum, chi_i = a_i cos(tilt_i), and iota = theta_jn. Where the
+dataset holds no LVK prior and our prior is the one published with the LVK analysis (``gwsl.prior.PUBLISHED``, a
+binary neutron star), the two priors are the same and the weights only cut the samples to our ranges.
 """
 import json
 
@@ -20,6 +27,8 @@ COSMOLOGIES = {"Planck15_LAL": (67.90, 0.3065)}          # bilby's Planck15_LAL:
 COLUMNS = {"M_c": "chirp_mass", "q": "mass_ratio", "a_1": "a_1", "a_2": "a_2", "tilt_1": "tilt_1", "tilt_2": "tilt_2",
            "phi_12": "phi_12", "phi_jl": "phi_jl", "theta_jn": "theta_jn", "d_L": "luminosity_distance", "ra": "ra",
            "dec": "dec", "psi": "psi", "geocent_time": "geocent_time"}
+TIDAL = ("lambda_1", "lambda_2")                                  # columns of a binary neutron star, where released
+GWTC1 = ("mass_1", "mass_2", "a_1", "a_2", "cos_tilt_1", "cos_tilt_2", "cos_theta_jn", "luminosity_distance", "ra", "dec")
 _TABLES = {}
 
 
@@ -71,6 +80,8 @@ def log_weights(samples, prior, lvk_bounds, lvk_form):
     s = samples
     inside = ((s["M_c"] >= m_0) & (s["M_c"] <= m_1) & (s["q"] >= prior["q_min"]) & (s["d_L"] >= d_0) & (s["d_L"] <= d_1)
               & (s["a_1"] <= prior["a_max"]) & (s["a_2"] <= prior["a_max"]))
+    if "lambda_max" in prior and "lambda_1" in s:
+        inside &= (s["lambda_1"] <= prior["lambda_max"]) & (s["lambda_2"] <= prior["lambda_max"])
     ours = (log_mass_density(s["M_c"], s["q"], prior["M_c"], prior["q_min"]) - 2 * np.log(prior["a_max"])
             + log_distance_density(s["d_L"], "PowerLaw", None, prior["d_L"]))
     kind = lvk_form.get("d_L_prior") or "PowerLaw"
@@ -88,24 +99,27 @@ def reweighted(info):
         evidence against noise on our prior (``log_bayes_factor``) and its error, or None where the LVK released no
         evidence or the dataset holds no LVK prior.
     """
-    import pyarrow.parquet as pq
     from huggingface_hub import hf_hub_download
     from scipy.special import logsumexp
 
     from .data import DATASET, event_folder
-    from .prior import lvk_bounds, lvk_prior
+    from .prior import Bounds, lvk_bounds, lvk_prior
 
     revision = info["data"].get("commit") or info["data"].get("revision")
     folder = event_folder(info["event"], revision)
     meta = json.loads((folder / "lvk_metadata.json").read_text())
     path = hf_hub_download(DATASET, f"events/{info['event']}/lvk_posterior.parquet", repo_type="dataset",
                            revision=revision)
-    table = pq.read_table(path, columns=list(COLUMNS.values()))
-    samples = {k: np.asarray(table[c].to_numpy(), float) for k, c in COLUMNS.items()}
-    samples["t_c"] = samples.pop("geocent_time") - info["analysis"]["trigger_time"]
-    bounds = lvk_bounds(meta["priors"], meta["settings"]["trigger_time"])
-    form = lvk_prior(meta["priors"], bounds)
-    log_w = log_weights(samples, info["analysis"]["prior"], bounds, form)
+    samples = release_samples(path, info["analysis"]["trigger_time"])
+    prior = info["analysis"]["prior"]
+    if not meta["priors"] and "lambda_max" in prior:        # the published prior of the LVK analysis is ours
+        bounds = Bounds(M_c=tuple(prior["M_c"]), q_min=prior["q_min"], a_max=prior["a_max"], d_L=tuple(prior["d_L"]),
+                        t_c=tuple(prior["t_c"]))
+        form = {"source": "published"}
+    else:
+        bounds = lvk_bounds(meta["priors"], meta["settings"]["trigger_time"])
+        form = lvk_prior(meta["priors"], bounds)
+    log_w = log_weights(samples, prior, bounds, form)
     if not np.isfinite(log_w).any():
         raise ValueError(f"no LVK sample of {info['event']} is inside the prior of the run")
     w = np.exp(log_w - log_w.max())
@@ -114,3 +128,30 @@ def reweighted(info):
     return {"samples": samples, "weights": w, "ess": float(1 / np.sum(w ** 2)), "analysis": meta["analysis"],
             "log_bayes_factor": None if ln_bf is None else float(ln_bf + logsumexp(log_w) - np.log(len(log_w))),
             "log_bayes_factor_error": meta.get("ln_evidence_error")}
+
+
+def release_samples(path, trigger_time):
+    """The samples of an LVK posterior (``lvk_posterior.parquet``) with our names: those of ``COLUMNS``, the tidal
+    deformabilities where released, chi_i = a_i cos(tilt_i) and iota = theta_jn, and ``t_c`` relative to the trigger
+    time [s]. A GWTC-1 release (component masses and cosines, no time or polarisation) is converted, with NaN for what
+    it lacks (see the module)."""
+    import pyarrow.parquet as pq
+
+    names = set(pq.read_schema(path).names)
+    if "chirp_mass" in names:
+        table = pq.read_table(path, columns=list(COLUMNS.values()) + [c for c in TIDAL if c in names])
+        s = {k: np.asarray(table[c].to_numpy(), float) for k, c in COLUMNS.items()}
+    else:
+        table = pq.read_table(path, columns=list(GWTC1) + [c for c in TIDAL if c in names])
+        g = {c: np.asarray(table[c].to_numpy(), float) for c in GWTC1}
+        m_1, m_2 = g["mass_1"], g["mass_2"]
+        nan = np.full(len(m_1), np.nan)
+        s = {"M_c": (m_1 * m_2) ** 0.6 / (m_1 + m_2) ** 0.2, "q": m_2 / m_1, "a_1": g["a_1"], "a_2": g["a_2"],
+             "tilt_1": np.arccos(g["cos_tilt_1"]), "tilt_2": np.arccos(g["cos_tilt_2"]), "phi_12": nan, "phi_jl": nan,
+             "theta_jn": np.arccos(g["cos_theta_jn"]), "d_L": g["luminosity_distance"], "ra": g["ra"], "dec": g["dec"],
+             "psi": nan, "geocent_time": nan}
+    s.update({c: np.asarray(table[c].to_numpy(), float) for c in TIDAL if c in names})
+    s["chi_1"], s["chi_2"] = s["a_1"] * np.cos(s["tilt_1"]), s["a_2"] * np.cos(s["tilt_2"])
+    s["iota"] = s["theta_jn"]
+    s["t_c"] = s.pop("geocent_time") - trigger_time
+    return s

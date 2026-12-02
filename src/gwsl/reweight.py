@@ -1,9 +1,10 @@
-"""Reweighting a run of a precessing waveform to its exact likelihood.
+"""Reweighting a run of the twelfth rung to its exact likelihood.
 
 The sampler of the twelfth rung sees the likelihood with relative binning in single precision. After the run, equal-
 weight draws of its posterior are given their exact log likelihood (the same model, with the calibration marginal, at
-every frequency of the data, in double precision on the CPU: ``gwsl.kernels.exact_precessing_likelihood``, the
-likelihood of the refits of the fiducial) and the importance weights
+every frequency of the data, in double precision on the CPU: ``gwsl.kernels.exact_precessing_likelihood`` for
+IMRPhenomXPHM and ``gwsl.kernels.exact_likelihood`` for the aligned-spin waveforms, the likelihoods of the refits of the
+fiducial) and the importance weights
 
     w = exp(ln L_exact - ln L_binned),
 
@@ -20,7 +21,8 @@ fraction of the weights, (sum w)^2 / (n sum w^2), says how far the two likelihoo
 
 The draws are those of ``numpy.random.default_rng(seed).choice`` with the posterior weights; the exact likelihood is
 computed once for each distinct sample. A catalogue folder is reweighted event by event (``reweight_catalogue``,
-``gwsl reweight``), resumably: each run gets ``exact.npz`` and the folder ``exact.json``.
+``gwsl reweight``), resumably: each run gets ``exact.npz`` and the folder ``exact.json``. A folder of results in the
+layout of ``gwsl run`` is reweighted run by run in the same way (``reweight_results``).
 """
 import json
 import time
@@ -35,7 +37,7 @@ CHUNK = 250                 # the draws whose exact likelihood is computed in on
 def exact_likelihood(run, revision=None):
     """The exact likelihood of a run (its folder), as the refits of its fiducial computed it: the event read as the
     run read it (without the detectors it left out), its calibration prior and its waveform. A function of a dict of
-    arrays of the physical parameters (``gwsl.rungs.PRECESSING_PARAMETERS``) that returns a NumPy array."""
+    arrays of the physical parameters (``exact_keys``) that returns a NumPy array."""
     from . import kernels
     from .calibration import event_calibration
     from .data import REVISION, frequency_domain, waveform_f_min
@@ -46,11 +48,24 @@ def exact_likelihood(run, revision=None):
     event, _ = finite_detectors(event)
     s = event.settings
     fd = frequency_domain(event)
-    exact = kernels.exact_precessing_likelihood(fd, event.detectors, s["trigger_time"], s["f_ref"],
-                                                event_calibration(event), info["waveform"], f_min=waveform_f_min(event, fd))
+    if info["waveform"].startswith("IMRPhenomXPHM"):
+        exact = kernels.exact_precessing_likelihood(fd, event.detectors, s["trigger_time"], s["f_ref"],
+                                                    event_calibration(event), info["waveform"],
+                                                    f_min=waveform_f_min(event, fd))
+    else:
+        exact = kernels.exact_likelihood(fd, event.detectors, s["trigger_time"], s["f_ref"], event_calibration(event),
+                                         info["waveform"])
     if exact is None:
         raise RuntimeError("no exact likelihood for this run (kernel not built, or the calibration nodes differ)")
     return exact
+
+
+def exact_keys(waveform):
+    """The parameters the exact likelihood of a waveform takes, as ``samples.npz`` holds them."""
+    from .kernels.exact import EXACT_KEYS
+    from .rungs import PRECESSING_PARAMETERS
+
+    return PRECESSING_PARAMETERS if waveform.startswith("IMRPhenomXPHM") else EXACT_KEYS[waveform]
 
 
 def reweight(run, n_draws=N_DRAWS, seed=0, exact=None, log=None):
@@ -71,11 +86,10 @@ def reweight(run, n_draws=N_DRAWS, seed=0, exact=None, log=None):
         times each was drawn), ``log_likelihood_binned``, ``log_likelihood_exact`` and ``weights``, the normalised
         posterior weights of those samples under the exact likelihood (count times w).
     """
-    from .rungs import PRECESSING_PARAMETERS
-
     t0 = time.perf_counter()
     run = Path(run)
     info = json.loads((run / "result.json").read_text())
+    keys = exact_keys(info.get("waveform", "IMRPhenomXPHM"))
     z = np.load(run / "samples.npz")
     p = np.asarray(z["weights"], float)
     draws = np.random.default_rng(seed).choice(len(p), n_draws, p=p / p.sum())
@@ -85,7 +99,7 @@ def reweight(run, n_draws=N_DRAWS, seed=0, exact=None, log=None):
     values = []
     for start in range(0, len(index), CHUNK):
         part = index[start:start + CHUNK]
-        values.append(exact({k: np.asarray(z[k], float)[part] for k in PRECESSING_PARAMETERS}))
+        values.append(exact({k: np.asarray(z[k], float)[part] for k in keys}))
         if log is not None:
             log(f"{start + len(part)} of {len(index)} samples")
     ln_exact = np.concatenate(values)
@@ -143,14 +157,28 @@ def reweight_catalogue(folder, events=None, n_draws=N_DRAWS, seed=0, log=print):
     """
     folder = Path(folder)
     record = json.loads((folder / "catalogue.json").read_text())["events"]
-    path = folder / "exact.json"
-    out = json.loads(path.read_text()) if path.exists() else {}
     names = [e for e, v in record.items() if v["status"] == "done" and (events is None or e in events
                                                                          or e.split("_")[0] in events)]
-    for name in sorted(names):
+    return _reweight_all({name: Path(record[name]["path"]) for name in sorted(names)}, folder / "exact.json", n_draws,
+                         seed, log)
+
+
+def reweight_results(folder, events=None, n_draws=N_DRAWS, seed=0, log=print):
+    """Reweight every run of a folder of results in the layout of ``gwsl run``
+    (``<event>/<waveform>/<rung>/<hardware>/seed<N>``), or those of ``events``, as ``reweight_catalogue`` does, with
+    the summary of each run in ``<folder>/exact.json`` under the path of the run."""
+    folder = Path(folder)
+    runs = {str(p.parent.relative_to(folder)): p.parent for p in sorted(folder.glob("*/*/*/*/seed*/result.json"))
+            if events is None or p.parts[-6] in events or p.parts[-6].split("_")[0] in events}
+    return _reweight_all(runs, folder / "exact.json", n_draws, seed, log)
+
+
+def _reweight_all(runs, path, n_draws, seed, log):
+    """Reweight the runs of a dict {name: folder}, skipping those already in the summary at ``path``."""
+    out = json.loads(path.read_text()) if path.exists() else {}
+    for name, run in runs.items():
         if name in out and "error" not in out[name]:
             continue
-        run = Path(record[name]["path"])
         try:
             summary, arrays = reweight(run, n_draws, seed)
             np.savez(run / "exact.npz", **arrays)
@@ -169,4 +197,3 @@ def reweight_catalogue(folder, events=None, n_draws=N_DRAWS, seed=0, log=print):
                     f"max |Delta| {summary['max_abs_delta']:.2f}, {summary['n_distinct']} samples in "
                     f"{summary['time']:.0f} s")
     return out
-

@@ -37,13 +37,19 @@ from .rungs import DESCRIPTIONS
 
 PARAMETERS = ["M_c", "q", "chi_1", "chi_2", "d_L", "iota", "ra", "dec", "psi", "t_c"]
 PRECESSING = ["M_c", "q", "chi_eff", "chi_p", "d_L", "theta_jn", "ra", "dec", "psi", "t_c"]   # those of the card
+TIDAL = ["M_c", "q", "chi_1", "chi_2", "Lambda_tilde", "lambda_1", "lambda_2", "d_L", "iota"]    # sky fixed (see below)
+TIDAL_SAMPLES = ["M_c", "q", "chi_1", "chi_2", "lambda_1", "lambda_2", "d_L", "iota", "ra", "dec", "psi", "t_c"]
 LABELS = {"M_c": r"$\mathcal{M}$ [M$_\odot$]", "q": r"$q$", "chi_1": r"$\chi_1$", "chi_2": r"$\chi_2$",
           "d_L": r"$d_L$ [Mpc]", "iota": r"$\iota$", "ra": r"$\alpha$", "dec": r"$\delta$", "psi": r"$\psi$",
           "t_c": r"$t_c - t_{\rm trig}$ [ms]", "chi_eff": r"$\chi_{\rm eff}$", "chi_p": r"$\chi_p$",
-          "theta_jn": r"$\theta_{JN}$"}
+          "theta_jn": r"$\theta_{JN}$", "lambda_1": r"$\Lambda_1$", "lambda_2": r"$\Lambda_2$",
+          "Lambda_tilde": r"$\tilde\Lambda$"}
+ZOOM = {"M_c": (r"\mathcal{M}", r"M$_\odot$")}   # parameters whose axes show the offset from a round value when narrow
 LINESTYLES = ["-", "--", ":", "-."]   # one per kind of hardware; each run has its own colour
 N_DRAWS = 200          # posterior draws for the waveform reconstruction
 N_JSD = 5000           # equal-weight samples per run for the Jensen-Shannon divergences
+JSD_UNIT, JSD_SCALE = "mbits", 1e3   # the divergences on a card are quoted in millibits, to one decimal place
+T_SHOWN = 1.0          # the reconstruction is kept within this of the trigger time [s]
 
 
 def find_runs(root):
@@ -67,19 +73,24 @@ def variant(run):
 
 def parameters(waveform):
     """The parameters on the card of a waveform: for the precessing ones, the effective spins rather than the six
-    spin parameters."""
-    return PRECESSING if waveform.startswith("IMRPhenomXPHM") else PARAMETERS
+    spin parameters; for a binary neutron star (whose sky position is fixed, and whose LVK release may lack the
+    polarisation and time) the masses, spins, tidal deformabilities, distance and inclination."""
+    if waveform.startswith("IMRPhenomXPHM"):
+        return PRECESSING
+    return TIDAL if waveform.endswith("NRTidalv2") else PARAMETERS
 
 
 def load_samples(run, keys=PARAMETERS):
     """The samples of the physical parameters of a run (``t_c`` in ms), and their normalised weights: those of the
     exact likelihood where the run has been reweighted to it (``exact.npz``). For a precessing waveform every sampled
-    parameter is kept (the reconstruction needs them), with chi_eff and chi_p."""
+    parameter is kept (the reconstruction needs them), with chi_eff and chi_p, and likewise for a binary neutron star,
+    with Lambda_tilde."""
     from .rungs import PRECESSING_PARAMETERS
 
-    precessing = "chi_eff" in keys
+    precessing, tidal = "chi_eff" in keys, "Lambda_tilde" in keys
     with np.load(run["dir"] / "samples.npz") as z:
-        x = {k: np.asarray(z[k], dtype=float) for k in (PRECESSING_PARAMETERS if precessing else keys)}
+        x = {k: np.asarray(z[k], dtype=float)
+             for k in (PRECESSING_PARAMETERS if precessing else TIDAL_SAMPLES if tidal else keys)}
         w = np.asarray(z["weights"], dtype=float)
     if (run["dir"] / "exact.npz").exists():
         with np.load(run["dir"] / "exact.npz") as e:
@@ -87,6 +98,8 @@ def load_samples(run, keys=PARAMETERS):
             w = np.asarray(e["weights"], dtype=float)
     if precessing:
         x["chi_eff"], x["chi_p"] = effective_spins(x)
+    if tidal:
+        x["Lambda_tilde"] = tidal_deformability(x)
     if "t_c" in x:
         x["t_c"] = 1e3 * x["t_c"]
     return x, w / w.sum()
@@ -98,6 +111,15 @@ def effective_spins(x):
     chi_eff = (x["a_1"] * np.cos(x["tilt_1"]) + q * x["a_2"] * np.cos(x["tilt_2"])) / (1 + q)
     chi_p = np.maximum(x["a_1"] * np.sin(x["tilt_1"]), (4 * q + 3) / (4 + 3 * q) * q * x["a_2"] * np.sin(x["tilt_2"]))
     return chi_eff, chi_p
+
+
+def tidal_deformability(x):
+    """The binary tidal deformability Lambda_tilde (Favata 2014, Eq. 5) from the mass ratio q = m_2 / m_1 <= 1 and the
+    deformabilities of the heavier (lambda_1) and lighter (lambda_2) star."""
+    eta = x["q"] / (1 + x["q"]) ** 2
+    plus, minus = x["lambda_1"] + x["lambda_2"], x["lambda_1"] - x["lambda_2"]
+    return 8 / 13 * ((1 + 7 * eta - 31 * eta ** 2) * plus
+                     + np.sqrt(np.clip(1 - 4 * eta, 0, None)) * (1 + 9 * eta - 11 * eta ** 2) * minus)
 
 
 def evidence(run):
@@ -154,7 +176,7 @@ def reconstruction(run, draws, rng):
     from .data import frequency_domain
     from .detectors import OMEGA_EARTH, detector, project, response, sidereal_time
     from .run import finite_detectors, get_event
-    from .waveforms import phenomd
+    from .waveforms import phenomd, phenomd_nrtidalv2
 
     data = run["info"]["data"]
     if "revision" in data:
@@ -179,14 +201,18 @@ def reconstruction(run, draws, rng):
         h = _precessing_signals(run["info"], event, fd, p, d, weight, rng)
     else:
         def signal(p):
-            h_plus, h_cross = phenomd(f, p["M_c"], p["q"], p["chi_1"], p["chi_2"], p["d_L"], p["iota"], s["f_ref"])
+            if "lambda_1" in p:
+                h_plus, h_cross = phenomd_nrtidalv2(f, p["M_c"], p["q"], p["chi_1"], p["chi_2"], p["lambda_1"],
+                                                    p["lambda_2"], p["d_L"], p["iota"], s["f_ref"])
+            else:
+                h_plus, h_cross = phenomd(f, p["M_c"], p["q"], p["chi_1"], p["chi_2"], p["d_L"], p["iota"], s["f_ref"])
             out = []
             for det in dets:
                 f_plus, f_cross, delay = response(det, p["ra"], p["dec"], p["psi"], gmst + OMEGA_EARTH * p["t_c"])
                 out.append(project(f, h_plus, h_cross, f_plus, f_cross, t_trigger + p["t_c"] + delay))
             return jnp.stack(out)
 
-        h = np.asarray(jax.jit(jax.vmap(signal))(p))
+        h = np.asarray(jax.jit(lambda q: jax.lax.map(signal, q, batch_size=10))(p))
         d_h = np.sum(np.conj(d) * weight * h, axis=(1, 2))
         phase = rng.vonmises(-np.angle(d_h), np.abs(d_h))
         h = h * np.exp(1j * phase)[:, None, None]
@@ -196,8 +222,10 @@ def reconstruction(run, draws, rng):
         rate = event.strain[det][2]
         n = round(duration * rate)
         args = (round(fd.f[0] / fd.df), np.sqrt(fd.psd[det] * duration / 2), n)
-        out[det] = {"t": fd.t_start + np.arange(n) / rate - s["trigger_time"], "data": _whiten(d[j], *args),
-                    "model": _whiten(h[:, j], *args)}
+        t = fd.t_start + np.arange(n) / rate - s["trigger_time"]
+        keep = (t > -T_SHOWN) & (t < T_SHOWN)          # the card shows a fraction of a second around the trigger
+        model = np.concatenate([_whiten(h[a:a + 50, j], *args)[:, keep] for a in range(0, len(h), 50)])
+        out[det] = {"t": t[keep], "data": _whiten(d[j], *args)[keep], "model": model}
     return out
 
 
@@ -300,6 +328,8 @@ def _reference(reference, rng, keys=PARAMETERS):
         lvk = reweighted(reference["lvk"])
         x = dict(lvk["samples"])
         x["chi_eff"], x["chi_p"] = effective_spins(x)
+        if "lambda_1" in x:
+            x["Lambda_tilde"] = tidal_deformability(x)
         x["t_c"] = 1e3 * x["t_c"]
         z, dz = lvk["log_bayes_factor"], lvk["log_bayes_factor_error"]
         text = (f"Reference: the LVK posterior ({lvk['analysis']}), reweighted to the prior of the runs (ESS "
@@ -381,9 +411,15 @@ def card(runs, folder, reference=None, rng=None):
         if ref:
             a_, b_ = np.quantile(ref["pooled"][k], [0.001, 0.999])
             lo, hi = min(lo, a_), max(hi, b_)
-        ranges.append((lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)))
+        ranges.append(_clip(k, (lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo)), info["analysis"]["prior"]))
+    # a narrow parameter (the chirp mass of a binary neutron star) is shown as its offset from a round value
+    zoom = {k: _zoom(*ranges[j]) for j, k in enumerate(keys) if k in ZOOM}
+    zoom = {k: v for k, v in zoom.items() if v is not None}
+    shown = lambda k, v: (v - zoom[k][0]) / zoom[k][1] if k in zoom else v
+    ranges = [tuple(shown(k, np.asarray(r))) for k, r in zip(keys, ranges, strict=True)]
+    axis_labels = [_zoom_label(k, *zoom[k], tex) if k in zoom else LABELS[k] for k in keys]
     if ref:
-        corner.corner(np.column_stack([ref["pooled"][k] for k in keys]), fig=fig, labels=[LABELS[k] for k in keys],
+        corner.corner(np.column_stack([shown(k, ref["pooled"][k]) for k in keys]), fig=fig, labels=axis_labels,
                       range=ranges, bins=30, smooth=1.0, levels=(0.68, 0.95), color=C["reference"],
                       plot_datapoints=False, fill_contours=True, max_n_ticks=3, label_kwargs={"fontsize": 15},
                       labelpad=0.1, hist_kwargs={"density": True, "histtype": "stepfilled", "alpha": 0.5, "lw": 0})
@@ -393,7 +429,7 @@ def card(runs, folder, reference=None, rng=None):
                    frameon=False)
     for r, (x, w), c in zip(runs, samples, colours, strict=True):
         label = r["info"]["hardware"]["label"]
-        corner.corner(np.column_stack([x[k] for k in keys]), weights=w, fig=fig, labels=[LABELS[k] for k in keys],
+        corner.corner(np.column_stack([shown(k, x[k]) for k in keys]), weights=w, fig=fig, labels=axis_labels,
                       range=ranges, bins=30, smooth=1.0, levels=(0.68, 0.95), color=c,
                       plot_datapoints=False, plot_density=False, fill_contours=False, no_fill_contours=True,
                       max_n_ticks=3, label_kwargs={"fontsize": 15}, labelpad=0.1,
@@ -520,12 +556,12 @@ def card(runs, folder, reference=None, rng=None):
     y += 1.9 + 0.75 + 0.5 * variants
 
     cols = [("Parameter", xr), ("Median, 90\\%" if tex else "Median, 90%", xr + 1.45),
-            ("Largest JSD [bits]", xr + 2.75)] + ([(f"JSD to {ref['name']} [bits]", xr + 4.2)] if ref else [])
+            (f"Largest JSD [{JSD_UNIT}]", xr + 2.75)] + ([(f"JSD to {ref['name']} [{JSD_UNIT}]", xr + 4.2)] if ref else [])
     rows = []
     for k in keys:
         v = worst[k][0] if worst[k] is not None else None
-        rows.append([LABELS[k], _interval(pooled[k]), "-" if v is None else f"{v:.4f}"]
-                    + ([f"{to_ref[k]:.4f}"] if ref else []))
+        rows.append([LABELS[k], _interval(pooled[k]), "-" if v is None else f"{JSD_SCALE * v:.1f}"]
+                    + ([f"{JSD_SCALE * to_ref[k]:.1f}"] if ref else []))
     _table(fig, W, H, cols, rows, y, row, xr + wr, fontsize=10.5)
 
     made = f"gwsl {__version__} ({(_commit() or 'unknown commit')[:7]})"
@@ -868,7 +904,36 @@ def _band(a):
 def _prior(p):
     return (f"a detector-frame chirp mass from {p['M_c'][0]:.2f} to {p['M_c'][1]:.2f} solar masses, a mass ratio above "
             f"{p['q_min']:g}, spin magnitudes below {p['a_max']:g}, a luminosity distance from {p['d_L'][0]:g} to "
-            f"{p['d_L'][1]:g} Mpc and an arrival time within {p['t_c'][0]:+.3g} to {p['t_c'][1]:+.3g} s of the trigger")
+            f"{p['d_L'][1]:g} Mpc and an arrival time within {p['t_c'][0]:+.3g} to {p['t_c'][1]:+.3g} s of the trigger"
+            + (f"; tidal deformabilities up to {p['lambda_max']:g}, and the sky fixed at (ra, dec) = ({p['ra']:g}, "
+               f"{p['dec']:g}) rad" if "lambda_max" in p else ""))
+
+
+def _clip(k, r, p):
+    """The range of a corner panel kept within the prior of the runs (``result.json``'s), where it has a hard edge."""
+    edges = {"q": (p.get("q_min"), 1.0), "chi_1": (-p.get("a_max", 1), p.get("a_max", 1)),
+             "chi_2": (-p.get("a_max", 1), p.get("a_max", 1)), "iota": (0.0, np.pi), "theta_jn": (0.0, np.pi),
+             "lambda_1": (0.0, p.get("lambda_max")), "lambda_2": (0.0, p.get("lambda_max")), "Lambda_tilde": (0.0, None),
+             "chi_p": (0.0, None)}
+    lo, hi = edges.get(k, (None, None))
+    return (r[0] if lo is None else max(r[0], lo), r[1] if hi is None else min(r[1], hi))
+
+
+def _zoom(lo, hi):
+    """For a range much narrower than its values, the round value to subtract and the power of ten to divide by, so
+    that the ticks read as a few significant figures; None for a range that reads well as it is."""
+    if hi - lo > 1e-3 * max(abs(lo), abs(hi)):
+        return None
+    e = int(np.floor(np.log10(hi - lo)))
+    offset = np.round(0.5 * (lo + hi), -e)
+    return float(offset), 10.0 ** e
+
+
+def _zoom_label(k, offset, scale, tex):
+    symbol, unit = ZOOM[k]
+    e = int(round(np.log10(scale)))
+    digits = max(0, -e)
+    return rf"${symbol} - {offset:.{digits}f}$ [$10^{{{e}}}$ {unit}]"
 
 
 PER_RUN = ("seed", "log_x0")       # sampler settings of each run: its seed, and the start of its prior volume
