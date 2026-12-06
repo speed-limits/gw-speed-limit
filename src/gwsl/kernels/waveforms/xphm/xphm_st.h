@@ -16,6 +16,8 @@
 // modes need double precision for their phase (xphm.h).
 #pragma once
 
+#include <vector>
+
 #include "waveforms/xphm/spintaylor.h"
 #include "waveforms/xphm/xphm.h"
 
@@ -118,6 +120,20 @@ GWSL_HD int xphm_st_setup(double m1, double m2, const double* chi1, const double
     const int status = xphm_st_finish(m1, m2, chi1, chi2, distance, inclination, phi_ref, f_ref, r, slots, w);
     if (status == VALID && !w->msa) xphm_st_modes(m1, m2, chi1, chi2, distance, inclination, phi_ref, f_ref, w);
     return status;
+}
+
+// xphm_st_setup on the host, with slots that grow. A solve that fills its slots is run again with slots of twice the
+// size, up to MAX_CAPACITY nodes a side; the nodes do not depend on the size. memory holds the slots, and the nodes
+// of w point into it.
+inline int xphm_st_setup_growing(double m1, double m2, const double* chi1, const double* chi2, double distance,
+                                 double inclination, double phi_ref, double f_ref, const SpinTaylorSettings& s,
+                                 std::vector<double>& memory, XPHMST* w, bool gate = true) {
+    for (int capacity = 256;; capacity *= 2) {
+        memory.assign(node_doubles(capacity), 0.0);
+        const int status = xphm_st_setup(m1, m2, chi1, chi2, distance, inclination, phi_ref, f_ref, s,
+                                         node_slots(memory.data(), capacity), w, gate);
+        if (status != FULL) return status;
+    }
 }
 
 // The pieces at the frequency f [Hz]: h, t_plus, t_cross, each N_MODES values (see xphm.h)

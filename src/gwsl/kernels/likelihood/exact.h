@@ -219,19 +219,8 @@ inline double exact_precessing_log_likelihood(const ExactTables& t, const ExactP
     constexpr int N = EXACT_NODES;
     XPHMST w;
     if (x.spintaylor) {
-        int status, capacity = 256;
-        for (;;) {  // a full slot is solved again with twice the slots (the nodes do not depend on them)
-            memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
-            double* m = memory.data();
-            const NodeSlots slots = {{m, m + capacity},
-                                     {m + 2 * capacity, m + (2 + NODE) * capacity},
-                                     {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
-                                     capacity};
-            status = xphm_st_setup(p[XP_M1], p[XP_M2], p + XP_CHI1, p + XP_CHI2, 1.0, p[XP_IOTA], 0.0, t.f_ref,
-                                   x.settings, slots, &w);
-            if (status != FULL) break;
-            capacity *= 2;
-        }
+        const int status = xphm_st_setup_growing(p[XP_M1], p[XP_M2], p + XP_CHI1, p + XP_CHI2, 1.0, p[XP_IOTA], 0.0,
+                                                 t.f_ref, x.settings, memory, &w);
         if (status != VALID) return -INFINITY;
     } else {
         xphm_setup(p[XP_M1], p[XP_M2], p + XP_CHI1, p + XP_CHI2, 1.0, p[XP_IOTA], 0.0, t.f_ref, &w.w);

@@ -71,15 +71,10 @@ __global__ void density_kernel(Chart c, Tables t, const float* u, int n, int d, 
 }
 
 static ffi::Error density_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Floats points, Floats chart,
-                               Floats edges, Floats widths, Floats bins, Floats detectors, Floats basis,
-                               Floats variances, Floats qnm_ringdown, Floats qnm_damping, Floats scalars,
-                               float shift_max, float calibration_shift_max, int32_t waveform,
-                               ffi::ResultBuffer<ffi::F32> out) {
-    float v[4];  // 1 / the scale of the fiducial, f_ref, df and gmst
+                               GWSL_ALIGNED_ARGUMENTS, ffi::ResultBuffer<ffi::F32> out) {
+    float v[4];
     host_floats(stream, scalars, v, 4);
-    const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
-    Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
-                      inv_scale, shift_max, calibration_shift_max, waveform);
+    Tables t = GWSL_ALIGNED_TABLES(v);
     StageTables stage;
     bool staged = false;
     ffi::Error error = device_tables(stream, scratch, t, &stage, &staged);
@@ -110,27 +105,10 @@ static ffi::Error density_cuda(cudaStream_t stream, ffi::ScratchAllocator scratc
 
 }  // namespace gwsl
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_likelihood_cuda, gwsl::likelihood_cuda,
-                              GWSL_BIND_LIKELIHOOD(xla::ffi::Ffi::Bind()
-                                                       .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                                       .Ctx<xla::ffi::ScratchAllocator>()));
+XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_likelihood_cuda, gwsl::likelihood_cuda, GWSL_BIND_LIKELIHOOD(GWSL_BIND_CUDA));
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_density_cuda, gwsl::density_cuda,
-                              xla::ffi::Ffi::Bind()
-                                  .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                  .Ctx<xla::ffi::ScratchAllocator>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()  // (4,): 1 / the scale of the fiducial, f_ref, df, gmst
-                                  .Attr<float>("shift_max")
-                                  .Attr<float>("calibration_shift_max")
-                                  .Attr<int32_t>("waveform")
+                              GWSL_BIND_ALIGNED(GWSL_BIND_CUDA
+                                                    .Arg<gwsl::Floats>()   // points
+                                                    .Arg<gwsl::Floats>())  // chart
                                   .Ret<gwsl::Floats>());

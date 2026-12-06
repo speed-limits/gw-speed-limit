@@ -79,19 +79,11 @@ static void walkers(int group, cudaStream_t stream, const Chart& c, const Tables
     else launch_walkers<SmallGroup, 3, 1>(stream, c, t, s, a);
 }
 
-static ffi::Error de_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Floats u0, Floats l0, Floats log_x0,
-                                ffi::Buffer<ffi::U32> seed_words, Floats chart, Floats edges, Floats widths,
-                                Floats bins, Floats detectors, Floats basis, Floats variances, Floats qnm_ringdown,
-                                Floats qnm_damping, Floats scalars, float shift_max, float calibration_shift_max,
-                                int32_t waveform, int32_t n_delete, int32_t n_steps, int32_t max_iter, float dlogz,
-                                ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u,
-                                ffi::ResultBuffer<ffi::F32> live_l, ffi::ResultBuffer<ffi::F32> dead_u,
-                                ffi::ResultBuffer<ffi::F32> dead_l) {
-    float v[4];  // 1 / the scale of the fiducial, f_ref, df and gmst
+static ffi::Error de_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, GWSL_STAGE_ARGUMENTS,
+                                GWSL_ALIGNED_ARGUMENTS, GWSL_DE_SETTINGS) {
+    float v[4];
     host_floats(stream, scalars, v, 4);
-    const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
-    Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
-                      inv_scale, shift_max, calibration_shift_max, waveform);
+    Tables t = GWSL_ALIGNED_TABLES(v);
     StageTables stage;
     bool staged = false;
     ffi::Error error = device_tables(stream, scratch, t, &stage, &staged);
@@ -237,23 +229,11 @@ __global__ void warp_batch(Chart c, Tables t, const float* rows, const int* coun
     if (lane == 0) out[index[j]] = value;
 }
 
-// The sampler settings of a latent stage on the GPU, after the arguments of the call
-#define GWSL_LATENT_SETTINGS                                                                                           \
-    int32_t n_delete, int32_t n_candidates, int32_t n_modes, int32_t n_blocks, int32_t max_iter, int32_t mode_mask,    \
-        int32_t adapt, float width, float rscale, float dlogz, float initial_blocks, float min_blocks, float target,   \
-        float smooth, float factor, std::string_view head, std::string_view block,                                     \
-        ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u,                                    \
-        ffi::ResultBuffer<ffi::F32> live_l, ffi::ResultBuffer<ffi::F32> dead_u, ffi::ResultBuffer<ffi::F32> dead_l
-#define GWSL_LATENT_SETTING_NAMES                                                                                      \
-    n_delete, n_candidates, n_modes, n_blocks, max_iter, mode_mask, adapt, width, rscale, dlogz, initial_blocks,       \
-        min_blocks, target, smooth, factor, head, block, iterations, live_u, live_l, dead_u, dead_l
-
 // One stage of the sampler of gwsl.latent on the GPU (latent_gpu.cuh): the whole loop in one graph. make(c, d,
 // max_rows, take) gives the density of a batch of rows (empty if it could not take its memory)
 template <class Make>
-static ffi::Error latent_stage_with(cudaStream_t stream, ffi::ScratchAllocator& scratch, Floats u0, Floats l0,
-                                    Floats log_x0, ffi::Buffer<ffi::U32> seed_words, Floats chart, Floats mirrors,
-                                    GWSL_LATENT_SETTINGS, Make make) {
+static ffi::Error latent_stage_with(cudaStream_t stream, ffi::ScratchAllocator& scratch, GWSL_STAGE_ARGUMENTS,
+                                    Floats mirrors, GWSL_LATENT_SETTINGS, Make make) {
     const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1], K = n_delete, S = n_candidates;
     std::vector<float> chart_host(CHART_SIZE), planes_f(mirrors.element_count());
     uint32_t words[2];
@@ -316,17 +296,11 @@ static ffi::Error latent_stage_with(cudaStream_t stream, ffi::ScratchAllocator& 
 }
 
 // The stage with the aligned density: by the staged form (staged_batch_density) or the warp form
-static ffi::Error latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Floats u0, Floats l0,
-                                    Floats log_x0, ffi::Buffer<ffi::U32> seed_words, Floats chart, Floats mirrors,
-                                    Floats edges, Floats widths, Floats bins, Floats detectors, Floats basis,
-                                    Floats variances, Floats qnm_ringdown, Floats qnm_damping, Floats scalars,
-                                    float shift_max, float calibration_shift_max, int32_t waveform,
-                                    GWSL_LATENT_SETTINGS) {
-    float v[4];  // 1 / the scale of the fiducial, f_ref, df and gmst
+static ffi::Error latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, GWSL_STAGE_ARGUMENTS,
+                                    Floats mirrors, GWSL_ALIGNED_ARGUMENTS, GWSL_LATENT_SETTINGS) {
+    float v[4];
     host_floats(stream, scalars, v, 4);
-    const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
-    Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
-                      inv_scale, shift_max, calibration_shift_max, waveform);
+    Tables t = GWSL_ALIGNED_TABLES(v);
     StageTables stage;
     bool staged = false;
     ffi::Error error = device_tables(stream, scratch, t, &stage, &staged);
@@ -341,12 +315,10 @@ static ffi::Error latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator s
             else warp_batch<<<(n + WARPS - 1) / WARPS, 32 * WARPS, 0, s>>>(c, t, rows, count, index, d, memory, out);
         };
     };
-    return latent_stage_with(stream, scratch, u0, l0, log_x0, seed_words, chart, mirrors, GWSL_LATENT_SETTING_NAMES,
-                             make);
+    return latent_stage_with(stream, scratch, GWSL_STAGE_NAMES, mirrors, GWSL_LATENT_SETTING_NAMES, make);
 }
 
-static ffi::Error precessing_latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Floats u0, Floats l0,
-                                               Floats log_x0, ffi::Buffer<ffi::U32> seed_words, Floats chart,
+static ffi::Error precessing_latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, GWSL_STAGE_ARGUMENTS,
                                                Floats mirrors, GWSL_PRECESSING_ARGUMENTS, GWSL_LATENT_SETTINGS) {
     PrecessingTables t = GWSL_PRECESSING_TABLES;
     ffi::Error error = check(t, doubles, floats);
@@ -356,8 +328,7 @@ static ffi::Error precessing_latent_stage_cuda(cudaStream_t stream, ffi::Scratch
         if (!c.precessing) return {};
         return precessing_stage_density(stream, c, t, d, max_rows, take, &tally);
     };
-    error =
-        latent_stage_with(stream, scratch, u0, l0, log_x0, seed_words, chart, mirrors, GWSL_LATENT_SETTING_NAMES, make);
+    error = latent_stage_with(stream, scratch, GWSL_STAGE_NAMES, mirrors, GWSL_LATENT_SETTING_NAMES, make);
     if (tally && t.waveform == XPHM_SPINTAYLOR) report_resolves(stream, tally);
     return error;
 }
@@ -365,110 +336,12 @@ static ffi::Error precessing_latent_stage_cuda(cudaStream_t stream, ffi::Scratch
 }  // namespace gwsl
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_de_stage_cuda, gwsl::de_stage_cuda,
-                              xla::ffi::Ffi::Bind()
-                                  .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                  .Ctx<xla::ffi::ScratchAllocator>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<xla::ffi::Buffer<xla::ffi::U32>>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()  // (4,): 1 / the scale of the fiducial, f_ref, df, gmst
-                                  .Attr<float>("shift_max")
-                                  .Attr<float>("calibration_shift_max")
-                                  .Attr<int32_t>("waveform")
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_steps")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<float>("dlogz")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>());
+                              GWSL_BIND_DE(GWSL_BIND_ALIGNED(GWSL_BIND_STAGE(GWSL_BIND_CUDA))));
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_latent_stage_cuda, gwsl::latent_stage_cuda,
-                              xla::ffi::Ffi::Bind()
-                                  .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                  .Ctx<xla::ffi::ScratchAllocator>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<xla::ffi::Buffer<xla::ffi::U32>>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()  // (4,): 1 / the scale of the fiducial, f_ref, df, gmst
-                                  .Attr<float>("shift_max")
-                                  .Attr<float>("calibration_shift_max")
-                                  .Attr<int32_t>("waveform")
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_candidates")
-                                  .Attr<int32_t>("n_modes")
-                                  .Attr<int32_t>("n_blocks")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<int32_t>("mode_mask")
-                                  .Attr<int32_t>("adapt")
-                                  .Attr<float>("width")
-                                  .Attr<float>("rscale")
-                                  .Attr<float>("dlogz")
-                                  .Attr<float>("initial_blocks")
-                                  .Attr<float>("min_blocks")
-                                  .Attr<float>("target")
-                                  .Attr<float>("smooth")
-                                  .Attr<float>("factor")
-                                  .Attr<std::string_view>("head")
-                                  .Attr<std::string_view>("block")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>());
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    gwsl_latent_stage_cuda, gwsl::latent_stage_cuda,
+    GWSL_BIND_LATENT(GWSL_BIND_ALIGNED(GWSL_BIND_STAGE(GWSL_BIND_CUDA).Arg<gwsl::Floats>())));  // mirrors (m, 4)
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_latent_stage_cuda, gwsl::precessing_latent_stage_cuda,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                                       .Ctx<xla::ffi::ScratchAllocator>()
-                                                       .Arg<gwsl::Floats>()                     // u0
-                                                       .Arg<gwsl::Floats>()                     // l0
-                                                       .Arg<gwsl::Floats>()                     // log_x0
-                                                       .Arg<xla::ffi::Buffer<xla::ffi::U32>>()  // the seed
-                                                       .Arg<gwsl::Floats>()                     // chart
-                                                       .Arg<gwsl::Floats>())                    // mirrors
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_candidates")
-                                  .Attr<int32_t>("n_modes")
-                                  .Attr<int32_t>("n_blocks")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<int32_t>("mode_mask")
-                                  .Attr<int32_t>("adapt")
-                                  .Attr<float>("width")
-                                  .Attr<float>("rscale")
-                                  .Attr<float>("dlogz")
-                                  .Attr<float>("initial_blocks")
-                                  .Attr<float>("min_blocks")
-                                  .Attr<float>("target")
-                                  .Attr<float>("smooth")
-                                  .Attr<float>("factor")
-                                  .Attr<std::string_view>("head")
-                                  .Attr<std::string_view>("block")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>());
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    gwsl_precessing_latent_stage_cuda, gwsl::precessing_latent_stage_cuda,
+    GWSL_BIND_LATENT(GWSL_BIND_PRECESSING(GWSL_BIND_STAGE(GWSL_BIND_CUDA).Arg<gwsl::Floats>())));  // mirrors

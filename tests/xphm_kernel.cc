@@ -38,23 +38,11 @@ void xphm_pieces_batch(int n, const double* params, int n_f, const double* f, in
 void xphm_st_pieces_batch(int n, const double* params, int n_f, const double* f, const double* settings,
                           int twist_float, double* out, int* route, double* ends) {
     const SpinTaylorSettings s = {settings[0], settings[1], settings[2], settings[3], settings[4] == 1.0};
-    int capacity = 256;
     std::vector<double> memory;
     for (int i = 0; i < n; ++i) {
         const double* p = params + 12 * i;
         XPHMST w;
-        int status;
-        for (;;) {
-            memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
-            double* m = memory.data();
-            const NodeSlots slots = {{m, m + capacity},
-                                     {m + 2 * capacity, m + (2 + NODE) * capacity},
-                                     {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
-                                     capacity};
-            status = xphm_st_setup(p[0], p[1], p + 2, p + 5, p[8], p[9], p[10], p[11], s, slots, &w);
-            if (status != FULL) break;
-            capacity *= 2;
-        }
+        const int status = xphm_st_setup_growing(p[0], p[1], p + 2, p + 5, p[8], p[9], p[10], p[11], s, memory, &w);
         route[i] = status == VALID ? (w.msa ? 1 : 0) : -1;
         const bool st = status == VALID && !w.msa;
         ends[2 * i] = st ? w.head.x0 / w.w.m_sec : NAN;
@@ -83,33 +71,19 @@ void xphm_st_pieces_batch(int n, const double* params, int n_f, const double* f,
 // last: (n,) the index of LAL's last sample (NaN without the SpinTaylor angles); gated: (n,) whether the gate asked.
 void xphm_st_last_batch(int n, const double* params, const double* settings, int gate, double* last, int* gated) {
     const SpinTaylorSettings s = {settings[0], settings[1], settings[2], settings[3], settings[4] == 1.0};
-    int capacity = 256;
     std::vector<double> memory;
     for (int i = 0; i < n; ++i) {
         const double* p = params + 12 * i;
         XPHMST w;
-        int status;
-        for (;;) {
-            memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
-            double* m = memory.data();
-            const NodeSlots slots = {{m, m + capacity},
-                                     {m + 2 * capacity, m + (2 + NODE) * capacity},
-                                     {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
-                                     capacity};
-            status = xphm_st_setup(p[0], p[1], p + 2, p + 5, p[8], p[9], p[10], p[11], s, slots, &w, gate != 0);
-            if (status != FULL) break;
-            capacity *= 2;
-        }
+        const int status =
+            xphm_st_setup_growing(p[0], p[1], p + 2, p + 5, p[8], p[9], p[10], p[11], s, memory, &w, gate != 0);
         const bool st = status == VALID && !w.msa;
         last[i] = st ? w.head.last : NAN;
         gated[i] = 0;
         if (st) {  // the gate again, on a fresh solve of the source
-            memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
-            double* m = memory.data();
-            const NodeSlots slots = {{m, m + capacity},
-                                     {m + 2 * capacity, m + (2 + NODE) * capacity},
-                                     {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
-                                     capacity};
+            const int capacity = (int)(memory.size() / node_doubles(1));
+            memory.assign(memory.size(), 0.0);
+            const NodeSlots slots = node_slots(memory.data(), capacity);
             SideResult r[2];
             for (int side = 0; side < 2; ++side) r[side] = solve_side(w.row, side, s.tol, slots);
             gated[i] = spintaylor_end_needed(w.row, slots, r);

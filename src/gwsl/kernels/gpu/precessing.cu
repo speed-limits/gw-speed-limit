@@ -217,17 +217,12 @@ static ffi::Error precessing_likelihood_cuda(cudaStream_t stream, ffi::ScratchAl
 }  // namespace gwsl
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_likelihood_cuda, gwsl::precessing_likelihood_cuda,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                                       .Ctx<xla::ffi::ScratchAllocator>()
-                                                       .Arg<gwsl::Doubles>())  // params
-                                  .Ret<gwsl::Floats>()                         // log_likelihood
-                                  .Ret<gwsl::Floats>());                       // shift
+                              GWSL_BIND_PRECESSING(GWSL_BIND_CUDA.Arg<gwsl::Doubles>())  // params
+                                  .Ret<gwsl::Floats>()                                   // log_likelihood
+                                  .Ret<gwsl::Floats>());                                 // shift
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_density_cuda, gwsl::precessing_density_cuda,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                                       .Ctx<xla::ffi::ScratchAllocator>()
+                              GWSL_BIND_PRECESSING(GWSL_BIND_CUDA
                                                        .Arg<gwsl::Floats>()   // points
                                                        .Arg<gwsl::Floats>())  // chart
                                   .Ret<gwsl::Floats>());

@@ -502,6 +502,17 @@ struct NodeSlots {
     int capacity;  // the nodes of a slot
 };
 
+// The number of doubles that slots of `capacity` nodes a side take.
+GWSL_HD size_t node_doubles(int capacity) { return (size_t)2 * capacity * (1 + NODE + NODE_T); }
+
+// The slots of `capacity` nodes a side, in memory of node_doubles(capacity) doubles.
+GWSL_HD NodeSlots node_slots(double* m, int capacity) {
+    return {{m, m + capacity},
+            {m + 2 * capacity, m + (2 + NODE) * capacity},
+            {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
+            capacity};
+}
+
 enum { VALID = 0, NO_SOLVE = 1, FULL = 2, FAILED = 3 };
 
 struct SideResult {

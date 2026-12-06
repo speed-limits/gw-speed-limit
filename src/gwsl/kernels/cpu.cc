@@ -207,16 +207,55 @@ static uint64_t seed_of(const ffi::Buffer<ffi::U32>& words) {
     return ((uint64_t)words.typed_data()[0] << 32) | words.typed_data()[1];
 }
 
+// ----------------------------------------------------------------------------------------------- the stages
+// One DE stage with the density of the tables t (Density: AlignedDensity or PrecessingDensity).
+template <class Density, class T>
+static ffi::Error de_stage_handler(const T& t, GWSL_STAGE_ARGUMENTS, GWSL_DE_SETTINGS) {
+    Chart c = chart_from(chart.typed_data());
+    const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1], K = n_delete;
+    if (d != c.n_dimensions || (N - K) / 2 < 2) return ffi::Error::InvalidArgument("bad sizes");
+    iterations->typed_data()[0] = de_stage_run(
+        Density(c, t), N, d, K, n_steps, max_iter, dlogz, seed_of(seed_words), log_x0.typed_data()[0], u0.typed_data(),
+        l0.typed_data(), dead_u->typed_data(), dead_l->typed_data(), live_u->typed_data(), live_l->typed_data());
+    return ffi::Error::Success();
+}
+
+// One stage of the sampler of gwsl.latent (latent.h) with the density of the tables t.
+template <class Density, class T>
+static ffi::Error latent_stage_handler(const T& t, GWSL_STAGE_ARGUMENTS, Floats mirrors, GWSL_LATENT_SETTINGS) {
+    Chart c = chart_from(chart.typed_data());
+    const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1];
+    if (d != c.n_dimensions) return ffi::Error::InvalidArgument("bad sizes");
+    const LatentSettings s{N,
+                           n_delete,
+                           n_candidates,
+                           n_modes,
+                           max_iter,
+                           std::string(head),
+                           std::string(block),
+                           n_blocks,
+                           width,
+                           rscale,
+                           dlogz,
+                           (uint32_t)mode_mask,
+                           adapt != 0,
+                           initial_blocks,
+                           min_blocks,
+                           target,
+                           smooth,
+                           factor};
+    std::vector<double> planes(mirrors.typed_data(), mirrors.typed_data() + mirrors.element_count());
+    iterations->typed_data()[0] = latent_stage_run(
+        Density(c, t), s, c, planes, d, seed_of(seed_words), log_x0.typed_data()[0], u0.typed_data(), l0.typed_data(),
+        dead_u->typed_data(), dead_l->typed_data(), live_u->typed_data(), live_l->typed_data());
+    return ffi::Error::Success();
+}
+
 // ------------------------------------------------------------------------------------- the aligned-spin handlers
 // The density ln(L pi V) of points of the unit cube (density.h)
-static ffi::Error density_cpu(Floats points, Floats chart, Floats edges, Floats widths, Floats bins, Floats detectors,
-                              Floats basis, Floats variances, Floats qnm_ringdown, Floats qnm_damping, Floats scalars,
-                              float shift_max, float calibration_shift_max, int32_t waveform,
+static ffi::Error density_cpu(Floats points, Floats chart, GWSL_ALIGNED_ARGUMENTS,
                               ffi::ResultBuffer<ffi::F32> log_density_out) {
-    const float* v = scalars.typed_data();  // 1 / the scale of the fiducial, f_ref, df and gmst
-    const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
-    Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
-                      inv_scale, shift_max, calibration_shift_max, waveform);
+    Tables t = GWSL_ALIGNED_TABLES(scalars.typed_data());
     ffi::Error error = check(t);
     if (error.failure()) return error;
     if (chart.element_count() != CHART_SIZE) return ffi::Error::InvalidArgument("the chart has the wrong size");
@@ -227,95 +266,21 @@ static ffi::Error density_cpu(Floats points, Floats chart, Floats edges, Floats 
     return ffi::Error::Success();
 }
 
-static ffi::Error de_stage_cpu(Floats u0, Floats l0, Floats log_x0, ffi::Buffer<ffi::U32> seed_words, Floats chart,
-                               Floats edges, Floats widths, Floats bins, Floats detectors, Floats basis,
-                               Floats variances, Floats qnm_ringdown, Floats qnm_damping, Floats scalars,
-                               float shift_max, float calibration_shift_max, int32_t waveform, int32_t n_delete,
-                               int32_t n_steps, int32_t max_iter, float dlogz, ffi::ResultBuffer<ffi::S32> iterations,
-                               ffi::ResultBuffer<ffi::F32> live_u, ffi::ResultBuffer<ffi::F32> live_l,
-                               ffi::ResultBuffer<ffi::F32> dead_u, ffi::ResultBuffer<ffi::F32> dead_l) {
-    const float* v = scalars.typed_data();  // 1 / the scale of the fiducial, f_ref, df and gmst
-    const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
-    Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
-                      inv_scale, shift_max, calibration_shift_max, waveform);
+static ffi::Error de_stage_cpu(GWSL_STAGE_ARGUMENTS, GWSL_ALIGNED_ARGUMENTS, GWSL_DE_SETTINGS) {
+    Tables t = GWSL_ALIGNED_TABLES(scalars.typed_data());
     ffi::Error error = check(t);
     if (error.failure()) return error;
-    Chart c = chart_from(chart.typed_data());
-    const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1], K = n_delete;
-    if (d != c.n_dimensions || (N - K) / 2 < 2) return ffi::Error::InvalidArgument("bad sizes");
-    iterations->typed_data()[0] =
-        de_stage_run(AlignedDensity(c, t), N, d, K, n_steps, max_iter, dlogz, seed_of(seed_words),
-                     log_x0.typed_data()[0], u0.typed_data(), l0.typed_data(), dead_u->typed_data(),
-                     dead_l->typed_data(), live_u->typed_data(), live_l->typed_data());
-    return ffi::Error::Success();
+    return de_stage_handler<AlignedDensity>(t, GWSL_STAGE_NAMES, GWSL_DE_SETTING_NAMES);
 }
 
-static LatentSettings latent_settings(int N, int32_t n_delete, int32_t n_candidates, int32_t n_modes, int32_t n_blocks,
-                                      int32_t max_iter, int32_t mode_mask, int32_t adapt, float width, float rscale,
-                                      float dlogz, float initial_blocks, float min_blocks, float target, float smooth,
-                                      float factor, std::string_view head, std::string_view block) {
-    return LatentSettings{N,
-                          n_delete,
-                          n_candidates,
-                          n_modes,
-                          max_iter,
-                          std::string(head),
-                          std::string(block),
-                          n_blocks,
-                          width,
-                          rscale,
-                          dlogz,
-                          (uint32_t)mode_mask,
-                          adapt != 0,
-                          initial_blocks,
-                          min_blocks,
-                          target,
-                          smooth,
-                          factor};
-}
-
-// One stage of the sampler of gwsl.latent (latent.h)
-static ffi::Error latent_stage_cpu(Floats u0, Floats l0, Floats log_x0, ffi::Buffer<ffi::U32> seed_words, Floats chart,
-                                   Floats mirrors, Floats edges, Floats widths, Floats bins, Floats detectors,
-                                   Floats basis, Floats variances, Floats qnm_ringdown, Floats qnm_damping,
-                                   Floats scalars, float shift_max, float calibration_shift_max, int32_t waveform,
-                                   int32_t n_delete, int32_t n_candidates, int32_t n_modes, int32_t n_blocks,
-                                   int32_t max_iter, int32_t mode_mask, int32_t adapt, float width, float rscale,
-                                   float dlogz, float initial_blocks, float min_blocks, float target, float smooth,
-                                   float factor, std::string_view head, std::string_view block,
-                                   ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u,
-                                   ffi::ResultBuffer<ffi::F32> live_l, ffi::ResultBuffer<ffi::F32> dead_u,
-                                   ffi::ResultBuffer<ffi::F32> dead_l) {
-    const float* v = scalars.typed_data();  // 1 / the scale of the fiducial, f_ref, df and gmst
-    const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
-    Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
-                      inv_scale, shift_max, calibration_shift_max, waveform);
+static ffi::Error latent_stage_cpu(GWSL_STAGE_ARGUMENTS, Floats mirrors, GWSL_ALIGNED_ARGUMENTS, GWSL_LATENT_SETTINGS) {
+    Tables t = GWSL_ALIGNED_TABLES(scalars.typed_data());
     ffi::Error error = check(t);
     if (error.failure()) return error;
-    Chart c = chart_from(chart.typed_data());
-    const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1];
-    if (d != c.n_dimensions) return ffi::Error::InvalidArgument("bad sizes");
-    const LatentSettings s =
-        latent_settings(N, n_delete, n_candidates, n_modes, n_blocks, max_iter, mode_mask, adapt, width, rscale, dlogz,
-                        initial_blocks, min_blocks, target, smooth, factor, head, block);
-    std::vector<double> planes(mirrors.typed_data(), mirrors.typed_data() + mirrors.element_count());
-    iterations->typed_data()[0] = latent_stage_run(
-        AlignedDensity(c, t), s, c, planes, d, seed_of(seed_words), log_x0.typed_data()[0], u0.typed_data(),
-        l0.typed_data(), dead_u->typed_data(), dead_l->typed_data(), live_u->typed_data(), live_l->typed_data());
-    return ffi::Error::Success();
+    return latent_stage_handler<AlignedDensity>(t, GWSL_STAGE_NAMES, mirrors, GWSL_LATENT_SETTING_NAMES);
 }
 
 // ---------------------------------------------------------------------------------------- the precessing handlers
-#define GWSL_PRECESSING_ARGUMENTS                                                                                      \
-    Words doubles, Floats floats, Floats qnm_ringdown, Floats qnm_damping, int32_t n_detectors, int32_t n_edges,       \
-        int32_t n_nodes, int32_t n_phase, int32_t waveform, double f_ref, double gmst, double f_min, double delta_f,   \
-        double f_top, double tol, int32_t spintaylor_end, float df, float prune, float calibration_shift_max,          \
-        float shift_max
-#define GWSL_PRECESSING_TABLES                                                                                         \
-    precessing_tables(doubles, floats, qnm_ringdown, qnm_damping, n_detectors, n_edges, n_nodes, n_phase, waveform,    \
-                      f_ref, gmst, f_min, delta_f, f_top, tol, spintaylor_end, df, prune, calibration_shift_max,       \
-                      shift_max)
-
 // The precessing likelihood of a batch of physical points (n, N_PRECESSING_PARAMETERS) with the linear-free shift of
 // each, called from the loop of a JAX sampler
 static ffi::Error precessing_likelihood_cpu(Doubles params, GWSL_PRECESSING_ARGUMENTS,
@@ -358,142 +323,37 @@ static ffi::Error precessing_density_cpu(Floats points, Floats chart, GWSL_PRECE
     return ffi::Error::Success();
 }
 
-static ffi::Error precessing_de_stage_cpu(Floats u0, Floats l0, Floats log_x0, ffi::Buffer<ffi::U32> seed_words,
-                                          Floats chart, GWSL_PRECESSING_ARGUMENTS, int32_t n_delete, int32_t n_steps,
-                                          int32_t max_iter, float dlogz, ffi::ResultBuffer<ffi::S32> iterations,
-                                          ffi::ResultBuffer<ffi::F32> live_u, ffi::ResultBuffer<ffi::F32> live_l,
-                                          ffi::ResultBuffer<ffi::F32> dead_u, ffi::ResultBuffer<ffi::F32> dead_l) {
+static ffi::Error precessing_de_stage_cpu(GWSL_STAGE_ARGUMENTS, GWSL_PRECESSING_ARGUMENTS, GWSL_DE_SETTINGS) {
     const PrecessingTables t = GWSL_PRECESSING_TABLES;
     ffi::Error error = check(t, doubles, floats);
     if (error.failure()) return error;
-    Chart c = chart_from(chart.typed_data());
-    const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1], K = n_delete;
-    if (d != c.n_dimensions || (N - K) / 2 < 2) return ffi::Error::InvalidArgument("bad sizes");
-    iterations->typed_data()[0] =
-        de_stage_run(PrecessingDensity(c, t), N, d, K, n_steps, max_iter, dlogz, seed_of(seed_words),
-                     log_x0.typed_data()[0], u0.typed_data(), l0.typed_data(), dead_u->typed_data(),
-                     dead_l->typed_data(), live_u->typed_data(), live_l->typed_data());
-    return ffi::Error::Success();
+    return de_stage_handler<PrecessingDensity>(t, GWSL_STAGE_NAMES, GWSL_DE_SETTING_NAMES);
 }
 
-static ffi::Error precessing_latent_stage_cpu(Floats u0, Floats l0, Floats log_x0, ffi::Buffer<ffi::U32> seed_words,
-                                              Floats chart, Floats mirrors, GWSL_PRECESSING_ARGUMENTS, int32_t n_delete,
-                                              int32_t n_candidates, int32_t n_modes, int32_t n_blocks, int32_t max_iter,
-                                              int32_t mode_mask, int32_t adapt, float width, float rscale, float dlogz,
-                                              float initial_blocks, float min_blocks, float target, float smooth,
-                                              float factor, std::string_view head, std::string_view block,
-                                              ffi::ResultBuffer<ffi::S32> iterations,
-                                              ffi::ResultBuffer<ffi::F32> live_u, ffi::ResultBuffer<ffi::F32> live_l,
-                                              ffi::ResultBuffer<ffi::F32> dead_u, ffi::ResultBuffer<ffi::F32> dead_l) {
+static ffi::Error precessing_latent_stage_cpu(GWSL_STAGE_ARGUMENTS, Floats mirrors, GWSL_PRECESSING_ARGUMENTS,
+                                              GWSL_LATENT_SETTINGS) {
     const PrecessingTables t = GWSL_PRECESSING_TABLES;
     ffi::Error error = check(t, doubles, floats);
     if (error.failure()) return error;
-    Chart c = chart_from(chart.typed_data());
-    const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1];
-    if (d != c.n_dimensions) return ffi::Error::InvalidArgument("bad sizes");
-    const LatentSettings s =
-        latent_settings(N, n_delete, n_candidates, n_modes, n_blocks, max_iter, mode_mask, adapt, width, rscale, dlogz,
-                        initial_blocks, min_blocks, target, smooth, factor, head, block);
-    std::vector<double> planes(mirrors.typed_data(), mirrors.typed_data() + mirrors.element_count());
-    iterations->typed_data()[0] = latent_stage_run(
-        PrecessingDensity(c, t), s, c, planes, d, seed_of(seed_words), log_x0.typed_data()[0], u0.typed_data(),
-        l0.typed_data(), dead_u->typed_data(), dead_l->typed_data(), live_u->typed_data(), live_l->typed_data());
-    return ffi::Error::Success();
+    return latent_stage_handler<PrecessingDensity>(t, GWSL_STAGE_NAMES, mirrors, GWSL_LATENT_SETTING_NAMES);
 }
 
 }  // namespace gwsl
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_density_cpu, gwsl::density_cpu,
-                              xla::ffi::Ffi::Bind()
-                                  .Arg<gwsl::Floats>()  // points
-                                  .Arg<gwsl::Floats>()  // chart
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()  // (4,): 1 / the scale of the fiducial, f_ref, df, gmst
-                                  .Attr<float>("shift_max")
-                                  .Attr<float>("calibration_shift_max")
-                                  .Attr<int32_t>("waveform")
+                              GWSL_BIND_ALIGNED(xla::ffi::Ffi::Bind()
+                                                    .Arg<gwsl::Floats>()   // points
+                                                    .Arg<gwsl::Floats>())  // chart
                                   .Ret<gwsl::Floats>());
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_likelihood_cpu, gwsl::likelihood_cpu, GWSL_BIND_LIKELIHOOD(xla::ffi::Ffi::Bind()));
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_de_stage_cpu, gwsl::de_stage_cpu,
-                              xla::ffi::Ffi::Bind()
-                                  .Arg<gwsl::Floats>()                     // u0
-                                  .Arg<gwsl::Floats>()                     // l0
-                                  .Arg<gwsl::Floats>()                     // log_x0
-                                  .Arg<xla::ffi::Buffer<xla::ffi::U32>>()  // the seed, two words
-                                  .Arg<gwsl::Floats>()                     // chart
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()  // (4,): 1 / the scale of the fiducial, f_ref, df, gmst
-                                  .Attr<float>("shift_max")
-                                  .Attr<float>("calibration_shift_max")
-                                  .Attr<int32_t>("waveform")
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_steps")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<float>("dlogz")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()  // iterations
-                                  .Ret<gwsl::Floats>()                     // live points
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()  // dead points
-                                  .Ret<gwsl::Floats>());
+                              GWSL_BIND_DE(GWSL_BIND_ALIGNED(GWSL_BIND_STAGE(xla::ffi::Ffi::Bind()))));
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_latent_stage_cpu, gwsl::latent_stage_cpu,
-                              xla::ffi::Ffi::Bind()
-                                  .Arg<gwsl::Floats>()                     // u0
-                                  .Arg<gwsl::Floats>()                     // l0
-                                  .Arg<gwsl::Floats>()                     // log_x0
-                                  .Arg<xla::ffi::Buffer<xla::ffi::U32>>()  // the seed
-                                  .Arg<gwsl::Floats>()                     // chart
-                                  .Arg<gwsl::Floats>()                     // mirrors (m, 4)
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()
-                                  .Arg<gwsl::Floats>()  // (4,): 1 / the scale of the fiducial, f_ref, df, gmst
-                                  .Attr<float>("shift_max")
-                                  .Attr<float>("calibration_shift_max")
-                                  .Attr<int32_t>("waveform")
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_candidates")
-                                  .Attr<int32_t>("n_modes")
-                                  .Attr<int32_t>("n_blocks")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<int32_t>("mode_mask")
-                                  .Attr<int32_t>("adapt")
-                                  .Attr<float>("width")
-                                  .Attr<float>("rscale")
-                                  .Attr<float>("dlogz")
-                                  .Attr<float>("initial_blocks")
-                                  .Attr<float>("min_blocks")
-                                  .Attr<float>("target")
-                                  .Attr<float>("smooth")
-                                  .Attr<float>("factor")
-                                  .Attr<std::string_view>("head")
-                                  .Attr<std::string_view>("block")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>());
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    gwsl_latent_stage_cpu, gwsl::latent_stage_cpu,
+    GWSL_BIND_LATENT(GWSL_BIND_ALIGNED(GWSL_BIND_STAGE(xla::ffi::Ffi::Bind()).Arg<gwsl::Floats>())));  // mirrors (m, 4)
 
 // The exact likelihood of the refits (exact.h), called from Python with ctypes: the candidates are on the host
 extern "C" int gwsl_exact_log_likelihood(int n_frequencies, int n_detectors, int n_nodes, const double* f,
@@ -536,52 +396,11 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_density_cpu, gwsl::precessing_dens
                                   .Ret<gwsl::Floats>());
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_de_stage_cpu, gwsl::precessing_de_stage_cpu,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Arg<gwsl::Floats>()                     // u0
-                                                       .Arg<gwsl::Floats>()                     // l0
-                                                       .Arg<gwsl::Floats>()                     // log_x0
-                                                       .Arg<xla::ffi::Buffer<xla::ffi::U32>>()  // the seed
-                                                       .Arg<gwsl::Floats>())                    // chart
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_steps")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<float>("dlogz")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>());
+                              GWSL_BIND_DE(GWSL_BIND_PRECESSING(GWSL_BIND_STAGE(xla::ffi::Ffi::Bind()))));
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_latent_stage_cpu, gwsl::precessing_latent_stage_cpu,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Arg<gwsl::Floats>()                     // u0
-                                                       .Arg<gwsl::Floats>()                     // l0
-                                                       .Arg<gwsl::Floats>()                     // log_x0
-                                                       .Arg<xla::ffi::Buffer<xla::ffi::U32>>()  // the seed
-                                                       .Arg<gwsl::Floats>()                     // chart
-                                                       .Arg<gwsl::Floats>())                    // mirrors
-                                  .Attr<int32_t>("n_delete")
-                                  .Attr<int32_t>("n_candidates")
-                                  .Attr<int32_t>("n_modes")
-                                  .Attr<int32_t>("n_blocks")
-                                  .Attr<int32_t>("max_iter")
-                                  .Attr<int32_t>("mode_mask")
-                                  .Attr<int32_t>("adapt")
-                                  .Attr<float>("width")
-                                  .Attr<float>("rscale")
-                                  .Attr<float>("dlogz")
-                                  .Attr<float>("initial_blocks")
-                                  .Attr<float>("min_blocks")
-                                  .Attr<float>("target")
-                                  .Attr<float>("smooth")
-                                  .Attr<float>("factor")
-                                  .Attr<std::string_view>("head")
-                                  .Attr<std::string_view>("block")
-                                  .Ret<xla::ffi::Buffer<xla::ffi::S32>>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>()
-                                  .Ret<gwsl::Floats>());
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    gwsl_precessing_latent_stage_cpu, gwsl::precessing_latent_stage_cpu,
+    GWSL_BIND_LATENT(GWSL_BIND_PRECESSING(GWSL_BIND_STAGE(xla::ffi::Ffi::Bind()).Arg<gwsl::Floats>())));  // mirrors
 
 // The modes of IMRPhenomXPHM with the SpinTaylor angles (and LAL's MSA fallback) at any frequencies, for the summary
 // data of the fiducial and the exact likelihood of the refits, called from Python with ctypes. params: (n, 10) m_1,
@@ -600,18 +419,7 @@ extern "C" int gwsl_xphm_st_pieces(int n, const double* params, int n_f, const d
         for (int i = 0; i < n; ++i) {
             const double* p = params + 10 * i;
             XPHMST w;
-            int status, capacity = 256;
-            for (;;) {
-                memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
-                double* m = memory.data();
-                const NodeSlots slots = {{m, m + capacity},
-                                         {m + 2 * capacity, m + (2 + NODE) * capacity},
-                                         {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
-                                         capacity};
-                status = xphm_st_setup(p[0], p[1], p + 2, p + 5, p[8], p[9], 0.0, f_ref, s, slots, &w);
-                if (status != FULL) break;
-                capacity *= 2;
-            }
+            const int status = xphm_st_setup_growing(p[0], p[1], p + 2, p + 5, p[8], p[9], 0.0, f_ref, s, memory, &w);
             ok[i] = status == VALID;
             double* o = out + (size_t)i * 3 * N_MODES * n_f * 2;
             for (int j = 0; j < n_f; ++j) {

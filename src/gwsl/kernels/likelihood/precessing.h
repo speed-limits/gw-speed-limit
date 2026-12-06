@@ -117,7 +117,7 @@ GWSL_HD int precessing_floats(const PrecessingTables& t) {
 }
 
 GWSL_HD long precessing_doubles(const PrecessingTables& t, int capacity) {
-    return t.waveform == XPHM_SPINTAYLOR ? 2L * capacity * (1 + xphm::NODE + xphm::NODE_T) : 0;
+    return t.waveform == XPHM_SPINTAYLOR ? (long)xphm::node_doubles(capacity) : 0;
 }
 
 GWSL_HD PrecessingWorkspace precessing_workspace(const PrecessingTables& t, float* f, double* d, int capacity) {
@@ -125,10 +125,7 @@ GWSL_HD PrecessingWorkspace precessing_workspace(const PrecessingTables& t, floa
     w.u = f;
     w.sums = w.u + t.n_detectors * 5 * t.n_edges * 2;
     w.log_l = w.sums + t.n_detectors * precessing_sums_size(t);
-    w.slots = {{d, d + capacity},
-               {d + 2 * capacity, d + (2 + xphm::NODE) * capacity},
-               {d + (2 + 2 * xphm::NODE) * capacity, d + (2 + 2 * xphm::NODE + xphm::NODE_T) * capacity},
-               capacity};
+    w.slots = xphm::node_slots(d, capacity);
     return w;
 }
 

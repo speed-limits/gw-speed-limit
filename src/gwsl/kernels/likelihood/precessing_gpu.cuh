@@ -167,15 +167,8 @@ inline PrecessingRows precessing_rows(const PrecessingTables& t, int max_rows, v
     return r;
 }
 
-GWSL_HD xphm::NodeSlots node_slots(double* m, int c) {
-    return {{m, m + c},
-            {m + 2 * c, m + (2 + xphm::NODE) * c},
-            {m + (2 + 2 * xphm::NODE) * c, m + (2 + 2 * xphm::NODE + xphm::NODE_T) * c},
-            c};
-}
-
 GWSL_HD xphm::NodeSlots row_slots(const PrecessingTables& t, const PrecessingRows& r, int j) {
-    return node_slots(r.nodes + precessing_row_nodes(t) * j, PRECESSING_CAPACITY);
+    return xphm::node_slots(r.nodes + precessing_row_nodes(t) * j, PRECESSING_CAPACITY);
 }
 
 // What the edges need of a row with a waveform
@@ -458,14 +451,16 @@ __global__ void precessing_resolve(Chart c, PrecessingTables t, PrecessingRows r
         PrecessingPoint p;
         double log_prior;
         if (precessing_point(c, t, u, &p, &log_prior))
-            status = precessing_setup(t, p, node_slots(r.pool + precessing_pool_nodes(t) * place, xphm::MAX_CAPACITY),
-                                      &r.waveform[j], &r.extrinsic[j]);
+            status =
+                precessing_setup(t, p, xphm::node_slots(r.pool + precessing_pool_nodes(t) * place, xphm::MAX_CAPACITY),
+                                 &r.waveform[j], &r.extrinsic[j]);
     } else {
         atomicAdd(&r.tally[1], 1ull);
     }
     r.valid[j] = status == xphm::VALID;
     if (status == xphm::VALID && r.waveform[j].msa)  // the MSA angles as nodes, in this thread (a rare row)
-        xphm::msa_nodes(node_slots(r.pool + precessing_pool_nodes(t) * place, xphm::MAX_CAPACITY), &r.waveform[j]);
+        xphm::msa_nodes(xphm::node_slots(r.pool + precessing_pool_nodes(t) * place, xphm::MAX_CAPACITY),
+                        &r.waveform[j]);
     else out[index[j]] = -INFINITY;
 }
 

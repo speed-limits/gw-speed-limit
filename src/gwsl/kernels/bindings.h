@@ -83,6 +83,31 @@ inline ffi::Error check(const Tables& t, const Floats& params) {
         .Ret<gwsl::Floats>() /* log_likelihood */                                                                      \
         .Ret<gwsl::Floats>() /* shift */
 
+// The aligned-spin tables as the density and the stages take them, after the arguments of a call.
+// scalars holds 1 / the scale of the fiducial, f_ref, df and gmst. They change between the stages and events of a
+// run, so they are an argument rather than attributes and the call is compiled once.
+#define GWSL_ALIGNED_ARGUMENTS                                                                                         \
+    Floats edges, Floats widths, Floats bins, Floats detectors, Floats basis, Floats variances, Floats qnm_ringdown,   \
+        Floats qnm_damping, Floats scalars, float shift_max, float calibration_shift_max, int32_t waveform
+// The tables from those arguments. v points to the four scalars on the host.
+#define GWSL_ALIGNED_TABLES(v)                                                                                         \
+    tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, (v)[1], (v)[2], (v)[3],        \
+           (v)[0], shift_max, calibration_shift_max, waveform)
+#define GWSL_BIND_ALIGNED(binding)                                                                                     \
+    binding                                                                                                            \
+        .Arg<gwsl::Floats>() /* edges */                                                                               \
+        .Arg<gwsl::Floats>() /* widths */                                                                              \
+        .Arg<gwsl::Floats>() /* bins */                                                                                \
+        .Arg<gwsl::Floats>() /* detectors */                                                                           \
+        .Arg<gwsl::Floats>() /* basis */                                                                               \
+        .Arg<gwsl::Floats>() /* variances */                                                                           \
+        .Arg<gwsl::Floats>() /* qnm_ringdown */                                                                        \
+        .Arg<gwsl::Floats>() /* qnm_damping */                                                                         \
+        .Arg<gwsl::Floats>() /* scalars */                                                                             \
+        .Attr<float>("shift_max")                                                                                      \
+        .Attr<float>("calibration_shift_max")                                                                          \
+        .Attr<int32_t>("waveform")
+
 // The tables of the precessing likelihood from the arguments of the call: doubles (as words) holds f_edges (n_edges),
 // the geometry (n_detectors, 13) and the weights of the edges (n_detectors, 5, n_edges, 2); floats holds the widths of
 // the bins, A0, A1 (n_detectors, 5, n_bins, 2), B0, B1, B2 (n_detectors, 5, 5, n_bins, 2), the tables of the
@@ -194,5 +219,74 @@ inline void precessing_phasors(int n_phase, float* out) {
         .Attr<float>("prune")                                                                                          \
         .Attr<float>("calibration_shift_max")                                                                          \
         .Attr<float>("shift_max")
+
+#define GWSL_PRECESSING_ARGUMENTS                                                                                      \
+    Words doubles, Floats floats, Floats qnm_ringdown, Floats qnm_damping, int32_t n_detectors, int32_t n_edges,       \
+        int32_t n_nodes, int32_t n_phase, int32_t waveform, double f_ref, double gmst, double f_min, double delta_f,   \
+        double f_top, double tol, int32_t spintaylor_end, float df, float prune, float calibration_shift_max,          \
+        float shift_max
+#define GWSL_PRECESSING_TABLES                                                                                         \
+    precessing_tables(doubles, floats, qnm_ringdown, qnm_damping, n_detectors, n_edges, n_nodes, n_phase, waveform,    \
+                      f_ref, gmst, f_min, delta_f, f_top, tol, spintaylor_end, df, prune, calibration_shift_max,       \
+                      shift_max)
+
+// What every stage of a sampler starts with: the live points, their densities, ln X_0, the seed (two words) and the
+// chart.
+#define GWSL_STAGE_ARGUMENTS Floats u0, Floats l0, Floats log_x0, Words seed_words, Floats chart
+#define GWSL_STAGE_NAMES u0, l0, log_x0, seed_words, chart
+#define GWSL_BIND_STAGE(binding)                                                                                       \
+    binding                                                                                                            \
+        .Arg<gwsl::Floats>() /* u0 */                                                                                  \
+        .Arg<gwsl::Floats>() /* l0 */                                                                                  \
+        .Arg<gwsl::Floats>() /* log_x0 */                                                                              \
+        .Arg<gwsl::Words>()  /* seed_words */                                                                          \
+        .Arg<gwsl::Floats>() /* chart */
+
+// What every stage returns: the number of iterations, the final live points and the dead points.
+#define GWSL_STAGE_RESULTS                                                                                             \
+    ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u, ffi::ResultBuffer<ffi::F32> live_l,    \
+        ffi::ResultBuffer<ffi::F32> dead_u, ffi::ResultBuffer<ffi::F32> dead_l
+#define GWSL_STAGE_RESULT_NAMES iterations, live_u, live_l, dead_u, dead_l
+#define GWSL_BIND_STAGE_RESULTS(binding)                                                                               \
+    binding                                                                                                            \
+        .Ret<xla::ffi::Buffer<xla::ffi::S32>>() /* iterations */                                                       \
+        .Ret<gwsl::Floats>()                    /* live_u */                                                           \
+        .Ret<gwsl::Floats>()                    /* live_l */                                                           \
+        .Ret<gwsl::Floats>()                    /* dead_u */                                                           \
+        .Ret<gwsl::Floats>()                    /* dead_l */
+
+// The settings and results of a DE stage, after the tables.
+#define GWSL_DE_SETTINGS int32_t n_delete, int32_t n_steps, int32_t max_iter, float dlogz, GWSL_STAGE_RESULTS
+#define GWSL_DE_SETTING_NAMES n_delete, n_steps, max_iter, dlogz, GWSL_STAGE_RESULT_NAMES
+#define GWSL_BIND_DE(binding)                                                                                          \
+    GWSL_BIND_STAGE_RESULTS(                                                                                           \
+        binding.Attr<int32_t>("n_delete").Attr<int32_t>("n_steps").Attr<int32_t>("max_iter").Attr<float>("dlogz"))
+
+// The settings and results of a latent stage, after the tables.
+#define GWSL_LATENT_SETTINGS                                                                                           \
+    int32_t n_delete, int32_t n_candidates, int32_t n_modes, int32_t n_blocks, int32_t max_iter, int32_t mode_mask,    \
+        int32_t adapt, float width, float rscale, float dlogz, float initial_blocks, float min_blocks, float target,   \
+        float smooth, float factor, std::string_view head, std::string_view block, GWSL_STAGE_RESULTS
+#define GWSL_LATENT_SETTING_NAMES                                                                                      \
+    n_delete, n_candidates, n_modes, n_blocks, max_iter, mode_mask, adapt, width, rscale, dlogz, initial_blocks,       \
+        min_blocks, target, smooth, factor, head, block, GWSL_STAGE_RESULT_NAMES
+#define GWSL_BIND_LATENT(binding)                                                                                      \
+    GWSL_BIND_STAGE_RESULTS(binding.Attr<int32_t>("n_delete")                                                          \
+                                .Attr<int32_t>("n_candidates")                                                         \
+                                .Attr<int32_t>("n_modes")                                                              \
+                                .Attr<int32_t>("n_blocks")                                                             \
+                                .Attr<int32_t>("max_iter")                                                             \
+                                .Attr<int32_t>("mode_mask")                                                            \
+                                .Attr<int32_t>("adapt")                                                                \
+                                .Attr<float>("width")                                                                  \
+                                .Attr<float>("rscale")                                                                 \
+                                .Attr<float>("dlogz")                                                                  \
+                                .Attr<float>("initial_blocks")                                                         \
+                                .Attr<float>("min_blocks")                                                             \
+                                .Attr<float>("target")                                                                 \
+                                .Attr<float>("smooth")                                                                 \
+                                .Attr<float>("factor")                                                                 \
+                                .Attr<std::string_view>("head")                                                        \
+                                .Attr<std::string_view>("block"))
 
 }  // namespace gwsl

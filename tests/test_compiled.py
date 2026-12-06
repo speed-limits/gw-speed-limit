@@ -82,7 +82,7 @@ def test_the_compiled_density_rejects_too_many_calibration_nodes():
     coordinates = SamplingCoordinates(prior(), network_weights(fd, ["H1", "L1"]), sidereal_time(TRIGGER), shift)
     u = np.full((4, len(coordinates.sampled)), 0.5, np.float32)
     with pytest.raises(jax.errors.JaxRuntimeError, match="too many calibration nodes"):
-        kernels.density(likelihood, coordinates, coordinates.box(2000.0))(u)
+        np.asarray(kernels.density(likelihood, coordinates, coordinates.box(2000.0))(u))  # the GPU reports on reading
 
 
 @pytest.mark.parametrize("sampler", ["de", "latent"])
