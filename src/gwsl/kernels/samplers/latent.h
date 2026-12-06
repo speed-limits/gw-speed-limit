@@ -246,39 +246,18 @@ template <class Mover>
 int latent_stage(const LatentSettings& s, int n_mirrors, int d, uint64_t seed, double log_x, const float* u0,
                  const float* l0, float* dead_u, float* dead_l, float* live_u, float* live_l, Mover& mover) {
     const int N = s.n_live, K = s.n_delete, M = N - K;
-    std::vector<float> u(u0, u0 + (size_t)N * d), l(l0, l0 + N), su((size_t)N * d), sl(N);
-    std::vector<int> order(N), half(M), other(K);
+    LiveSet live(N, d, u0, l0, log_x);
+    std::vector<float>&u = live.u, &l = live.l, &su = live.su, &sl = live.sl;
+    std::vector<int> half(M), other(K);
     std::vector<float> x((size_t)K * d), lx(K), x_start((size_t)K * d), l_start(K);
-    double log_z = -INFINITY, budget = s.adapt ? s.initial_blocks : s.n_blocks, smooth = NAN;
+    double budget = s.adapt ? s.initial_blocks : s.n_blocks, smooth = NAN;
     std::string head = s.head, block = s.block;  // no mirror moves where there are no mirror planes
     if (n_mirrors == 0) {
         head.erase(std::remove(head.begin(), head.end(), 'M'), head.end());
         block.erase(std::remove(block.begin(), block.end(), 'M'), block.end());
     }
     int it = 0;
-    while (true) {
-        for (int i = 0; i < N; i++) {
-            if (l[i] != l[i]) l[i] = -INFINITY;
-            order[i] = i;
-        }
-        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return l[a] < l[b]; });
-        for (int r = 0; r < N; r++) {
-            std::memcpy(&su[(size_t)r * d], &u[(size_t)order[r] * d], sizeof(float) * d);
-            sl[r] = l[order[r]];
-        }
-        double mx = sl[N - 1], sum = 0.0;
-        for (int i = 0; i < N; i++) sum += std::exp((double)sl[i] - mx);
-        const double live = mx + std::log(sum) - std::log((double)N) + log_x;
-        if (it >= s.max_iter || !(log_add_exp(log_z, live) - log_z > s.dlogz)) break;
-        std::memcpy(dead_u + (size_t)it * K * d, su.data(), sizeof(float) * (size_t)K * d);
-        std::memcpy(dead_l + (size_t)it * K, sl.data(), sizeof(float) * K);
-        double cumulative = 0.0;
-        for (int j = 0; j < K; j++) {
-            const double dlx = -1.0 / (double)(N - j);
-            log_z = log_add_exp(log_z, (double)sl[j] + log_x + cumulative + std::log(-std::expm1(dlx)));
-            cumulative += dlx;
-        }
-        log_x += cumulative;
+    while (live.kill(it, K, s.max_iter, s.dlogz, dead_u, dead_l)) {
         const float lstar = sl[K - 1];
         const float* surv = su.data() + (size_t)K * d;
         // the halves of the survivors, and the fits to each

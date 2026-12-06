@@ -30,7 +30,39 @@ def _edge_weights(linear_free):
     return out
 
 
-class CompiledLikelihood:
+class _CompiledKernel:
+    """What the compiled likelihoods share. A subclass gives ``_call(points, shift_max)``, the call of the kernel for
+    a batch of rows, and ``_vector(p)``, the row of a dictionary of parameters and the dtype of the result; its
+    ``__init__`` sets ``_plain`` and ``_shifted`` to ``_point(0.0)`` and ``_point(SHIFT_MAX)``."""
+
+    def _point(self, shift_max):
+        """The likelihood of one point as a function of its row of parameters. ``jax.vmap`` of it is one call of the
+        kernel for the whole batch."""
+
+        @jax.custom_batching.custom_vmap
+        def point(x):
+            log_l, shift = self._call(x[None], shift_max)
+            return log_l[0], shift[0]
+
+        @point.def_vmap
+        def _(axis_size, in_batched, x):
+            if not in_batched[0]:
+                x = jnp.broadcast_to(x, (axis_size,) + x.shape)
+            return self._call(x, shift_max), (True, True)
+
+        return point
+
+    def __call__(self, p):
+        x, dtype = self._vector(p)
+        return self._plain(x)[0].astype(dtype)
+
+    def with_shift(self, p):
+        x, dtype = self._vector(p)
+        log_l, shift = self._shifted(x)
+        return log_l.astype(dtype), shift.astype(dtype)
+
+
+class CompiledLikelihood(_CompiledKernel):
     """The binned likelihood of a fiducial as a compiled kernel (see ``binned_likelihood``).
 
     Called with a dictionary of physical parameters (scalars, or arrays under ``jax.vmap``), it returns the log
@@ -58,36 +90,10 @@ class CompiledLikelihood:
         call = jax.ffi.ffi_call(TARGET, (out, out), vmap_method="sequential")
         return call(points, *self.arrays, **self.attributes, shift_max=np.float32(shift_max))
 
-    def _point(self, shift_max):
-        """The likelihood of one point as a function of its parameters (12,), such that ``jax.vmap`` makes it one
-        call of the kernel for the whole batch."""
-
-        @jax.custom_batching.custom_vmap
-        def point(x):
-            log_l, shift = self._call(x[None], shift_max)
-            return log_l[0], shift[0]
-
-        @point.def_vmap
-        def _(axis_size, in_batched, x):
-            if not in_batched[0]:
-                x = jnp.broadcast_to(x, (axis_size,) + x.shape)
-            return self._call(x, shift_max), (True, True)
-
-        return point
-
     def _vector(self, p):
         """The parameters of a point as the row of the kernel (the deformabilities are zero for black holes)."""
         dtype = jnp.result_type(*p.values())
         return jnp.stack([jnp.asarray(p.get(k, 0.0), jnp.float32) for k in PARAMETERS]), dtype
-
-    def __call__(self, p):
-        x, dtype = self._vector(p)
-        return self._plain(x)[0].astype(dtype)
-
-    def with_shift(self, p):
-        x, dtype = self._vector(p)
-        log_l, shift = self._shifted(x)
-        return log_l.astype(dtype), shift.astype(dtype)
 
 
 def binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, t_detectors, epsilon=EPSILON, df_max=None,

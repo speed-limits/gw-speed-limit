@@ -8,7 +8,7 @@ import numpy as np
 
 from ..calibration import SHIFT_MAX as CALIBRATION_SHIFT_MAX
 from ..coordinates import SHIFT_MAX
-from .aligned import _edge_weights
+from .aligned import _CompiledKernel, _edge_weights
 from .library import available, library, register
 
 # The physical parameters of a point of the precessing likelihood called from JAX (density/density.h)
@@ -17,7 +17,7 @@ PRECESSING_PARAMETERS = ["M_c", "q", "a_1", "a_2", "tilt_1", "tilt_2", "phi_12",
 PRECESSING_TARGET = "gwsl_precessing_likelihood"
 
 
-class CompiledPrecessingLikelihood:
+class CompiledPrecessingLikelihood(_CompiledKernel):
     """The likelihood of ``gwsl.relbin.precessing_binned_likelihood`` (with ``single=True``) as a compiled kernel
     (``precessing.h``). The density and the stages of the compiled samplers (``density``, ``de_nested_sampling`` and
     ``latent_nested_sampling``) take it in place of a ``CompiledLikelihood``; with the angles of the multiple-scale
@@ -45,38 +45,12 @@ class CompiledPrecessingLikelihood:
         call = jax.ffi.ffi_call(PRECESSING_TARGET, (out, out), vmap_method="sequential")
         return call(points, *self.arrays, **{**self.stage_attributes, "shift_max": np.float32(shift_max)})
 
-    def _point(self, shift_max):
-        """The likelihood of one point as a function of its parameters (14,), such that ``jax.vmap`` makes it one
-        call of the kernel for the whole batch."""
-
-        @jax.custom_batching.custom_vmap
-        def point(x):
-            log_l, shift = self._call(x[None], shift_max)
-            return log_l[0], shift[0]
-
-        @point.def_vmap
-        def _(axis_size, in_batched, x):
-            if not in_batched[0]:
-                x = jnp.broadcast_to(x, (axis_size,) + x.shape)
-            return self._call(x, shift_max), (True, True)
-
-        return point
-
     def _vector(self, p):
         if jax.dtypes.canonicalize_dtype(jnp.float64) != jnp.float64:
             raise RuntimeError("the compiled precessing likelihood takes its parameters in double precision: call it "
                                "with JAX's 64-bit types on")
         dtype = jnp.result_type(*p.values())
         return jnp.stack([jnp.asarray(p[k], jnp.float64) for k in PRECESSING_PARAMETERS]), dtype
-
-    def __call__(self, p):
-        x, dtype = self._vector(p)
-        return self._plain(x)[0].astype(dtype)
-
-    def with_shift(self, p):
-        x, dtype = self._vector(p)
-        log_l, shift = self._shifted(x)
-        return log_l.astype(dtype), shift.astype(dtype)
 
 
 def _spline_tables(f_edges, f_nodes, basis):
