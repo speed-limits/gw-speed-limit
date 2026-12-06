@@ -217,6 +217,8 @@ static ffi::Error density_cpu(Floats points, Floats chart, Floats edges, Floats 
     const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
     Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
                       inv_scale, shift_max, calibration_shift_max, waveform);
+    ffi::Error error = check(t);
+    if (error.failure()) return error;
     if (chart.element_count() != CHART_SIZE) return ffi::Error::InvalidArgument("the chart has the wrong size");
     Chart c = chart_from(chart.typed_data());
     const int n = (int)points.dimensions()[0], d = (int)points.dimensions()[1];
@@ -236,6 +238,8 @@ static ffi::Error de_stage_cpu(Floats u0, Floats l0, Floats log_x0, ffi::Buffer<
     const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
     Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
                       inv_scale, shift_max, calibration_shift_max, waveform);
+    ffi::Error error = check(t);
+    if (error.failure()) return error;
     Chart c = chart_from(chart.typed_data());
     const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1], K = n_delete;
     if (d != c.n_dimensions || (N - K) / 2 < 2) return ffi::Error::InvalidArgument("bad sizes");
@@ -286,6 +290,8 @@ static ffi::Error latent_stage_cpu(Floats u0, Floats l0, Floats log_x0, ffi::Buf
     const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
     Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
                       inv_scale, shift_max, calibration_shift_max, waveform);
+    ffi::Error error = check(t);
+    if (error.failure()) return error;
     Chart c = chart_from(chart.typed_data());
     const int N = (int)u0.dimensions()[0], d = (int)u0.dimensions()[1];
     if (d != c.n_dimensions) return ffi::Error::InvalidArgument("bad sizes");

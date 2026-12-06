@@ -35,6 +35,9 @@ using Take = std::function<void*(size_t)>;
 // be made (*staged)
 static ffi::Error device_tables(cudaStream_t stream, ffi::ScratchAllocator& scratch, Tables& t,
                                 StageTables* stage = nullptr, bool* staged = nullptr) {
+    // Validate the sizes first: finish_tables writes into fixed-size arrays.
+    ffi::Error error = check(t);
+    if (error.failure()) return error;
     std::vector<float> edges(4 * t.n_edges), widths(t.n_bins), variances(2 * t.n_detectors * t.n_nodes);
     std::vector<float> bins, basis;
     cudaMemcpyAsync(edges.data(), t.edges, sizeof(float) * edges.size(), cudaMemcpyDeviceToHost, stream);

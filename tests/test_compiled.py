@@ -70,6 +70,21 @@ def test_the_compiled_density_is_that_of_the_sampling_coordinates(tidal):
     assert np.all(np.abs(a - b)[finite] < tolerance)
 
 
+def test_the_compiled_density_rejects_too_many_calibration_nodes():
+    n = 12  # The kernel supports at most 10 calibration nodes (MAX_NODES).
+    calibration = {det: {"f": np.geomspace(20.0, 896.0, n), "mu_A": np.zeros(n), "sigma_A": np.full(n, 0.05),
+                         "mu_phi": np.zeros(n), "sigma_phi": np.full(n, 0.05)} for det in ("H1", "L1")}
+    fd = with_signal()
+    fiducial = {k: P[k] for k in ("M_c", "q", "chi_1", "chi_2")}
+    likelihood = kernels.binned_likelihood(fd, ["H1", "L1"], TRIGGER, 20.0, fiducial, arrival_times(P, fd),
+                                           calibration=calibration)
+    shift = linear_free_shift(**likelihood.linear_free, waveform="IMRPhenomD", f_ref=20.0)
+    coordinates = SamplingCoordinates(prior(), network_weights(fd, ["H1", "L1"]), sidereal_time(TRIGGER), shift)
+    u = np.full((4, len(coordinates.sampled)), 0.5, np.float32)
+    with pytest.raises(jax.errors.JaxRuntimeError, match="too many calibration nodes"):
+        kernels.density(likelihood, coordinates, coordinates.box(2000.0))(u)
+
+
 @pytest.mark.parametrize("sampler", ["de", "latent"])
 def test_a_compiled_stage_gives_the_evidence_of_the_jax_sampler(sampler):
     likelihood, coordinates, box, _ = setup(False)
