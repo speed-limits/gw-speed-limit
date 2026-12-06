@@ -1,7 +1,7 @@
 // The density ln(L pi V) of a point of the unit cube, computed in turn on one thread: the chart, the likelihood with
 // its linear-free shift, and the prior with the bounds of the shifted time. The aligned-spin density in the form for
-// the CPU (aligned_cpu.h), and the point and density of IMRPhenomXPHM (precessing.h), whose point the GPU's front
-// kernel takes too (precessing_gpu.cuh).
+// the CPU (aligned_cpu.h), and the point of IMRPhenomXPHM (precessing.h), which the GPU's front kernel takes too
+// (precessing_gpu.cuh). The CPU's density of IMRPhenomXPHM is in precessing_cpu.h.
 #pragma once
 
 #include "density/chart.h"
@@ -129,17 +129,6 @@ GWSL_HD float precessing_physical_point(const PrecessingTables& t, const double*
     p->psi = x[12];
     p->t_c = x[13] + (double)shift;
     return shift;
-}
-
-// The density of a point of the precessing chart, in turn (the CPU)
-GWSL_HD float precessing_log_density(const Chart& c, const PrecessingTables& t, const float* u,
-                                     const PrecessingWorkspace& ws) {
-    PrecessingPoint p;
-    double log_prior;
-    if (!precessing_point(c, t, u, &p, &log_prior)) return -INFINITY;
-    const float log_l = precessing_log_likelihood(t, p, ws);
-    const double out = (double)log_l + log_prior;
-    return out == out && log_l > -INFINITY ? (float)out : -INFINITY;
 }
 
 }  // namespace gwsl

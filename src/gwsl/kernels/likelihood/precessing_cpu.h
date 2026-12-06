@@ -218,9 +218,10 @@ inline void precessing_sums_cpu(const PrecessingTables& t, const PrecessingCpuSc
 }
 
 // --------------------------------------------------------------------------------------------- step 4: the phases
-// calibration_term at eight phases, a lane each: cm[m], sm[m] = cos and sin of m phi (m = 1..4) in each lane. The
-// same operations as calibration_term, with the sum of the logarithms of the pivots taken as the logarithm of their
-// product.
+// The calibration term of detector d (gwsl.calibration.phase_terms) at eight phases, one per lane.
+// cm[m], sm[m]: cos and sin of m phi (m = 1..4) in each lane.
+// The matrices are packed as lower triangles. A lane is 0 where the expansion is not valid.
+// The log-determinant is the log of the product of the pivots.
 inline Float8 calibration_term8(const PrecessingTables& t, const float* sums, int d, const Float8* cm,
                                 const Float8* sm) {
     const int n = t.n_nodes;
@@ -292,7 +293,7 @@ inline Float8 calibration_term8(const PrecessingTables& t, const float* sums, in
     return select(good & isfinite8(term), term, splat(0.0f));
 }
 
-// ln L on the grid of phases and its log mean (as precessing_phases): the grid in turn, then the calibration terms of
+// ln L on the grid of phases and its log mean: the grid in turn, then the calibration terms of
 // the phases within `prune` of the largest value in groups of eight (the last group filled up with its last phase)
 inline float precessing_phases_cpu(const PrecessingTables& t, const float* sums, float* log_l, int* selected) {
     const int size = precessing_sums_size(t);
@@ -347,7 +348,7 @@ inline float precessing_log_likelihood_cpu(const PrecessingTables& t, const Prec
     return precessing_phases_cpu(t, ws.sums, ws.log_l, s.selected.data());
 }
 
-// The density of a point of the precessing chart (as precessing_log_density)
+// The density of a point of the precessing chart
 inline float precessing_log_density_cpu(const Chart& ch, const PrecessingTables& t, const PrecessingCpuTables& c,
                                         const float* u, const PrecessingWorkspace& ws, PrecessingCpuScratch& s) {
     PrecessingPoint p;

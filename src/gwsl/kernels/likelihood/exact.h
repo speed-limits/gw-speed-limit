@@ -142,7 +142,7 @@ inline double exact_phase_value(const double* h, const double* e) {
     return v;
 }
 
-// The calibration term of detector d at the phase e (calibration_term); false where the expansion is not valid
+// The calibration term of detector d at the phase e. Returns false where the expansion is not valid.
 inline bool exact_calibration_term(const ExactTables& t, const double* sums, int d, const double* e, double* term) {
     constexpr int N = EXACT_NODES;
     const double* Y = sums + XP_HARMONICS;

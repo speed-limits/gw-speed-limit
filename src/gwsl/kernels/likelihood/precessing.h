@@ -106,8 +106,6 @@ GWSL_HD int precessing_sums_size(const PrecessingTables& t) {
 // The memory of one thread
 struct PrecessingWorkspace {
     float* u;               // (n_detectors, 5, n_edges, 2)
-    float* bins;            // (n_bins, N_HARMONICS) of one detector
-    float* moments;         // (n_nodes - 1, N_MOMENTS) of one detector
     float* sums;            // (n_detectors, precessing_sums_size)
     float* log_l;           // (n_phase,)
     xphm::NodeSlots slots;  // the nodes of the SpinTaylor angles
@@ -115,8 +113,7 @@ struct PrecessingWorkspace {
 
 // The floats and doubles of the workspace of one thread
 GWSL_HD int precessing_floats(const PrecessingTables& t) {
-    return t.n_detectors * 5 * t.n_edges * 2 + t.n_bins * N_HARMONICS
-           + (t.n_nodes > 0 ? (t.n_nodes - 1) * N_MOMENTS : 0) + t.n_detectors * precessing_sums_size(t) + t.n_phase;
+    return t.n_detectors * 5 * t.n_edges * 2 + t.n_detectors * precessing_sums_size(t) + t.n_phase;
 }
 
 GWSL_HD long precessing_doubles(const PrecessingTables& t, int capacity) {
@@ -126,9 +123,7 @@ GWSL_HD long precessing_doubles(const PrecessingTables& t, int capacity) {
 GWSL_HD PrecessingWorkspace precessing_workspace(const PrecessingTables& t, float* f, double* d, int capacity) {
     PrecessingWorkspace w;
     w.u = f;
-    w.bins = w.u + t.n_detectors * 5 * t.n_edges * 2;
-    w.moments = w.bins + t.n_bins * N_HARMONICS;
-    w.sums = w.moments + (t.n_nodes > 0 ? (t.n_nodes - 1) * N_MOMENTS : 0);
+    w.sums = w.u + t.n_detectors * 5 * t.n_edges * 2;
     w.log_l = w.sums + t.n_detectors * precessing_sums_size(t);
     w.slots = {{d, d + capacity},
                {d + 2 * capacity, d + (2 + xphm::NODE) * capacity},
@@ -354,15 +349,6 @@ GWSL_HD float precessing_sum(const PrecessingTables& t, const float* hb, const f
     return s;
 }
 
-// The sums of detector d (precessing_sums_size), in turn
-GWSL_HD void precessing_sums(const PrecessingTables& t, const PrecessingWorkspace& ws, int d, float* out) {
-    float* hb = ws.bins;
-    for (int b = 0; b < t.n_bins; b++) precessing_bin(t, ws.u, d, b, hb + (size_t)b * N_HARMONICS);
-    for (int iv = 0; iv < t.n_nodes - 1; iv++)
-        for (int r = 0; r < N_MOMENTS; r++) ws.moments[iv * N_MOMENTS + r] = precessing_moment(t, d, hb, iv, r);
-    for (int i = 0; i < precessing_sums_size(t); i++) out[i] = precessing_sum(t, hb, ws.moments, i);
-}
-
 // --------------------------------------------------------------------------------------------- step 4: the phases
 // Re(sum_a z_a e_a) - (G_0 + Re sum_k 2 G_k e_k) / 2 at the phase with exp(i m phi) = e[m - 1]
 GWSL_HD float phase_value(const float* h, const float* e) {
@@ -370,79 +356,6 @@ GWSL_HD float phase_value(const float* h, const float* e) {
     for (int a = 0; a < 4; a++) v += h[2 * a] * e[2 * a] - h[2 * a + 1] * e[2 * a + 1];
     for (int k = 1; k < 4; k++) v -= 0.5f * (h[7 + 2 * k] * e[2 * (k - 1)] - h[8 + 2 * k] * e[2 * (k - 1) + 1]);
     return v;
-}
-
-// The calibration term of detector d at the phase e (gwsl.calibration.phase_terms), with the matrices packed as lower
-// triangles; 0 where the expansion is not valid
-GWSL_HD float calibration_term(const PrecessingTables& t, const float* sums, int d, const float* e) {
-    const int n = t.n_nodes;
-    const float* Y = sums + N_HARMONICS;
-    const float* T = Y + 8 * n;
-    const float* Q = T + 7 * n;
-    float z_re[MAX_NODES], z_im[MAX_NODES], hh[MAX_NODES], H[MAX_NODES * (MAX_NODES + 1) / 2];
-    for (int j = 0; j < n; j++) {
-        float re = 0.0f, im = 0.0f;
-        for (int a = 0; a < 4; a++) {
-            const float yr = Y[j * 8 + 2 * a], yi = Y[j * 8 + 2 * a + 1];
-            re += yr * e[2 * a] - yi * e[2 * a + 1];
-            im += yr * e[2 * a + 1] + yi * e[2 * a];
-        }
-        z_re[j] = re;
-        z_im[j] = im;
-        float v = T[j * 7];
-        for (int k = 1; k < 4; k++) v += T[j * 7 + 2 * k - 1] * e[2 * (k - 1)] - T[j * 7 + 2 * k] * e[2 * (k - 1) + 1];
-        hh[j] = v;
-    }
-    for (int j = 0, q = 0; j < n; j++)
-        for (int k = j; k < n; k++, q++) {
-            float v = Q[q * 7];
-            for (int m = 1; m < 4; m++)
-                v += Q[q * 7 + 2 * m - 1] * e[2 * (m - 1)] - Q[q * 7 + 2 * m] * e[2 * (m - 1) + 1];
-            H[k * (k + 1) / 2 + j] = v;
-        }
-    float term = 0.0f;
-    bool good = true;
-    for (int block = 0; block < 2; block++) {
-        const float* s2 = t.variances + (size_t)d * 2 * n + block * n;
-        float L[MAX_NODES * (MAX_NODES + 1) / 2], x[MAX_NODES], shift[MAX_NODES];
-        for (int i = 0; i < n * (n + 1) / 2; i++) L[i] = H[i];
-        for (int j = 0; j < n; j++) {
-            L[j * (j + 1) / 2 + j] += 1.0f / s2[j];
-            x[j] = block == 0 ? z_re[j] - hh[j] : -z_im[j];
-        }
-        bool positive = true;
-        for (int j = 0; j < n; j++) {
-            float s = L[j * (j + 1) / 2 + j];
-            for (int k = 0; k < j; k++) s -= L[j * (j + 1) / 2 + k] * L[j * (j + 1) / 2 + k];
-            positive = positive && s > 0.0f;
-            s = sqrtf(fmaxf(s, 1e-30f));
-            L[j * (j + 1) / 2 + j] = s;
-            const float is = 1.0f / s;
-            for (int r = j + 1; r < n; r++) {
-                float v = L[r * (r + 1) / 2 + j];
-                for (int k = 0; k < j; k++) v -= L[r * (r + 1) / 2 + k] * L[j * (j + 1) / 2 + k];
-                L[r * (r + 1) / 2 + j] = v * is;
-            }
-        }
-        good = good && positive;
-        float quad = 0.0f, log_det = 0.0f, log_s2 = 0.0f;
-        for (int r = 0; r < n; r++) {  // x = L^-1 g
-            float v = x[r];
-            for (int k = 0; k < r; k++) v -= L[r * (r + 1) / 2 + k] * x[k];
-            x[r] = v / L[r * (r + 1) / 2 + r];
-            quad += x[r] * x[r];
-            log_det += logf(L[r * (r + 1) / 2 + r]);
-            log_s2 += logf(s2[r]);
-        }
-        term += 0.5f * quad - log_det - 0.5f * log_s2;
-        for (int r = n - 1; r >= 0; r--) {  // the shift L^-T x, against the bound of the expansion
-            float v = x[r];
-            for (int k = r + 1; k < n; k++) v -= L[k * (k + 1) / 2 + r] * shift[k];
-            shift[r] = v / L[r * (r + 1) / 2 + r];
-            if (!(fabsf(shift[r]) * (1.0f / sqrtf(s2[r])) < t.calibration_shift_max)) good = false;
-        }
-    }
-    return good && term == term && fabsf(term) < INFINITY ? term : 0.0f;
 }
 
 // The prior's terms of the two blocks (amplitude, phase) of the calibration of each detector, for calibration_blocks:
@@ -463,7 +376,8 @@ inline void precessing_pre(const PrecessingTables& t, const float* variances, fl
     }
 }
 
-// calibration_term in the form of the GPU's phase items (phase_item): the two blocks of detector d apart (out[0],
+// The calibration term of detector d (gwsl.calibration.phase_terms) for the GPU's phase items (phase_item).
+// The two blocks of detector d apart (out[0],
 // out[1]: each NaN where its expansion is not valid), the loops unrolled to MAX_NODES so that the matrices stay in
 // registers, and the factorisation by reciprocal square roots, with the log-determinant from log2 of the pivots (the
 // rounding of the term changes by a few 1e-7 relative). z_re, z_im, hh, H: the projections at the phase (zero beyond
@@ -529,47 +443,6 @@ GWSL_HD void calibration_factor(const PrecessingTables& t, int d, const float* z
         }
         out[block] = good ? term : NAN;
     }
-}
-
-// ln L on the grid of phases and its log mean, from the sums of every detector (sums, n_detectors x
-// precessing_sums_size), in turn; log_l: n_phase floats of scratch
-GWSL_HD float precessing_phases(const PrecessingTables& t, const float* sums, float* log_l) {
-    const int size = precessing_sums_size(t);
-    float total[N_HARMONICS];
-    for (int c = 0; c < N_HARMONICS; c++) {
-        total[c] = 0.0f;
-        for (int d = 0; d < t.n_detectors; d++) total[c] += sums[(size_t)d * size + c];
-    }
-    float top = -INFINITY;
-    for (int i = 0; i < t.n_phase; i++) {
-        log_l[i] = phase_value(total, t.phasors + 8 * i);
-        top = fmaxf(top, log_l[i]);
-    }
-    if (t.n_nodes > 0) {
-        const float keep = top - t.prune;
-        for (int i = 0; i < t.n_phase; i++) {
-            if (!(log_l[i] > keep)) continue;
-            float add = 0.0f;
-            for (int d = 0; d < t.n_detectors; d++)
-                add += calibration_term(t, sums + (size_t)d * size, d, t.phasors + 8 * i);
-            log_l[i] += add;
-        }
-        top = -INFINITY;
-        for (int i = 0; i < t.n_phase; i++) top = fmaxf(top, log_l[i]);
-    }
-    float sum = 0.0f;
-    for (int i = 0; i < t.n_phase; i++) sum += expf(log_l[i] - top);
-    const float out = top + logf(sum) - logf((float)t.n_phase);
-    return out == out && out < INFINITY ? out : -INFINITY;
-}
-
-// The log likelihood of a point; -inf where it has no waveform
-GWSL_HD float precessing_log_likelihood(const PrecessingTables& t, const PrecessingPoint& p,
-                                        const PrecessingWorkspace& ws) {
-    if (!precessing_edges(t, p, ws)) return -INFINITY;
-    const int size = precessing_sums_size(t);
-    for (int d = 0; d < t.n_detectors; d++) precessing_sums(t, ws, d, ws.sums + (size_t)d * size);
-    return precessing_phases(t, ws.sums, ws.log_l);
 }
 
 }  // namespace gwsl

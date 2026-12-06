@@ -38,7 +38,6 @@ inline Float8 operator*(float a, Float8 b) { return {a * b.v}; }
 inline Float8 operator/(float a, Float8 b) { return {a / b.v}; }
 inline Float8 operator-(Float8 a) { return {-a.v}; }
 
-inline Mask8 operator<(Float8 a, Float8 b) { return {a.v < b.v}; }
 inline Mask8 operator<(Float8 a, float b) { return {a.v < b}; }
 inline Mask8 operator>(Float8 a, float b) { return {a.v > b}; }
 inline Mask8 operator<=(Float8 a, float b) { return {a.v <= b}; }

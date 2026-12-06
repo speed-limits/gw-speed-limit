@@ -17,7 +17,6 @@
 namespace gwsl {
 
 constexpr float PI = 3.14159265358979323846f;
-constexpr float MTSUN = 4.925490947641267e-6f;  // G M_sun / c^3 [s]
 
 // sin and cos as polynomials after a reduction to [-pi/4, pi/4] (Cephes; about 1e-7 relative), branch-free so that
 // loops over the edges vectorise
