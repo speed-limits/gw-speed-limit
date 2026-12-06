@@ -30,18 +30,16 @@ namespace xphm {
 
 // What a frequency needs of a source
 struct XPHM {
-    double m_sec;           // the total mass [s], as LAL rounds it
-    double amp0;            // the amplitude at the distance of the source
-    double mf_cut;          // the cut of the twist in Mf
+    double m_sec;   // the total mass [s], as LAL rounds it
+    double amp0;    // the amplitude at the distance of the source
+    double mf_cut;  // the cut of the twist in Mf
     Modes modes;
     Observer observer;
     Msa msa;
 };
 
 // LAL's total mass in seconds: the masses to SI and back
-GWSL_HD double lal_m_sec(double m1, double m2) {
-    return ((m1 * MSUN) / MSUN + (m2 * MSUN) / MSUN) * MTSUN;
-}
+GWSL_HD double lal_m_sec(double m1, double m2) { return ((m1 * MSUN) / MSUN + (m2 * MSUN) / MSUN) * MTSUN; }
 
 // The cut of the twist in Mf (ripple's mf_twist_cutoff, as LAL rounds it)
 GWSL_HD double twist_cut(double eta, double chi1, double chi2, double m_sec) {
@@ -63,7 +61,8 @@ GWSL_HD FinalSpin final_spin_averaged(const fits::Base& b, const MsaAverages& m)
 }
 
 // The final spin of PhenomXPFinalSpinMod 2: the aligned final spin with the in-plane spins at f_ref
-GWSL_HD FinalSpin final_spin_in_plane(const fits::Base& b, double m1, double m2, const double* chi1, const double* chi2) {
+GWSL_HD FinalSpin final_spin_in_plane(const fits::Base& b, double m1, double m2, const double* chi1,
+                                      const double* chi2) {
     const double a = final_spin_aligned(b.eta, b.chi1, b.chi2);
     const double ma = m1 / (m1 + m2), mb = m2 / (m1 + m2), mm1 = 0.5 * (1.0 + b.delta);
     const double sx = chi1[0] * ma * ma + chi2[0] * mb * mb, sy = chi1[1] * ma * ma + chi2[1] * mb * mb;
@@ -88,15 +87,13 @@ GWSL_HD void xphm_setup(double m1, double m2, const double* chi1, const double* 
     w->observer.sin_2zeta = sin(2.0 * frame.zeta);
     MsaAverages averages;
     msa_setup(m1, m2, chi1, chi2, f_ref, frame.kappa, frame.phi_j, &w->msa, &averages);
-    const FinalSpin af = final_spin_mod == 3 ? final_spin_averaged(b, averages)
-                                             : final_spin_in_plane(b, m1, m2, chi1, chi2);
+    const FinalSpin af =
+        final_spin_mod == 3 ? final_spin_averaged(b, averages) : final_spin_in_plane(b, m1, m2, chi1, chi2);
     modes_setup(m1, m2, chi1[2], chi2[2], f_ref, af, &w->modes);
 }
 
 // The sign (-1)^l of mode k, which the pieces carry
-GWSL_HD double mode_sign(int k) {
-    return k == 2 || k == 3 ? -1.0 : 1.0;
-}
+GWSL_HD double mode_sign(int k) { return k == 2 || k == 3 ? -1.0 : 1.0; }
 
 // The co-precessing modes h_k at the powers x of Mf, below the cut of the twist
 GWSL_HD void xphm_coprecessing_at(const XPHM& w, const Powers& x, Complex* h) {
@@ -135,7 +132,7 @@ GWSL_HD void xphm_pieces(const XPHM& w, double f, Complex* h, Complex* t_plus, C
 // The likelihood evaluates the pieces at the same frequencies (the edges of its bins) for every source: the powers of
 // f that the modes need are made once for each edge, and those of Mf from them and the powers of the total mass of a
 // source, without a cube root or a logarithm for each edge.
-constexpr int EDGE_POWERS = 6;      // f, f^(1/3), f^(-1/3), log f, 1 / f, f^(-7/6)
+constexpr int EDGE_POWERS = 6;  // f, f^(1/3), f^(-1/3), log f, 1 / f, f^(-7/6)
 
 GWSL_HD void edge_powers(double f, double* p) {
     const double t = cbrt(f);

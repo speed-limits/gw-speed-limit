@@ -17,9 +17,9 @@
 namespace gwsl {
 
 struct DEMove {
-    int a, b;               // the donors
+    int a, b;  // the donors
     float gamma;
-    uint32_t mask;          // the coordinates that move
+    uint32_t mask;  // the coordinates that move
     float jitter[MAX_DIMENSIONS];
 };
 
@@ -54,8 +54,8 @@ GWSL_HD bool propose(const DEMove& m, const float* x, const float* donors, int d
     bool inside = true;
     for (int i = 0; i < d; i++) {
         bool moves = (m.mask >> i) & 1u;
-        out[i] = moves ? move_coordinate(x[i], donors[m.a * d + i] - donors[m.b * d + i], m.gamma, m.jitter[i], true)
-                       : x[i];
+        out[i] =
+            moves ? move_coordinate(x[i], donors[m.a * d + i] - donors[m.b * d + i], m.gamma, m.jitter[i], true) : x[i];
         inside = inside && out[i] > 0.0f && out[i] < 1.0f;
     }
     return inside;

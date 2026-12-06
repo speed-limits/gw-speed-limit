@@ -2,9 +2,11 @@
 // a block is 32 rows, one detector and one interval of the calibration spline, and each of its 8 warps one part of the
 // harmonics (z; G_0; G_1 in three parts; G_2 in two; G_3), a lane a row.
 //   - the constants of a bin have one address for the 32 rows (one request of the warp);
-//   - the ratios u of a chunk of edges go from [row, mode, edge] to shared memory [mode, edge, row] first, and the loads of
+//   - the ratios u of a chunk of edges go from [row, mode, edge] to shared memory [mode, edge, row] first, and the
+//   loads of
 //     the next chunk are in flight during the sums of this one;
-//   - the constants are those of the two edge values of a bin (no mid value and slope), so that a product of two modes at
+//   - the constants are those of the two edge values of a bin (no mid value and slope), so that a product of two modes
+//   at
 //     one edge serves the bin below and the bin above it;
 //   - a harmonic of G has 7 moments, of the Chebyshev polynomials T_0..T_6 of the place t = phi_1 - phi_0 of the bin in
 //     its interval, which give the 4 moments of phi_m and the 10 of phi_m phi_m' at the end (phi_m and phi_m phi_m' are
@@ -23,15 +25,15 @@
 
 namespace gwsl {
 
-constexpr int ACCT_EDGES = 16, ACCT_BINS = ACCT_EDGES - 1;     // the edges and bins of a chunk
-constexpr int ACCT_PITCH = 33;                                 // the row pitch of the edges in shared memory (odd)
+constexpr int ACCT_EDGES = 16, ACCT_BINS = ACCT_EDGES - 1;  // the edges and bins of a chunk
+constexpr int ACCT_PITCH = 33;                              // the row pitch of the edges in shared memory (odd)
 constexpr int ACCT_WARPS = 8, ACCT_THREADS = 32 * ACCT_WARPS;
-constexpr int ACCT_RECORD = 96;                                // floats of the constants of a (detector, bin)
-constexpr int ACCT_FIELDS = ACCT_RECORD / 4 + 3;               // and their float4: the record, phi, T_0..T_6
+constexpr int ACCT_RECORD = 96;                   // floats of the constants of a (detector, bin)
+constexpr int ACCT_FIELDS = ACCT_RECORD / 4 + 3;  // and their float4: the record, phi, T_0..T_6
 constexpr int ACCT_COPIES = (ACCT_FIELDS * ACCT_BINS + ACCT_THREADS - 1) / ACCT_THREADS;
 constexpr int ACCT_ROW_PAIRS = (16 + ACCT_WARPS - 1) / ACCT_WARPS;
-constexpr int ACCT_MOMENTS = N_MOMENTS + 1;                    // the row pitch of the moments in shared memory (odd)
-constexpr int ACCT_PARTS = 43;                                 // the row pitch of the parts of a harmonic (3 x 14)
+constexpr int ACCT_MOMENTS = N_MOMENTS + 1;  // the row pitch of the moments in shared memory (odd)
+constexpr int ACCT_PARTS = 43;               // the row pitch of the parts of a harmonic (3 x 14)
 constexpr size_t ACCT_SHARED = sizeof(float2) * 5 * ACCT_EDGES * ACCT_PITCH + sizeof(float4) * ACCT_FIELDS * ACCT_BINS;
 
 // phi_m (4) and phi_m phi_m' (10, m <= m') in T_0..T_6 of t = phi_1 - phi_0, for phi = (a, b, (a^3 - a) / 6,
@@ -84,8 +86,8 @@ GWSL_HD constexpr bool acct_need(int ty, int k) {
 // longest; null where phi is not the spline basis that cheb1 assumes (precessing_acc then makes the sums)
 struct AcctTables {
     const float4* constants;
-    const int* order;           // (n_detectors, n_nodes - 1)
-    int longest;                // the bins of the longest interval
+    const int* order;  // (n_detectors, n_nodes - 1)
+    int longest;       // the bins of the longest interval
     // the nonzero coefficients of K1 and KK, in the dense order: of node j (or pair q) term i at [i * n + j] (or
     // [i * n_pairs + q]), with its value (as the bits of a float) and the moment it multiplies (without the harmonic)
     const int2* k1;
@@ -164,11 +166,11 @@ inline double acct_constants(const PrecessingTables& t, const float* widths, con
                     rv[36 + 6 * i + 2 * j] = i == 0 ? (float)((double)x.x + (double)y.x) : (float)(2.0 * x.x);
                     rv[36 + 6 * i + 2 * j + 1] = i == 0 ? (float)((double)x.y - (double)y.y) : (float)(2.0 * x.y);
                 }
-            // the record for the two edge values of the bin: with the mid value (lo + hi) / 2 and the slope (hi - lo) w,
-            // w = 1 / width, a pair (A0, A1) of z becomes (A0 / 2 - w A1, A0 / 2 + w A1); a triple (c0, c1, c2) of G
-            // (c0 / 4 - w c1 + w^2 c2, c0 / 4 - w^2 c2, c0 / 4 + w c1 + w^2 c2) for (lo lo, lo hi + hi lo, hi hi), and a
-            // triple (d0, d1, d2) of a pair (k, k) (d0 / 4 - w d1 / 2 + w^2 d2, d0 / 2 - 2 w^2 d2, d0 / 4 + w d1 / 2 + w^2 d2)
-            // for (|lo|^2, Re(conj(lo) hi), |hi|^2)
+            // the record for the two edge values of the bin: with the mid value (lo + hi) / 2 and the slope (hi - lo)
+            // w, w = 1 / width, a pair (A0, A1) of z becomes (A0 / 2 - w A1, A0 / 2 + w A1); a triple (c0, c1, c2) of G
+            // (c0 / 4 - w c1 + w^2 c2, c0 / 4 - w^2 c2, c0 / 4 + w c1 + w^2 c2) for (lo lo, lo hi + hi lo, hi hi), and
+            // a triple (d0, d1, d2) of a pair (k, k) (d0 / 4 - w d1 / 2 + w^2 d2, d0 / 2 - 2 w^2 d2, d0 / 4 + w d1 / 2
+            // + w^2 d2) for (|lo|^2, Re(conj(lo) hi), |hi|^2)
             float lh[ACCT_RECORD] = {};
             const double w = 1.0 / (double)widths[b], w2 = w * w;
             for (int k = 0; k < M; ++k) {
@@ -202,7 +204,8 @@ inline double acct_constants(const PrecessingTables& t, const float* widths, con
                 worst = fmax(worst, fabs(v - (double)f[m]));
             }
             for (int i = 0; i < ACCT_FIELDS * 4; ++i)
-                out[(((size_t)d * ACCT_FIELDS + i / 4) * NB + b) * 4 + i % 4] = i < ACCT_RECORD ? lh[i] : tail[i - ACCT_RECORD];
+                out[(((size_t)d * ACCT_FIELDS + i / 4) * NB + b) * 4 + i % 4] =
+                    i < ACCT_RECORD ? lh[i] : tail[i - ACCT_RECORD];
         }
     order.assign((size_t)D * n_int, 0);
     *longest = 0;
@@ -223,10 +226,10 @@ struct AcctChunk {
     float2 v[ACCT_ROW_PAIRS][5];
 };
 
-// The edges c0 .. c0 + nb of the block's 32 rows into S [mode, edge of the chunk, row], and the constants of its bins into
-// C [field, bin of the chunk]. A warp has the pairs of rows wp, wp + 8 (its lanes: 16 edges of each of two rows).
-__device__ __forceinline__ void acct_load(AcctChunk& g, const float* U, const float4* rb, int w0, int rows, int D, int d,
-                                          int E, int c0, int nb) {
+// The edges c0 .. c0 + nb of the block's 32 rows into S [mode, edge of the chunk, row], and the constants of its bins
+// into C [field, bin of the chunk]. A warp has the pairs of rows wp, wp + 8 (its lanes: 16 edges of each of two rows).
+__device__ __forceinline__ void acct_load(AcctChunk& g, const float* U, const float4* rb, int w0, int rows, int D,
+                                          int d, int E, int c0, int nb) {
     const int t = threadIdx.x, lane = t & 31, j = lane & (ACCT_EDGES - 1), NB = E - 1;
 #pragma unroll
     for (int q = 0; q < ACCT_COPIES; ++q) {
@@ -236,8 +239,9 @@ __device__ __forceinline__ void acct_load(AcctChunk& g, const float* U, const fl
 #pragma unroll
     for (int i = 0; i < ACCT_ROW_PAIRS; ++i) {
         const int r = 2 * ((t >> 5) + i * ACCT_WARPS) + (lane >> 4);
-        if (r < 32 && j <= nb) {      // the lanes past the last row repeat it
-            const float2* u = reinterpret_cast<const float2*>(U) + ((size_t)min(w0 + r, rows - 1) * D + d) * 5 * E + c0 + j;
+        if (r < 32 && j <= nb) {  // the lanes past the last row repeat it
+            const float2* u =
+                reinterpret_cast<const float2*>(U) + ((size_t)min(w0 + r, rows - 1) * D + d) * 5 * E + c0 + j;
 #pragma unroll
             for (int k = 0; k < 5; ++k) g.v[i][k] = u[(size_t)k * E];
         }
@@ -258,12 +262,12 @@ __device__ __forceinline__ void acct_store(const AcctChunk& g, float2* S, float4
         if (t + q * ACCT_THREADS < ACCT_FIELDS * ACCT_BINS) C[t + q * ACCT_THREADS] = g.cv[q];
 }
 
-__device__ __forceinline__ float2 conj_mul(float2 a, float2 b) {     // conj(a) b
+__device__ __forceinline__ float2 conj_mul(float2 a, float2 b) {  // conj(a) b
     return make_float2(a.x * b.x + a.y * b.y, a.x * b.y - a.y * b.x);
 }
 
 #define GWSL_ACCT_EDGE(k, j) S[((k) * ACCT_EDGES + (j)) * ACCT_PITCH + r]
-#define GWSL_ACCT_CON(f, j) C[(f) * ACCT_BINS + (j) - 1]      // field f of the constants of the bin below edge j
+#define GWSL_ACCT_CON(f, j) C[(f) * ACCT_BINS + (j) - 1]  // field f of the constants of the bin below edge j
 
 // warp 0: z = lo AL + hi AH of each mode (gwsl's convention: no conjugate); 32 moments of phi
 __device__ __forceinline__ void acct_z(const float2* S, const float4* C, int r, int nb, float* a) {
@@ -294,7 +298,8 @@ __device__ __forceinline__ void acct_z(const float2* S, const float4* C, int r, 
     }
 }
 
-// warp 1: G_0, |lo|^2 DL + Re(conj(lo) hi) DX + |hi|^2 DH of each mode and the pair of the two modes with m' = 2; 7 moments
+// warp 1: G_0, |lo|^2 DL + Re(conj(lo) hi) DX + |hi|^2 DH of each mode and the pair of the two modes with m' = 2; 7
+// moments
 __device__ __forceinline__ void acct_g0(const float2* S, const float4* C, int r, int nb, float* a) {
     float2 lo[5];
     float n[5];
@@ -305,8 +310,10 @@ __device__ __forceinline__ void acct_g0(const float2* S, const float4* C, int r,
     }
     float2 pll = conj_mul(lo[1], lo[2]);
     for (int j = 1; j <= nb; ++j) {
-        const float4 g0 = GWSL_ACCT_CON(5, j), g1 = GWSL_ACCT_CON(6, j), g2 = GWSL_ACCT_CON(7, j), g3 = GWSL_ACCT_CON(8, j);
-        const float dg[16] = {g0.x, g0.y, g0.z, g0.w, g1.x, g1.y, g1.z, g1.w, g2.x, g2.y, g2.z, g2.w, g3.x, g3.y, g3.z, g3.w};
+        const float4 g0 = GWSL_ACCT_CON(5, j), g1 = GWSL_ACCT_CON(6, j), g2 = GWSL_ACCT_CON(7, j),
+                     g3 = GWSL_ACCT_CON(8, j);
+        const float dg[16] = {g0.x, g0.y, g0.z, g0.w, g1.x, g1.y, g1.z, g1.w,
+                              g2.x, g2.y, g2.z, g2.w, g3.x, g3.y, g3.z, g3.w};
         float2 hi[5];
         float v = 0.f;
 #pragma unroll
@@ -324,13 +331,18 @@ __device__ __forceinline__ void acct_g0(const float2* S, const float4* C, int r,
 #pragma unroll
         for (int k = 0; k < 5; ++k) lo[k] = hi[k];
         const float4 wa = GWSL_ACCT_CON(ACCT_RECORD / 4 + 1, j), wb = GWSL_ACCT_CON(ACCT_RECORD / 4 + 2, j);
-        a[0] += wa.x * v; a[1] += wa.y * v; a[2] += wa.z * v; a[3] += wa.w * v;
-        a[4] += wb.x * v; a[5] += wb.y * v; a[6] += wb.z * v;
+        a[0] += wa.x * v;
+        a[1] += wa.y * v;
+        a[2] += wa.z * v;
+        a[3] += wa.w * v;
+        a[4] += wb.x * v;
+        a[5] += wb.y * v;
+        a[6] += wb.z * v;
     }
 }
 
-// warps 2..7: a harmonic of G from its pairs of two modes, PLL CLL + (PLH + PHL) CLH + PHH CHH; 7 moments of its real and
-// of its imaginary part
+// warps 2..7: a harmonic of G from its pairs of two modes, PLL CLL + (PLH + PHL) CLH + PHH CHH; 7 moments of its real
+// and of its imaginary part
 template <int TY>
 __device__ __forceinline__ void acct_pairs(const float2* S, const float4* C, int r, int nb, float* a) {
     float2 lo[5], pll[2];
@@ -356,17 +368,29 @@ __device__ __forceinline__ void acct_pairs(const float2* S, const float4* C, int
             const float2 chh = o % 4 ? make_float2(y.z, y.w) : make_float2(y.x, y.y);
             const float2 phh = conj_mul(hi[k], hi[l]), q1 = conj_mul(lo[k], hi[l]), q2 = conj_mul(hi[k], lo[l]);
             const float2 ps = make_float2(q1.x + q2.x, q1.y + q2.y);
-            vr += (pll[i].x * cll.x - pll[i].y * cll.y) + (ps.x * clh.x - ps.y * clh.y) + (phh.x * chh.x - phh.y * chh.y);
-            vi += (pll[i].x * cll.y + pll[i].y * cll.x) + (ps.x * clh.y + ps.y * clh.x) + (phh.x * chh.y + phh.y * chh.x);
+            vr +=
+                (pll[i].x * cll.x - pll[i].y * cll.y) + (ps.x * clh.x - ps.y * clh.y) + (phh.x * chh.x - phh.y * chh.y);
+            vi +=
+                (pll[i].x * cll.y + pll[i].y * cll.x) + (ps.x * clh.y + ps.y * clh.x) + (phh.x * chh.y + phh.y * chh.x);
             pll[i] = phh;
         }
 #pragma unroll
         for (int k = 0; k < 5; ++k) lo[k] = hi[k];
         const float4 wa = GWSL_ACCT_CON(ACCT_RECORD / 4 + 1, j), wb = GWSL_ACCT_CON(ACCT_RECORD / 4 + 2, j);
-        a[0] += wa.x * vr; a[1] += wa.y * vr; a[2] += wa.z * vr; a[3] += wa.w * vr;
-        a[4] += wb.x * vr; a[5] += wb.y * vr; a[6] += wb.z * vr;
-        a[7] += wa.x * vi; a[8] += wa.y * vi; a[9] += wa.z * vi; a[10] += wa.w * vi;
-        a[11] += wb.x * vi; a[12] += wb.y * vi; a[13] += wb.z * vi;
+        a[0] += wa.x * vr;
+        a[1] += wa.y * vr;
+        a[2] += wa.z * vr;
+        a[3] += wa.w * vr;
+        a[4] += wb.x * vr;
+        a[5] += wb.y * vr;
+        a[6] += wb.z * vr;
+        a[7] += wa.x * vi;
+        a[8] += wa.y * vi;
+        a[9] += wa.z * vi;
+        a[10] += wa.w * vi;
+        a[11] += wb.x * vi;
+        a[12] += wb.y * vi;
+        a[13] += wb.z * vi;
     }
 }
 
@@ -392,8 +416,8 @@ __device__ __forceinline__ void acct_put(const float* s, int c, float* T) {
 }
 
 // M (rows, n_detectors, n_nodes - 1, N_MOMENTS). Grid: (groups of 32 rows, intervals from the longest x detectors).
-__global__ void __launch_bounds__(ACCT_THREADS, 2) acct_kernel(PrecessingTables t, AcctTables at, const float* U,
-                                                             const int* count, float* M) {
+__global__ void __launch_bounds__(ACCT_THREADS, 2)
+    acct_kernel(PrecessingTables t, AcctTables at, const float* U, const int* count, float* M) {
     extern __shared__ float4 acct_shared[];
     const int rows = *count, w0 = blockIdx.x * 32;
     if (w0 >= rows) return;
@@ -413,19 +437,35 @@ __global__ void __launch_bounds__(ACCT_THREADS, 2) acct_kernel(PrecessingTables 
     acct_store(g, S, C, min(ACCT_BINS, b1 - b0));
     __syncthreads();
     for (int c0 = b0; c0 < b1; c0 += ACCT_BINS) {
-        const int nb = min(ACCT_BINS, b1 - c0), nn = min(ACCT_BINS, b1 - c0 - ACCT_BINS);   // nn <= 0: the last chunk
+        const int nb = min(ACCT_BINS, b1 - c0), nn = min(ACCT_BINS, b1 - c0 - ACCT_BINS);  // nn <= 0: the last chunk
         if (nn > 0) acct_load(g, U, rb, w0, rows, D, d, E, c0 + ACCT_BINS, nn);
         switch (ty) {
-            case 0: acct_z(S, C, r, nb, a); break;
-            case 1: acct_g0(S, C, r, nb, a); break;
-            case 2: acct_pairs<2>(S, C, r, nb, a); break;
-            case 3: acct_pairs<3>(S, C, r, nb, a); break;
-            case 4: acct_pairs<4>(S, C, r, nb, a); break;
-            case 5: acct_pairs<5>(S, C, r, nb, a); break;
-            case 6: acct_pairs<6>(S, C, r, nb, a); break;
-            default: acct_pairs<7>(S, C, r, nb, a); break;
+            case 0:
+                acct_z(S, C, r, nb, a);
+                break;
+            case 1:
+                acct_g0(S, C, r, nb, a);
+                break;
+            case 2:
+                acct_pairs<2>(S, C, r, nb, a);
+                break;
+            case 3:
+                acct_pairs<3>(S, C, r, nb, a);
+                break;
+            case 4:
+                acct_pairs<4>(S, C, r, nb, a);
+                break;
+            case 5:
+                acct_pairs<5>(S, C, r, nb, a);
+                break;
+            case 6:
+                acct_pairs<6>(S, C, r, nb, a);
+                break;
+            default:
+                acct_pairs<7>(S, C, r, nb, a);
+                break;
         }
-        __syncthreads();                    // every warp has read the chunk
+        __syncthreads();  // every warp has read the chunk
         if (nn > 0) {
             acct_store(g, S, C, nn);
             __syncthreads();
@@ -448,7 +488,7 @@ __global__ void __launch_bounds__(ACCT_THREADS, 2) acct_kernel(PrecessingTables 
         for (int i = 0; i < 14; ++i) o[i] = a[i];
     }
     __syncthreads();
-    if (ty == 4 || ty == 6 || ty == 7) {    // G_1 (warps 2, 3, 4), G_2 (5, 6), G_3 (7)
+    if (ty == 4 || ty == 6 || ty == 7) {  // G_1 (warps 2, 3, 4), G_2 (5, 6), G_3 (7)
 #pragma unroll
         for (int i = 0; i < 14; ++i) a[i] += ty == 4 ? P[i] : ty == 6 ? P[28 + i] : 0.f;
 #pragma unroll
@@ -467,14 +507,10 @@ __global__ void __launch_bounds__(ACCT_THREADS, 2) acct_kernel(PrecessingTables 
 }
 
 // The sums of a (row, detector) on the GPU, in a record aligned for 4-float loads: the 15 harmonics and a pad, the 8
-// of z S_j of each node, the 7 of G S_j of each node and a pad to 4, the 7 of G S_j S_k of each pair j <= k and a pad to
-// 4 (precessing_sums_size's values, each section on a 16-byte boundary)
-GWSL_HD int sums_t0(const PrecessingTables& t) {
-    return 16 + 8 * t.n_nodes;
-}
-GWSL_HD int sums_q0(const PrecessingTables& t) {
-    return (sums_t0(t) + 7 * t.n_nodes + 3) / 4 * 4;
-}
+// of z S_j of each node, the 7 of G S_j of each node and a pad to 4, the 7 of G S_j S_k of each pair j <= k and a pad
+// to 4 (precessing_sums_size's values, each section on a 16-byte boundary)
+GWSL_HD int sums_t0(const PrecessingTables& t) { return 16 + 8 * t.n_nodes; }
+GWSL_HD int sums_q0(const PrecessingTables& t) { return (sums_t0(t) + 7 * t.n_nodes + 3) / 4 * 4; }
 GWSL_HD int sums_stride(const PrecessingTables& t) {
     return t.n_nodes > 0 ? (sums_q0(t) + 7 * n_pairs(t) + 3) / 4 * 4 : 16;
 }
@@ -492,8 +528,8 @@ GWSL_HD int sums_place(const PrecessingTables& t, int i) {
 // only. Grid (rows, detectors).
 constexpr int ACCT_SUMS_THREADS = 160;
 
-__global__ void __launch_bounds__(ACCT_SUMS_THREADS) acct_sums(PrecessingTables t, AcctTables at, const float* M,
-                                                              const int* count, float* sums) {
+__global__ void __launch_bounds__(ACCT_SUMS_THREADS)
+    acct_sums(PrecessingTables t, AcctTables at, const float* M, const int* count, float* sums) {
     extern __shared__ float acct_moments[];
     const int j = blockIdx.x, d = blockIdx.y, D = t.n_detectors, n = t.n_nodes, n_int = n - 1, np = n * (n + 1) / 2;
     if (j >= *count) return;
@@ -506,7 +542,7 @@ __global__ void __launch_bounds__(ACCT_SUMS_THREADS) acct_sums(PrecessingTables 
     const int y0 = 16, t0 = sums_t0(t), q0 = sums_q0(t);
     for (int task = threadIdx.x; task < ty + tz + tg + tq; task += blockDim.x) {
         float s[4] = {0.f, 0.f, 0.f, 0.f};
-        if (task < ty) {                    // the sums of 4 harmonics: phi_0 + phi_1 = 1
+        if (task < ty) {  // the sums of 4 harmonics: phi_0 + phi_1 = 1
             const int c0 = 4 * task, nc = task == 3 ? 3 : 4;
             for (int iv = 0; iv < n_int; ++iv)
 #pragma unroll
@@ -515,7 +551,7 @@ __global__ void __launch_bounds__(ACCT_SUMS_THREADS) acct_sums(PrecessingTables 
 #pragma unroll
             for (int c = 0; c < 4; ++c)
                 if (c < nc) o[c0 + c] = s[c];
-        } else if (task < ty + tz + tg) {   // S_j times the harmonics of z (8: two tasks of 4) or of G (7: 4 + 3)
+        } else if (task < ty + tz + tg) {  // S_j times the harmonics of z (8: two tasks of 4) or of G (7: 4 + 3)
             const int q = task - ty, zpart = q < tz, jj = (zpart ? q : q - tz) >> 1, half = q & 1;
             const int c0 = zpart ? 4 * half : 8 + 4 * half, nc = zpart ? 4 : (half ? 3 : 4);
             const int out0 = zpart ? y0 + jj * 8 + 4 * half : t0 + jj * 7 + 4 * half;
@@ -530,7 +566,7 @@ __global__ void __launch_bounds__(ACCT_SUMS_THREADS) acct_sums(PrecessingTables 
 #pragma unroll
             for (int c = 0; c < 4; ++c)
                 if (c < nc) o[out0 + c] = s[c];
-        } else {                            // S_j S_k times the 7 harmonics of G (4 + 3), pairs j <= k
+        } else {  // S_j S_k times the 7 harmonics of G (4 + 3), pairs j <= k
             const int q = task - (ty + tz + tg), pr = q >> 1, half = q & 1, c0 = 4 * half, nc = half ? 3 : 4;
             for (int i = 0, ni = at.kq_n[pr]; i < ni; ++i) {
                 const int2 rec = at.kq[i * np + pr];

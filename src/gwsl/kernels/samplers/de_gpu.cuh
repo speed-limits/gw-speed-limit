@@ -12,8 +12,8 @@ namespace gwsl {
 // ------------------------------------------------------------------------------------------------- the moves
 // The state of a stage whose iterations run on the device (iteration_loop below)
 struct StageState {
-    int iteration;                     // the iterations done
-    float lstar;                       // the likelihood constraint of the next
+    int iteration;  // the iterations done
+    float lstar;    // the likelihood constraint of the next
     double log_z, log_x;
 };
 
@@ -72,7 +72,7 @@ __device__ __forceinline__ void propose_candidates(G& g, int n_steps, int d, boo
     g.move_of[b] = s;
     g.has[b] = 1;
     if (C == 3) {
-        for (int k = 1; k < 3; k++) {          // from the point before (k = 1) and from slot 0's point (k = 2)
+        for (int k = 1; k < 3; k++) {  // from the point before (k = 1) and from slot 0's point (k = 2)
             const float* from = k == 1 ? g.x[w] : g.candidate[b];
             int s2 = s + 1;
             bool inside = false;
@@ -98,7 +98,7 @@ __device__ __forceinline__ void accept_moves(G& g, float lstar, int d, int w) {
     const bool first = g.out[b] > lstar;
     int take = first ? b : -1, done = g.move_of[b] + 1;
     if (C == 3) {
-        const int n = first ? b + 2 : b + 1;   // the second move, from the point that the first leaves
+        const int n = first ? b + 2 : b + 1;  // the second move, from the point that the first leaves
         if (g.has[n]) {
             if (g.out[n] > lstar) take = n;
             done = g.move_of[n] + 1;
@@ -134,16 +134,16 @@ __global__ void __launch_bounds__(32 * (NW * CANDIDATES + 1))
     // the thread of each walker in the solve stage, and the threads of the service warp
     const int per_walker = CANDIDATES * l.per_slot;
     const int solve_walker = warp * l.walkers_per_warp + lane / per_walker;
-    const bool walker_thread = warp < l.warps && lane % per_walker == 0 && lane / per_walker < l.walkers_per_warp
-                               && solve_walker < NW;
+    const bool walker_thread =
+        warp < l.warps && lane % per_walker == 0 && lane / per_walker < l.walkers_per_warp && solve_walker < NW;
     const bool service = warp == G::SLOTS && lane < NW * (32 / NW);
     const int w = service ? lane % NW : min(solve_walker, NW - 1), k = lane / NW;
     const int global = blockIdx.x * NW + w;
     const bool live = global < a.K;
-    const int iteration = a.state ? a.state->iteration - 1 : a.iteration;   // the bookkeeping has counted it
+    const int iteration = a.state ? a.state->iteration - 1 : a.iteration;  // the bookkeeping has counted it
     const float lstar = a.state ? a.state->lstar : a.lstar;
     const Random stream(stream_key(a.seed, (uint64_t)iteration + 1, (uint64_t)min(global, a.K - 1)));
-    int made = 0;                                       // service thread: the moves of its walker drawn
+    int made = 0;  // service thread: the moves of its walker drawn
     if (walker_thread) {
         const int from = live ? a.start[global] : 0;
         for (int i = 0; i < a.d; i++) g.x[w][i] = a.starts[(size_t)from * a.d + i];
@@ -195,23 +195,23 @@ __global__ void __launch_bounds__(32 * (NW * CANDIDATES + 1))
 }
 
 // ------------------------------------------------------------------------------------- the iterations on the device
-// stage.h's loop on the device: the live set sorted, the bookkeeping of an iteration (the stopping rule, the dead points,
-// the evidence, the pairs of survivors and the starts of the walkers) and the walkers, as a CUDA graph whose while node
-// runs the iterations until the stopping rule. The sort is stage.h's (ascending, ties in the order of the points, NaN
-// as -inf); the evidence is the same sums in double precision, those over the points in a fixed tree order.
+// stage.h's loop on the device: the live set sorted, the bookkeeping of an iteration (the stopping rule, the dead
+// points, the evidence, the pairs of survivors and the starts of the walkers) and the walkers, as a CUDA graph whose
+// while node runs the iterations until the stopping rule. The sort is stage.h's (ascending, ties in the order of the
+// points, NaN as -inf); the evidence is the same sums in double precision, those over the points in a fixed tree order.
 struct StageBuffers {
     int N, K, d, H, max_iter;
     double dlogz;
     uint64_t seed;
-    float* u;                          // (N, d): the live set, the walkers' points first, then the survivors
+    float* u;  // (N, d): the live set, the walkers' points first, then the survivors
     float* l;
-    float* su;                         // the live set sorted
+    float* su;  // the live set sorted
     float* sl;
-    float* starts;                     // (H, d), as stage.h's Iteration
+    float* starts;  // (H, d), as stage.h's Iteration
     float* start_l;
     float* donors;
     int* start;
-    float* dead_u;                     // (max_iter K, d)
+    float* dead_u;  // (max_iter K, d)
     float* dead_l;
     StageState* state;
 };
@@ -244,7 +244,7 @@ __global__ void __launch_bounds__(SORT_THREADS) sort_live(StageBuffers b) {
     }
 }
 
-__device__ double block_total(double x, double* shared) {          // the same order on every call
+__device__ double block_total(double x, double* shared) {  // the same order on every call
     for (int o = 16; o > 0; o /= 2) x += __shfl_xor_sync(FULL_WARP, x, o);
     __syncthreads();
     if (threadIdx.x % 32 == 0) shared[threadIdx.x / 32] = x;
@@ -266,7 +266,7 @@ __device__ double block_largest(double x, double* shared) {
     return s;
 }
 
-__device__ double add_log(double a, double b) {                    // stage.h's log_add_exp
+__device__ double add_log(double a, double b) {  // stage.h's log_add_exp
     if (a == -INFINITY) return b;
     if (b == -INFINITY) return a;
     return fmax(a, b) + log1p(exp(-fabs(a - b)));
@@ -296,7 +296,7 @@ __global__ void __launch_bounds__(BOOK_THREADS) bookkeeping(StageBuffers b, cuda
     const double dlx = tid < K ? -1.0 / (double)(N - tid) : 0.0;
     scan[tid] = dlx;
     __syncthreads();
-    for (int o = 1; o < BOOK_THREADS; o *= 2) {                    // inclusive scan
+    for (int o = 1; o < BOOK_THREADS; o *= 2) {  // inclusive scan
         const double v = tid >= o ? scan[tid - o] : 0.0;
         __syncthreads();
         scan[tid] += v;
@@ -334,8 +334,8 @@ __global__ void start_stage(StageState* state, const float* log_x0) {
     *state = StageState{0, 0.0f, -INFINITY, (double)*log_x0};
 }
 
-// Runs a stage on stream: the graph of its iterations, whose first node is the walkers' kernel (walkers: its launch, with
-// pointers to arguments that the caller keeps). Returns false if the graph could not be made.
+// Runs a stage on stream: the graph of its iterations, whose first node is the walkers' kernel (walkers: its launch,
+// with pointers to arguments that the caller keeps). Returns false if the graph could not be made.
 inline bool iteration_loop(cudaStream_t stream, const StageBuffers& b, const cudaKernelNodeParams& walkers) {
     cudaGraph_t graph = nullptr, body;
     cudaGraphExec_t exec = nullptr;
@@ -356,8 +356,9 @@ inline bool iteration_loop(cudaStream_t stream, const StageBuffers& b, const cud
     book.blockDim = dim3(BOOK_THREADS);
     book.kernelParams = book_args;
     cudaGraphNode_t first_sort, first_book, loop, walk, again_sort, again_book;
-    ok = ok && cudaFuncSetAttribute(sort_live, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sort.sharedMemBytes)
-                   == cudaSuccess;
+    ok = ok
+         && cudaFuncSetAttribute(sort_live, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sort.sharedMemBytes)
+                == cudaSuccess;
     ok = ok && cudaGraphAddKernelNode(&first_sort, graph, nullptr, 0, &sort) == cudaSuccess;
     ok = ok && cudaGraphAddKernelNode(&first_book, graph, &first_sort, 1, &book) == cudaSuccess;
     cudaGraphNodeParams conditional = {};
@@ -377,7 +378,7 @@ inline bool iteration_loop(cudaStream_t stream, const StageBuffers& b, const cud
              && cudaGraphAddKernelNode(&again_book, body, &again_sort, 1, &book) == cudaSuccess;
     }
     ok = ok && cudaGraphInstantiate(&exec, graph, 0) == cudaSuccess && cudaGraphLaunch(exec, stream) == cudaSuccess;
-    if (exec) cudaGraphExecDestroy(exec);                 // freed when the launch completes
+    if (exec) cudaGraphExecDestroy(exec);  // freed when the launch completes
     if (graph) cudaGraphDestroy(graph);
     return ok;
 }

@@ -13,7 +13,7 @@
 namespace gwsl {
 namespace xphm {
 
-constexpr int N_MODES = 5;     // (2, 1), (2, 2), (3, 2), (3, 3), (4, 4), with m' = 1, 2, 2, 3, 4
+constexpr int N_MODES = 5;  // (2, 1), (2, 2), (3, 2), (3, 3), (4, 4), with m' = 1, 2, 2, 3, 4
 
 // The powers 0..4 of c^2 = cos^2(beta / 2) = (1 + cos beta) / 2, s^2 = sin^2(beta / 2) = (1 - cos beta) / 2 and
 // cs = sin(beta) / 2. Each entry d^l_{m, m'} is homogeneous of degree 2 l in c and s, so each of its monomials c^a s^b
@@ -76,7 +76,7 @@ GWSL_HD void wigner(const HalfPowers<T>& p, T* d) {
         d[4] = T(sqrt(10.0)) * (M(5, 1) - T(2.0) * M(3, 3));
         d[5] = M(6, 0) - T(5.0) * M(4, 2);
         d[6] = T(-1.0 * sqrt(6.0)) * M(5, 1);
-    } else {    // L == 4 && MP == 4
+    } else {  // L == 4 && MP == 4
         d[0] = M(0, 8);
         d[1] = T(2.0 * sqrt(2.0)) * M(1, 7);
         d[2] = T(2.0 * sqrt(7.0)) * M(2, 6);
@@ -114,7 +114,7 @@ GWSL_HD void twist_mode(const CplxT<T>* z, const HalfPowers<T>& p, const double*
     const T sign = ((L + MP) % 2 == 0) ? T(1.0) : T(-1.0);
     T xs = T(0.0), xd = T(0.0), ys = T(0.0), yd = T(0.0);
     for (int i = 0; i <= 2 * L; ++i) {
-        const CplxT<T> zm = z[4 + i - L];       // exp(i m alpha), m = i - L
+        const CplxT<T> zm = z[4 + i - L];  // exp(i m alpha), m = i - L
         const T a = (((i % 2 == 0) ? sign : -sign) * d[2 * L - i]) * T(y[i]);
         const T b = d[i] * T(y[i]);
         const T s = a + b, t = a - b;
@@ -155,8 +155,10 @@ GWSL_HD void twist_factors(const Observer& o, const Angles& a, Complex* t_plus, 
         const Complex e = phasor(-mp * a.epsilon[j]);
         auto put = [&](int k) {
             const Complex p = {(double)hp.re, (double)hp.im}, c = {(double)hc.re, (double)hc.im};
-            t_plus[k] = cmul(Complex{o.cos_2zeta * p.re + o.sin_2zeta * c.re, o.cos_2zeta * p.im + o.sin_2zeta * c.im}, e);
-            t_cross[k] = cmul(Complex{o.cos_2zeta * c.re - o.sin_2zeta * p.re, o.cos_2zeta * c.im - o.sin_2zeta * p.im}, e);
+            t_plus[k] =
+                cmul(Complex{o.cos_2zeta * p.re + o.sin_2zeta * c.re, o.cos_2zeta * p.im + o.sin_2zeta * c.im}, e);
+            t_cross[k] =
+                cmul(Complex{o.cos_2zeta * c.re - o.sin_2zeta * p.re, o.cos_2zeta * c.im - o.sin_2zeta * p.im}, e);
         };
         if (mp == 1) {
             twist_mode<2, 1>(z, powers, o.y + Y2, &hp, &hc);

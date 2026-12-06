@@ -1,8 +1,8 @@
 // One stage of nested sampling with differential-evolution moves, as gwsl.de's loop: the bookkeeping of each
 // iteration on the host (the sort, the deaths, the evidence for the stopping rule, the pairs of survivors and the
 // starts of the walkers), and the walkers' moves by a function of the device (de.h: the CPU with OpenMP in cpu.cc,
-// the GPU in gpu/samplers.cu). The dead points and the final live set are returned, from which gwsl.de.nested_run computes
-// the evidence and the posterior.
+// the GPU in gpu/samplers.cu). The dead points and the final live set are returned, from which gwsl.de.nested_run
+// computes the evidence and the posterior.
 #pragma once
 
 #include <algorithm>
@@ -24,12 +24,12 @@ inline double log_add_exp(double a, double b) {
 
 // What the walkers of an iteration start from
 struct Iteration {
-    int index, n_pairs;              // the iteration, and H: the pairs of survivors
-    float lstar;                     // the likelihood constraint
-    const float* starts;             // (H, d): one side of each pair
-    const float* start_l;            // (H,)
-    const float* donors;             // (H, d): the other side
-    const int* start;                // (K,): the pair each walker starts from
+    int index, n_pairs;    // the iteration, and H: the pairs of survivors
+    float lstar;           // the likelihood constraint
+    const float* starts;   // (H, d): one side of each pair
+    const float* start_l;  // (H,)
+    const float* donors;   // (H, d): the other side
+    const int* start;      // (K,): the pair each walker starts from
 };
 
 // Runs the stage; evolve(const Iteration&, float* u, float* l) writes the K new points and their densities. Returns

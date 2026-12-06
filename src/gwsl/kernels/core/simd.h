@@ -20,9 +20,7 @@ struct Mask8 {
     VecI8 v;
 };
 
-inline Float8 splat(float x) {
-    return {VecF8{x, x, x, x, x, x, x, x}};
-}
+inline Float8 splat(float x) { return {VecF8{x, x, x, x, x, x, x, x}}; }
 inline Mask8 splat_mask(bool x) {
     const int m = x ? -1 : 0;
     return {VecI8{m, m, m, m, m, m, m, m}};
@@ -50,13 +48,9 @@ inline Mask8 operator&(Mask8 a, Mask8 b) { return {a.v & b.v}; }
 inline Mask8 operator|(Mask8 a, Mask8 b) { return {a.v | b.v}; }
 
 // a where the mask is set, b elsewhere
-inline Float8 select(Mask8 m, Float8 a, Float8 b) {
-    return {m.v ? a.v : b.v};
-}
+inline Float8 select(Mask8 m, Float8 a, Float8 b) { return {m.v ? a.v : b.v}; }
 
-inline Float8 bits_to_float(VecI8 x) {
-    return {(VecF8)x};
-}
+inline Float8 bits_to_float(VecI8 x) { return {(VecF8)x}; }
 
 // --------------------------------------------------------------------------------------------- elementary functions
 inline Float8 sqrtf8(Float8 x) {
@@ -65,13 +59,9 @@ inline Float8 sqrtf8(Float8 x) {
     return r;
 }
 
-inline Float8 fabsf8(Float8 x) {
-    return bits_to_float((VecI8)x.v & 0x7fffffff);
-}
+inline Float8 fabsf8(Float8 x) { return bits_to_float((VecI8)x.v & 0x7fffffff); }
 
-inline Mask8 isfinite8(Float8 x) {
-    return fabsf8(x) <= FLT_MAX;
-}
+inline Mask8 isfinite8(Float8 x) { return fabsf8(x) <= FLT_MAX; }
 
 // The natural logarithm: the exponent, and the series of log(1 + z) of the mantissa in [sqrt(1/2), sqrt(2))
 inline Float8 logf8(Float8 x) {
@@ -83,8 +73,16 @@ inline Float8 logf8(Float8 x) {
     m = select(low, m + m - 1.0f, m - 1.0f);
     const Float8 z = m * m;
     Float8 y = ((((((((7.0376836292e-2f * m - 1.1514610310e-1f) * m + 1.1676998740e-1f) * m - 1.2420140846e-1f) * m
-                   + 1.4249322787e-1f) * m - 1.6668057665e-1f) * m + 2.0000714765e-1f) * m - 2.4999993993e-1f) * m
-               + 3.3333331174e-1f) * m * z;
+                    + 1.4249322787e-1f)
+                       * m
+                   - 1.6668057665e-1f)
+                      * m
+                  + 2.0000714765e-1f)
+                     * m
+                 - 2.4999993993e-1f)
+                    * m
+                + 3.3333331174e-1f)
+               * m * z;
     const Float8 fe = {__builtin_convertvector(e, VecF8)};
     y = y + fe * -2.12194440e-4f;
     y = y + -0.5f * z;

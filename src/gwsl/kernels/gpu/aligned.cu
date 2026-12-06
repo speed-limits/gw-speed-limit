@@ -9,7 +9,7 @@ namespace gwsl {
 __global__ void likelihood_kernel(Tables t, const float* params, int n, float* memory, float* out, float* out_shift) {
     const int lane = threadIdx.x % 32;
     const int j = blockIdx.x * WARPS + threadIdx.x / 32;
-    if (j >= n) return;                                   // the whole warp leaves together
+    if (j >= n) return;  // the whole warp leaves together
     const float* p = params + N_PARAMETERS * j;
     Workspace ws = workspace(t, memory + (size_t)j * workspace_size(t));
     Waveform w = setup_waveform(t, p);
@@ -52,8 +52,9 @@ template <class G, int NW, int C>
 static void launch_density(cudaStream_t stream, const Chart& c, const Tables& t, const StageTables& s, const float* u,
                            int n, int d, float* out) {
     const size_t bytes = group_bytes<G>(s);
-    auto kernel = s.window ? staged_density<NW, C, true>
-                           : s.epl == 2 ? staged_density<NW, C, false, 2> : staged_density<NW, C, false>;
+    auto kernel = s.window     ? staged_density<NW, C, true>
+                  : s.epl == 2 ? staged_density<NW, C, false, 2>
+                               : staged_density<NW, C, false>;
     cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes);
     kernel<<<(n + G::SLOTS - 1) / G::SLOTS, 32 * G::WARPS, bytes, stream>>>(c, t, s, u, n, d, out);
 }
@@ -74,7 +75,7 @@ static ffi::Error density_cuda(cudaStream_t stream, ffi::ScratchAllocator scratc
                                Floats variances, Floats qnm_ringdown, Floats qnm_damping, Floats scalars,
                                float shift_max, float calibration_shift_max, int32_t waveform,
                                ffi::ResultBuffer<ffi::F32> out) {
-    float v[4];                                     // 1 / the scale of the fiducial, f_ref, df and gmst
+    float v[4];  // 1 / the scale of the fiducial, f_ref, df and gmst
     host_floats(stream, scalars, v, 4);
     const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
     Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
@@ -99,9 +100,8 @@ static ffi::Error density_cuda(cudaStream_t stream, ffi::ScratchAllocator scratc
     } else {
         auto memory = scratch.Allocate(sizeof(float) * (size_t)n * workspace_size(t), sizeof(float));
         if (!memory.has_value()) return ffi::Error::Internal("could not allocate the workspace");
-        density_kernel<<<(n + WARPS - 1) / WARPS, 32 * WARPS, 0, stream>>>(c, t, points.typed_data(), n, d,
-                                                                          static_cast<float*>(*memory),
-                                                                          out->typed_data());
+        density_kernel<<<(n + WARPS - 1) / WARPS, 32 * WARPS, 0, stream>>>(
+            c, t, points.typed_data(), n, d, static_cast<float*>(*memory), out->typed_data());
     }
     cudaError_t status = cudaGetLastError();
     if (status != cudaSuccess) return ffi::Error::Internal(cudaGetErrorString(status));

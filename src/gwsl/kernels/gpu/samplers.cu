@@ -43,8 +43,9 @@ template <class G, int NW, int C>
 static void launch_walkers(cudaStream_t stream, const Chart& c, const Tables& t, const StageTables& s,
                            const WalkerArgs& a) {
     const size_t bytes = group_bytes<G>(s);
-    auto kernel = s.window ? staged_walkers<NW, C, true> : s.epl == 2 ? staged_walkers<NW, C, false, 2>
-                                                                          : staged_walkers<NW, C, false>;
+    auto kernel = s.window     ? staged_walkers<NW, C, true>
+                  : s.epl == 2 ? staged_walkers<NW, C, false, 2>
+                               : staged_walkers<NW, C, false>;
     cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes);
     kernel<<<(a.K + NW - 1) / NW, 32 * G::WARPS, bytes, stream>>>(c, t, s, a);
 }
@@ -53,8 +54,9 @@ static void launch_walkers(cudaStream_t stream, const Chart& c, const Tables& t,
 template <class G, int NW, int C>
 static cudaKernelNodeParams walker_node(const StageTables& s, int K, void** args) {
     cudaKernelNodeParams p = {};
-    auto kernel = s.window ? staged_walkers<NW, C, true> : s.epl == 2 ? staged_walkers<NW, C, false, 2>
-                                                                          : staged_walkers<NW, C, false>;
+    auto kernel = s.window     ? staged_walkers<NW, C, true>
+                  : s.epl == 2 ? staged_walkers<NW, C, false, 2>
+                               : staged_walkers<NW, C, false>;
     p.func = (void*)kernel;
     p.gridDim = dim3((K + NW - 1) / NW);
     p.blockDim = dim3(32 * G::WARPS);
@@ -85,7 +87,7 @@ static ffi::Error de_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scrat
                                 ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u,
                                 ffi::ResultBuffer<ffi::F32> live_l, ffi::ResultBuffer<ffi::F32> dead_u,
                                 ffi::ResultBuffer<ffi::F32> dead_l) {
-    float v[4];                                     // 1 / the scale of the fiducial, f_ref, df and gmst
+    float v[4];  // 1 / the scale of the fiducial, f_ref, df and gmst
     host_floats(stream, scalars, v, 4);
     const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
     Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
@@ -118,11 +120,25 @@ static ffi::Error de_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scrat
         // the iterations on the device (aligned_gpu.cuh: iteration_loop): no copies to the host
         auto u_live = take((size_t)N * d), l_live = take(N), su = take((size_t)N * d), sl = take(N);
         auto state = scratch.Allocate(sizeof(StageState), sizeof(double));
-        if (!u_live || !l_live || !su || !sl || !state) return ffi::Error::Internal("could not allocate the stage's memory");
-        StageBuffers b{N, K, d, H, max_iter, (double)dlogz, seed, static_cast<float*>(*u_live),
-                       static_cast<float*>(*l_live), static_cast<float*>(*su), static_cast<float*>(*sl),
-                       static_cast<float*>(*starts), static_cast<float*>(*start_l), static_cast<float*>(*donors),
-                       static_cast<int*>(*start), dead_u->typed_data(), dead_l->typed_data(),
+        if (!u_live || !l_live || !su || !sl || !state)
+            return ffi::Error::Internal("could not allocate the stage's memory");
+        StageBuffers b{N,
+                       K,
+                       d,
+                       H,
+                       max_iter,
+                       (double)dlogz,
+                       seed,
+                       static_cast<float*>(*u_live),
+                       static_cast<float*>(*l_live),
+                       static_cast<float*>(*su),
+                       static_cast<float*>(*sl),
+                       static_cast<float*>(*starts),
+                       static_cast<float*>(*start_l),
+                       static_cast<float*>(*donors),
+                       static_cast<int*>(*start),
+                       dead_u->typed_data(),
+                       dead_l->typed_data(),
                        static_cast<StageState*>(*state)};
         cudaMemcpyAsync(b.u, u0.typed_data(), sizeof(float) * N * d, cudaMemcpyDeviceToDevice, stream);
         cudaMemcpyAsync(b.l, l0.typed_data(), sizeof(float) * N, cudaMemcpyDeviceToDevice, stream);
@@ -145,9 +161,20 @@ static ffi::Error de_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scrat
         cudaMemcpyAsync(*donors, it.donors, sizeof(float) * H * d, cudaMemcpyHostToDevice, stream);
         cudaMemcpyAsync(*start, it.start, sizeof(int) * K, cudaMemcpyHostToDevice, stream);
         if (group >= 0) {
-            WalkerArgs a{K, d, n_steps, it.n_pairs, it.index, it.lstar, seed, nullptr, static_cast<float*>(*starts),
-                         static_cast<float*>(*start_l), static_cast<float*>(*donors), static_cast<int*>(*start),
-                         static_cast<float*>(*out_u), static_cast<float*>(*out_l)};
+            WalkerArgs a{K,
+                         d,
+                         n_steps,
+                         it.n_pairs,
+                         it.index,
+                         it.lstar,
+                         seed,
+                         nullptr,
+                         static_cast<float*>(*starts),
+                         static_cast<float*>(*start_l),
+                         static_cast<float*>(*donors),
+                         static_cast<int*>(*start),
+                         static_cast<float*>(*out_u),
+                         static_cast<float*>(*out_l)};
             walkers(group, stream, c, t, stage, a);
         } else {
             evolve_kernel<<<(K + WARPS - 1) / WARPS, 32 * WARPS, 0, stream>>>(
@@ -180,8 +207,9 @@ template <class G, int NW, int C>
 inline void launch_batch(cudaStream_t stream, const Chart& c, const Tables& t, const StageTables& s, const float* rows,
                          const int* count, const int* index, int max_rows, int d, float* out) {
     const size_t bytes = group_bytes<G>(s);
-    auto kernel = s.window ? staged_batch<NW, C, true>
-                           : s.epl == 2 ? staged_batch<NW, C, false, 2> : staged_batch<NW, C, false>;
+    auto kernel = s.window     ? staged_batch<NW, C, true>
+                  : s.epl == 2 ? staged_batch<NW, C, false, 2>
+                               : staged_batch<NW, C, false>;
     cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)bytes);
     kernel<<<(max_rows + G::SLOTS - 1) / G::SLOTS, 32 * G::WARPS, bytes, stream>>>(c, t, s, rows, count, index, d, out);
 }
@@ -190,7 +218,8 @@ inline void staged_batch_density(int group, cudaStream_t stream, const Chart& c,
                                  const float* rows, const int* count, const int* index, int max_rows, int d,
                                  float* out) {
     if (group == GROUP_TREE) launch_batch<TreeGroup, 5, 3>(stream, c, t, s, rows, count, index, max_rows, d, out);
-    else if (group == GROUP_SINGLE) launch_batch<SingleGroup, 5, 1>(stream, c, t, s, rows, count, index, max_rows, d, out);
+    else if (group == GROUP_SINGLE)
+        launch_batch<SingleGroup, 5, 1>(stream, c, t, s, rows, count, index, max_rows, d, out);
     else launch_batch<SmallGroup, 3, 1>(stream, c, t, s, rows, count, index, max_rows, d, out);
 }
 
@@ -209,14 +238,14 @@ __global__ void warp_batch(Chart c, Tables t, const float* rows, const int* coun
 }
 
 // The sampler settings of a latent stage on the GPU, after the arguments of the call
-#define GWSL_LATENT_SETTINGS                                                                                         \
-    int32_t n_delete, int32_t n_candidates, int32_t n_modes, int32_t n_blocks, int32_t max_iter, int32_t mode_mask,  \
-        int32_t adapt, float width, float rscale, float dlogz, float initial_blocks, float min_blocks, float target, \
-        float smooth, float factor, std::string_view head, std::string_view block,                                   \
-        ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u,                                  \
+#define GWSL_LATENT_SETTINGS                                                                                           \
+    int32_t n_delete, int32_t n_candidates, int32_t n_modes, int32_t n_blocks, int32_t max_iter, int32_t mode_mask,    \
+        int32_t adapt, float width, float rscale, float dlogz, float initial_blocks, float min_blocks, float target,   \
+        float smooth, float factor, std::string_view head, std::string_view block,                                     \
+        ffi::ResultBuffer<ffi::S32> iterations, ffi::ResultBuffer<ffi::F32> live_u,                                    \
         ffi::ResultBuffer<ffi::F32> live_l, ffi::ResultBuffer<ffi::F32> dead_u, ffi::ResultBuffer<ffi::F32> dead_l
-#define GWSL_LATENT_SETTING_NAMES                                                                                    \
-    n_delete, n_candidates, n_modes, n_blocks, max_iter, mode_mask, adapt, width, rscale, dlogz, initial_blocks,     \
+#define GWSL_LATENT_SETTING_NAMES                                                                                      \
+    n_delete, n_candidates, n_modes, n_blocks, max_iter, mode_mask, adapt, width, rscale, dlogz, initial_blocks,       \
         min_blocks, target, smooth, factor, head, block, iterations, live_u, live_l, dead_u, dead_l
 
 // One stage of the sampler of gwsl.latent on the GPU (latent_gpu.cuh): the whole loop in one graph. make(c, d,
@@ -232,7 +261,8 @@ static ffi::Error latent_stage_with(cudaStream_t stream, ffi::ScratchAllocator& 
     cudaMemcpyAsync(chart_host.data(), chart.typed_data(), sizeof(float) * CHART_SIZE, cudaMemcpyDeviceToHost, stream);
     cudaMemcpyAsync(words, seed_words.typed_data(), sizeof(words), cudaMemcpyDeviceToHost, stream);
     if (!planes_f.empty())
-        cudaMemcpyAsync(planes_f.data(), mirrors.typed_data(), sizeof(float) * planes_f.size(), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(planes_f.data(), mirrors.typed_data(), sizeof(float) * planes_f.size(), cudaMemcpyDeviceToHost,
+                        stream);
     cudaStreamSynchronize(stream);
     Chart c = chart_from(chart_host.data());
     if (d != c.n_dimensions || K < 1 || N - K < 2 || S < 1 || S > MAX_CANDIDATES || n_modes < 1 || n_modes > MAX_MODES
@@ -292,7 +322,7 @@ static ffi::Error latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator s
                                     Floats variances, Floats qnm_ringdown, Floats qnm_damping, Floats scalars,
                                     float shift_max, float calibration_shift_max, int32_t waveform,
                                     GWSL_LATENT_SETTINGS) {
-    float v[4];                                     // 1 / the scale of the fiducial, f_ref, df and gmst
+    float v[4];  // 1 / the scale of the fiducial, f_ref, df and gmst
     host_floats(stream, scalars, v, 4);
     const float inv_scale = v[0], f_ref = v[1], df = v[2], gmst = v[3];
     Tables t = tables(edges, widths, bins, detectors, basis, variances, qnm_ringdown, qnm_damping, f_ref, df, gmst,
@@ -303,7 +333,8 @@ static ffi::Error latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator s
     if (error.failure()) return error;
     const int group = staged ? choose_group(stage, t.n_detectors) : -1;
     auto make = [&](const Chart& c, int d, int max_rows, auto take) -> BatchDensity {
-        float* memory = group < 0 ? static_cast<float*>(take(sizeof(float) * (size_t)max_rows * workspace_size(t))) : nullptr;
+        float* memory =
+            group < 0 ? static_cast<float*>(take(sizeof(float) * (size_t)max_rows * workspace_size(t))) : nullptr;
         if (group < 0 && !memory) return {};
         return [=](cudaStream_t s, const float* rows, const int* count, const int* index, int n, float* out) {
             if (group >= 0) staged_batch_density(group, s, c, t, stage, rows, count, index, n, d, out);
@@ -325,8 +356,8 @@ static ffi::Error precessing_latent_stage_cuda(cudaStream_t stream, ffi::Scratch
         if (!c.precessing) return {};
         return precessing_stage_density(stream, c, t, d, max_rows, take, &tally);
     };
-    error = latent_stage_with(stream, scratch, u0, l0, log_x0, seed_words, chart, mirrors, GWSL_LATENT_SETTING_NAMES,
-                              make);
+    error =
+        latent_stage_with(stream, scratch, u0, l0, log_x0, seed_words, chart, mirrors, GWSL_LATENT_SETTING_NAMES, make);
     if (tally && t.waveform == XPHM_SPINTAYLOR) report_resolves(stream, tally);
     return error;
 }
@@ -413,12 +444,12 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_latent_stage_cuda, gwsl::precessin
                               GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
                                                        .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
                                                        .Ctx<xla::ffi::ScratchAllocator>()
-                                                       .Arg<gwsl::Floats>()                       // u0
-                                                       .Arg<gwsl::Floats>()                       // l0
-                                                       .Arg<gwsl::Floats>()                       // log_x0
-                                                       .Arg<xla::ffi::Buffer<xla::ffi::U32>>()    // the seed
-                                                       .Arg<gwsl::Floats>()                       // chart
-                                                       .Arg<gwsl::Floats>())                      // mirrors
+                                                       .Arg<gwsl::Floats>()                     // u0
+                                                       .Arg<gwsl::Floats>()                     // l0
+                                                       .Arg<gwsl::Floats>()                     // log_x0
+                                                       .Arg<xla::ffi::Buffer<xla::ffi::U32>>()  // the seed
+                                                       .Arg<gwsl::Floats>()                     // chart
+                                                       .Arg<gwsl::Floats>())                    // mirrors
                                   .Attr<int32_t>("n_delete")
                                   .Attr<int32_t>("n_candidates")
                                   .Attr<int32_t>("n_modes")

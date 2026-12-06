@@ -17,37 +17,80 @@ GWSL_HD double normal_quantile(double p) {
     const double q = p - 0.5;
     if (fabs(q) <= 0.425) {
         const double r = 0.180625 - q * q;
-        return q * (((((((2509.0809287301226727 * r + 33430.575583588128105) * r + 67265.770927008700853) * r
-                        + 45921.953931549871457) * r + 13731.693765509461125) * r + 1971.5909503065514427) * r
-                     + 133.14166789178437745) * r + 3.387132872796366608)
+        return q
+               * (((((((2509.0809287301226727 * r + 33430.575583588128105) * r + 67265.770927008700853) * r
+                      + 45921.953931549871457)
+                         * r
+                     + 13731.693765509461125)
+                        * r
+                    + 1971.5909503065514427)
+                       * r
+                   + 133.14166789178437745)
+                      * r
+                  + 3.387132872796366608)
                / (((((((5226.495278852545925 * r + 28729.085735721942674) * r + 39307.89580009271061) * r
-                      + 21213.794301586595867) * r + 5394.1960214247511077) * r + 687.1870074920579083) * r
-                    + 42.313330701600911252) * r + 1.0);
+                      + 21213.794301586595867)
+                         * r
+                     + 5394.1960214247511077)
+                        * r
+                    + 687.1870074920579083)
+                       * r
+                   + 42.313330701600911252)
+                      * r
+                  + 1.0);
     }
     double r = sqrt(-log(q < 0 ? p : 1.0 - p)), value;
     if (r <= 5.0) {
         r -= 1.6;
         value = (((((((7.7454501427834140764e-4 * r + 0.0227238449892691845833) * r + 0.24178072517745061177) * r
-                     + 1.27045825245236838258) * r + 3.64784832476320460504) * r + 5.7694972214606914055) * r
-                  + 4.6303378461565452959) * r + 1.42343711074968357734)
-              / (((((((1.05075007164441684324e-9 * r + 5.475938084995344946e-4) * r + 0.0151986665636164571966) * r
-                     + 0.14810397642748007459) * r + 0.68976733498510000455) * r + 1.6763848301838038494) * r
-                   + 2.05319162663775882187) * r + 1.0);
+                     + 1.27045825245236838258)
+                        * r
+                    + 3.64784832476320460504)
+                       * r
+                   + 5.7694972214606914055)
+                      * r
+                  + 4.6303378461565452959)
+                     * r
+                 + 1.42343711074968357734)
+                / (((((((1.05075007164441684324e-9 * r + 5.475938084995344946e-4) * r + 0.0151986665636164571966) * r
+                       + 0.14810397642748007459)
+                          * r
+                      + 0.68976733498510000455)
+                         * r
+                     + 1.6763848301838038494)
+                        * r
+                    + 2.05319162663775882187)
+                       * r
+                   + 1.0);
     } else {
         r -= 5.0;
         value = (((((((2.01033439929228813265e-7 * r + 2.71155556874348757815e-5) * r + 0.0012426609473880784386) * r
-                     + 0.026532189526576123093) * r + 0.29656057182850489123) * r + 1.7848265399172913358) * r
-                  + 5.4637849111641143699) * r + 6.6579046435011037772)
-              / (((((((2.04426310338993978564e-15 * r + 1.4215117583164458887e-7) * r + 1.8463183175100546818e-5) * r
-                     + 7.868691311456132591e-4) * r + 0.0148753612908506148525) * r + 0.13692988092273580531) * r
-                   + 0.59983220655588793769) * r + 1.0);
+                     + 0.026532189526576123093)
+                        * r
+                    + 0.29656057182850489123)
+                       * r
+                   + 1.7848265399172913358)
+                      * r
+                  + 5.4637849111641143699)
+                     * r
+                 + 6.6579046435011037772)
+                / (((((((2.04426310338993978564e-15 * r + 1.4215117583164458887e-7) * r + 1.8463183175100546818e-5) * r
+                       + 7.868691311456132591e-4)
+                          * r
+                      + 0.0148753612908506148525)
+                         * r
+                     + 0.13692988092273580531)
+                        * r
+                    + 0.59983220655588793769)
+                       * r
+                   + 1.0);
     }
     return q < 0 ? -value : value;
 }
 
-constexpr double TINY_D = 2.2250738585072014e-308;      // the least normal double
-constexpr double EPS_D = 2.220446049250313e-16;         // the double's epsilon
-constexpr int CHI_SERIES = 65;                          // the terms of the series of the chi CDF below its mode
+constexpr double TINY_D = 2.2250738585072014e-308;  // the least normal double
+constexpr double EPS_D = 2.220446049250313e-16;     // the double's epsilon
+constexpr int CHI_SERIES = 65;                      // the terms of the series of the chi CDF below its mode
 
 // The coefficients of the series of ln P(d / 2, x) below x = d / 2: c_n = c_{n-1} / (d / 2 + n), c_0 = 1. The GPU
 // takes them from a table made on the host (chi_series), with the same divisions.
@@ -70,8 +113,8 @@ GWSL_HD double chi_log_cdf_low(double radius, int d) {
     double c[21];
     c[0] = 1.0;
     for (int n = 1; n < 21; n++) c[n] = c[n - 1] / (a + n);
-    const double lower = d * log(fmax(radius, TINY_D)) - a * log(2.0) - lgamma(a + 1) - x
-                         + log(series_value(c, 21, fmin(x, 2.0)));
+    const double lower =
+        d * log(fmax(radius, TINY_D)) - a * log(2.0) - lgamma(a + 1) - x + log(series_value(c, 21, fmin(x, 2.0)));
     double upper;
     if (d == 6 || d == 8) {
         double tail = 1 + x + x * x / 2;
@@ -118,8 +161,8 @@ GWSL_HD double chi_log_cdf_closed(double radius, int d, const double* series) {
 GWSL_HD double chi_log_cdf(double radius, int d, const double* series) {
     if (d == 2) {
         const double x = radius * radius / 2;
-        const double small = 2 * log(fmax(radius, TINY_D)) - log(2.0)
-                             + log1p(-x / 2 + x * x / 6 - x * x * x / 24 + x * x * x * x / 120);
+        const double small =
+            2 * log(fmax(radius, TINY_D)) - log(2.0) + log1p(-x / 2 + x * x / 6 - x * x * x / 24 + x * x * x * x / 120);
         return x < 1e-3 ? small : log(-expm1(-fmax(x, TINY_D)));
     }
     if (d == 3 || d == 6 || d == 7 || d == 8) return chi_log_cdf_low(radius, d);
@@ -153,7 +196,7 @@ GWSL_HD void cube_to_ball(const double* u, int d, double* out, const double* ser
 struct Ellipsoid {
     double mean[MAX_DIMENSIONS];
     double chol[MAX_DIMENSIONS * MAX_DIMENSIONS];
-    double log_volume;          // ln det of the factor (-inf where not ok)
+    double log_volume;  // ln det of the factor (-inf where not ok)
     int ok;
 };
 
@@ -203,9 +246,9 @@ GWSL_HD int inside_count(const Ellipsoid* modes, int n_modes, const float* x, in
 
 // What the moves of an iteration need about each half of the survivors
 struct HalfFits {
-    Ellipsoid whole;                     // the ellipsoid of all its survivors (the latent slice move)
-    Ellipsoid modes[MAX_MODES];          // the ellipsoid of each mode (the independence move)
-    double cdf[MAX_MODES];               // the share of each mode, cumulative (that of its volume)
+    Ellipsoid whole;             // the ellipsoid of all its survivors (the latent slice move)
+    Ellipsoid modes[MAX_MODES];  // the ellipsoid of each mode (the independence move)
+    double cdf[MAX_MODES];       // the share of each mode, cumulative (that of its volume)
 };
 
 // The shares of the modes from their volumes
@@ -222,8 +265,8 @@ GWSL_HD void mode_shares(HalfFits& h, int n_modes) {
 // Candidate j of walker k in an independence move (tick): a point uniform in the ellipsoid of a mode, taken with the
 // share of its volume. Returns whether it is valid (its mode has an ellipsoid and it is inside the cube); n_inside is
 // the number of the half's ellipsoids that hold it.
-GWSL_HD bool independence_candidate(uint64_t seed, int tick, int it, int k, int j, const HalfFits& h, int n_modes, int d,
-                                    double radius, float* out, int* n_inside) {
+GWSL_HD bool independence_candidate(uint64_t seed, int tick, int it, int k, int j, const HalfFits& h, int n_modes,
+                                    int d, double radius, float* out, int* n_inside) {
     double z[2 * MAX_DIMENSIONS], zz = 0.0;
     for (int a = 0; a < d; a += 2) {
         const double r = sqrt(-2.0 * log(u01(seed, 21 + tick, it, k, 32 * j + a)));
@@ -289,7 +332,7 @@ GWSL_HD void slice_move(const SliceBall& b, const double* draws, int j, int d, d
         lo[a] = 0.0;
         hi[a] = 1.0;
     }
-    for (int m = 0;; m++) {                     // the shrinkage after the candidates before j
+    for (int m = 0;; m++) {  // the shrinkage after the candidates before j
         for (int a = 0; a < d; a++) cube[a] = lo[a] + draws[32 + 16 * m + a] * (hi[a] - lo[a]);
         if (m == j) break;
         for (int a = 0; a < d; a++) {

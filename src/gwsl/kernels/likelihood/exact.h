@@ -13,15 +13,15 @@
 
 namespace gwsl {
 
-constexpr int EXACT_NODES = 10;   // the nodes of the calibration splines of the exact likelihood
+constexpr int EXACT_NODES = 10;  // the nodes of the calibration splines of the exact likelihood
 
 struct ExactTables {
     int n_frequencies, n_detectors, n_nodes;
-    const double* f;              // the frequencies of the data [Hz]
-    const double* data;           // (n_detectors, n_frequencies, 2): conj(d) 4 df / S, with d and S calibrated
-    const double* weight;         // (n_detectors, n_frequencies): 4 df / S
-    const double* basis;          // (n_detectors, n_frequencies, n_nodes): the spline basis at each frequency
-    const double* detectors;      // (n_detectors, 12): the response tensor and the vertex [m]
+    const double* f;          // the frequencies of the data [Hz]
+    const double* data;       // (n_detectors, n_frequencies, 2): conj(d) 4 df / S, with d and S calibrated
+    const double* weight;     // (n_detectors, n_frequencies): 4 df / S
+    const double* basis;      // (n_detectors, n_frequencies, n_nodes): the spline basis at each frequency
+    const double* detectors;  // (n_detectors, 12): the response tensor and the vertex [m]
     double df, f_ref, t_trigger, gmst;
     QNMTables qnm;
     int tidal;
@@ -52,14 +52,12 @@ inline double exact_log_likelihood(const ExactTables& t, const double* p) {
     if (t.tidal)
         w = nrtidal_setup<BOTH_PARTS, double>(p[EX_M_C], p[EX_Q], p[EX_CHI_1], p[EX_CHI_2], p[EX_LAMBDA_1],
                                               p[EX_LAMBDA_2], t.f_ref, t.df, t.qnm);
-    else
-        w.bbh = phenomd_setup<BOTH_PARTS, double>(p[EX_M_C], p[EX_Q], p[EX_CHI_1], p[EX_CHI_2], t.f_ref, t.df, t.qnm);
+    else w.bbh = phenomd_setup<BOTH_PARTS, double>(p[EX_M_C], p[EX_Q], p[EX_CHI_1], p[EX_CHI_2], t.f_ref, t.df, t.qnm);
     const double cos_iota = cos(iota), plus = 0.5 * (1.0 + cos_iota * cos_iota);
     double moments[3 + MAX_DETECTORS * PER] = {0.0};
     for (int d = 0; d < t.n_detectors; d++) {
         const double* tensor = t.detectors + 12 * d;
-        const ResponseT<double> r =
-            detector_response(tensor, tensor + 9, ra, dec, psi, t.gmst + 7.292115855e-5 * t_c);
+        const ResponseT<double> r = detector_response(tensor, tensor + 9, ra, dec, psi, t.gmst + 7.292115855e-5 * t_c);
         const double time = t.t_trigger + t_c + r.delay;
         const double f_re = r.f_plus * plus / d_L, f_im = -r.f_cross * cos_iota / d_L;
         double* m = moments + 3 + d * PER;
@@ -110,14 +108,26 @@ inline void exact_log_likelihoods(const ExactTables& t, int n, int n_parameters,
 // the grid of phases, the calibration term at the phases within `prune` of the largest value, and the log mean over the
 // grid. Everything in double precision.
 struct ExactPrecessing {
-    int spintaylor;                 // the SpinTaylor angles (else MSA)
+    int spintaylor;  // the SpinTaylor angles (else MSA)
     xphm::SpinTaylorSettings settings;
     int n_phase;
     double prune;
 };
 
 // The parameters of a candidate, in this order
-enum { XP_M1, XP_M2, XP_CHI1, XP_CHI2 = XP_CHI1 + 3, XP_IOTA = XP_CHI2 + 3, XP_D_L, XP_RA, XP_DEC, XP_PSI, XP_T_C, XP_COUNT };
+enum {
+    XP_M1,
+    XP_M2,
+    XP_CHI1,
+    XP_CHI2 = XP_CHI1 + 3,
+    XP_IOTA = XP_CHI2 + 3,
+    XP_D_L,
+    XP_RA,
+    XP_DEC,
+    XP_PSI,
+    XP_T_C,
+    XP_COUNT
+};
 
 // The sums of one detector: Re, Im z_a (a = 0..3), G_0, Re, Im 2 G_k (k = 1..3); then of each node j the 8 of z_a S_j
 // and the 7 of G S_j; then of each pair j <= k the 7 of G S_j S_k (the layout of precessing_sums_size)
@@ -155,7 +165,8 @@ inline bool exact_calibration_term(const ExactTables& t, const double* sums, int
     for (int j = 0, q = 0; j < N; j++)
         for (int k = j; k < N; k++, q++) {
             double v = Q[q * 7];
-            for (int m = 1; m < 4; m++) v += Q[q * 7 + 2 * m - 1] * e[2 * (m - 1)] - Q[q * 7 + 2 * m] * e[2 * (m - 1) + 1];
+            for (int m = 1; m < 4; m++)
+                v += Q[q * 7 + 2 * m - 1] * e[2 * (m - 1)] - Q[q * 7 + 2 * m] * e[2 * (m - 1) + 1];
             H[k * (k + 1) / 2 + j] = v;
         }
     *term = 0.0;
@@ -209,7 +220,7 @@ inline double exact_precessing_log_likelihood(const ExactTables& t, const ExactP
     XPHMST w;
     if (x.spintaylor) {
         int status, capacity = 256;
-        for (;;) {          // a full slot is solved again with twice the slots (the nodes do not depend on them)
+        for (;;) {  // a full slot is solved again with twice the slots (the nodes do not depend on them)
             memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
             double* m = memory.data();
             const NodeSlots slots = {{m, m + capacity},
@@ -230,8 +241,8 @@ inline double exact_precessing_log_likelihood(const ExactTables& t, const ExactP
     std::vector<double> sums((size_t)t.n_detectors * XP_SUMS, 0.0);
     for (int d = 0; d < t.n_detectors; d++) {
         const double* tensor = t.detectors + 12 * d;
-        const ResponseT<double> r = detector_response(tensor, tensor + 9, p[XP_RA], p[XP_DEC], p[XP_PSI],
-                                                      t.gmst + 7.292115855e-5 * p[XP_T_C]);
+        const ResponseT<double> r =
+            detector_response(tensor, tensor + 9, p[XP_RA], p[XP_DEC], p[XP_PSI], t.gmst + 7.292115855e-5 * p[XP_T_C]);
         const double time = t.t_trigger + p[XP_T_C] + r.delay;
         double* S = sums.data() + (size_t)d * XP_SUMS;
         double* Y = S + XP_HARMONICS;
@@ -246,7 +257,8 @@ inline double exact_precessing_log_likelihood(const ExactTables& t, const ExactP
             double R[4][2] = {{0.0}};
             for (int m = 0; m < N_MODES; m++) {
                 if (!(isfinite(h[m].re) && isfinite(h[m].im))) return -INFINITY;
-                const Complex c = {r.f_plus * tp[m].re + r.f_cross * tx[m].re, r.f_plus * tp[m].im + r.f_cross * tx[m].im};
+                const Complex c = {r.f_plus * tp[m].re + r.f_cross * tx[m].re,
+                                   r.f_plus * tp[m].im + r.f_cross * tx[m].im};
                 const Complex v = cmul(cmul(h[m], c), shift);
                 const int g = m == 0 ? 0 : (m <= 2 ? 1 : m - 1);
                 R[g][0] += v.re * inv_d;
@@ -255,11 +267,11 @@ inline double exact_precessing_log_likelihood(const ExactTables& t, const ExactP
             const double* y = t.data + 2 * ((size_t)d * t.n_frequencies + k);
             const double wk = t.weight[(size_t)d * t.n_frequencies + k];
             double hk[XP_HARMONICS] = {0.0};
-            for (int a = 0; a < 4; a++) {           // z_a = data R_a
+            for (int a = 0; a < 4; a++) {  // z_a = data R_a
                 hk[2 * a] = y[0] * R[a][0] - y[1] * R[a][1];
                 hk[2 * a + 1] = y[0] * R[a][1] + y[1] * R[a][0];
             }
-            for (int a = 0; a < 4; a++)             // g_ab = conj(R_a) R_b w, with b >= a
+            for (int a = 0; a < 4; a++)  // g_ab = conj(R_a) R_b w, with b >= a
                 for (int b = a; b < 4; b++) {
                     const double re = (R[a][0] * R[b][0] + R[a][1] * R[b][1]) * wk;
                     const double im = (R[a][0] * R[b][1] - R[a][1] * R[b][0]) * wk;

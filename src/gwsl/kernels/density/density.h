@@ -11,8 +11,8 @@
 namespace gwsl {
 
 // The density in the form for one thread (the CPU): the waveform set up in double precision, the bins with the
-// phasors once for each edge, and the moments in one pass over the bins. ws needs the calibration products (calibration_products) and scratch of
-// 2 n_edges floats besides the workspace.
+// phasors once for each edge, and the moments in one pass over the bins. ws needs the calibration products
+// (calibration_products) and scratch of 2 n_edges floats besides the workspace.
 struct ThreadScratch {
     const float* pairs;
     const float* nodes;
@@ -37,10 +37,10 @@ GWSL_HD float log_density_fast(const Chart& c, const Tables& t, const float* u, 
     return out == out ? out : -INFINITY;
 }
 
-// The point without its linear-free shift (in p->t_c and tau: the times before it), and what the shift needs (M_c, q and
-// the aligned spin components, for precessing_shift); false outside the chart
+// The point without its linear-free shift (in p->t_c and tau: the times before it), and what the shift needs (M_c, q
+// and the aligned spin components, for precessing_shift); false outside the chart
 GWSL_HD bool precessing_point_unshifted(const Chart& c, const PrecessingTables& t, const float* u, PrecessingPoint* p,
-                                       double* log_prior, double* tau, float* shift_of) {
+                                        double* log_prior, double* tau, float* shift_of) {
     for (int i = 0; i < c.n_dimensions; i++)
         if (!(u[i] > 0.0f && u[i] < 1.0f)) return false;
     const PrecessingChartPoint x = precessing_chart_point(c, t, u);
@@ -63,7 +63,8 @@ GWSL_HD bool precessing_point_unshifted(const Chart& c, const PrecessingTables& 
     return true;
 }
 
-// The linear-free shift of a point (precessing_point_unshifted) and its t_c with it; false where the times leave the prior
+// The linear-free shift of a point (precessing_point_unshifted) and its t_c with it; false where the times leave the
+// prior
 GWSL_HD bool precessing_point_shift(const Chart& c, const PrecessingTables& t, const float* shift_of, double tau,
                                     PrecessingPoint* p) {
     const float shift = precessing_shift(t.linear_free, t.n_edges, shift_of[0], shift_of[1], shift_of[2], shift_of[3]);

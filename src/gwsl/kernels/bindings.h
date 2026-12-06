@@ -9,10 +9,10 @@ namespace gwsl {
 
 namespace ffi = xla::ffi;
 using Floats = ffi::Buffer<ffi::F32>;
-using Words = ffi::Buffer<ffi::U32>;      // doubles passed as their bits, two words each, so that
-                                          // they keep their precision where JAX runs with 32-bit types
-using Doubles = ffi::Buffer<ffi::F64>;    // the physical parameters of the precessing likelihood, from a density
-                                          // traced with JAX's 64-bit types on
+using Words = ffi::Buffer<ffi::U32>;    // doubles passed as their bits, two words each, so that
+                                        // they keep their precision where JAX runs with 32-bit types
+using Doubles = ffi::Buffer<ffi::F64>;  // the physical parameters of the precessing likelihood, from a density
+                                        // traced with JAX's 64-bit types on
 
 // The tables of the likelihood from the arguments of the call (see gwsl.kernels for their shapes)
 inline Tables tables(const Floats& edges, const Floats& widths, const Floats& bins, const Floats& detectors,
@@ -38,7 +38,7 @@ inline Tables tables(const Floats& edges, const Floats& widths, const Floats& bi
     t.inv_scale = inv_scale;
     t.shift_max = shift_max;
     t.calibration_shift_max = calibration_shift_max;
-    t.n_active = t.n_edges;           // until finish_tables (on the host) or the device's own preparation
+    t.n_active = t.n_edges;  // until finish_tables (on the host) or the device's own preparation
     t.powers = nullptr;
     t.log_variance_sum = 0.0f;
     return t;
@@ -56,32 +56,34 @@ inline ffi::Error check(const Tables& t, const Floats& params) {
 }
 
 // The arguments, attributes and results of the call, after the context of the handler
-#define GWSL_BIND_LIKELIHOOD(binding)                                                                                \
-    binding.Arg<gwsl::Floats>()      /* params */                                                                    \
-        .Arg<gwsl::Floats>()         /* edges */                                                                     \
-        .Arg<gwsl::Floats>()         /* widths */                                                                    \
-        .Arg<gwsl::Floats>()         /* bins */                                                                      \
-        .Arg<gwsl::Floats>()         /* detectors */                                                                 \
-        .Arg<gwsl::Floats>()         /* basis */                                                                     \
-        .Arg<gwsl::Floats>()         /* variances */                                                                 \
-        .Arg<gwsl::Floats>()         /* qnm_ringdown */                                                              \
-        .Arg<gwsl::Floats>()         /* qnm_damping */                                                               \
-        .Attr<float>("f_ref")                                                                                        \
-        .Attr<float>("df")                                                                                           \
-        .Attr<float>("gmst")                                                                                         \
-        .Attr<float>("inv_scale")                                                                                    \
-        .Attr<float>("shift_max")                                                                                    \
-        .Attr<float>("calibration_shift_max")                                                                        \
-        .Attr<int32_t>("waveform")                                                                                   \
-        .Ret<gwsl::Floats>()         /* log_likelihood */                                                            \
-        .Ret<gwsl::Floats>()         /* shift */
+#define GWSL_BIND_LIKELIHOOD(binding)                                                                                  \
+    binding                                                                                                            \
+        .Arg<gwsl::Floats>() /* params */                                                                              \
+        .Arg<gwsl::Floats>() /* edges */                                                                               \
+        .Arg<gwsl::Floats>() /* widths */                                                                              \
+        .Arg<gwsl::Floats>() /* bins */                                                                                \
+        .Arg<gwsl::Floats>() /* detectors */                                                                           \
+        .Arg<gwsl::Floats>() /* basis */                                                                               \
+        .Arg<gwsl::Floats>() /* variances */                                                                           \
+        .Arg<gwsl::Floats>() /* qnm_ringdown */                                                                        \
+        .Arg<gwsl::Floats>() /* qnm_damping */                                                                         \
+        .Attr<float>("f_ref")                                                                                          \
+        .Attr<float>("df")                                                                                             \
+        .Attr<float>("gmst")                                                                                           \
+        .Attr<float>("inv_scale")                                                                                      \
+        .Attr<float>("shift_max")                                                                                      \
+        .Attr<float>("calibration_shift_max")                                                                          \
+        .Attr<int32_t>("waveform")                                                                                     \
+        .Ret<gwsl::Floats>() /* log_likelihood */                                                                      \
+        .Ret<gwsl::Floats>() /* shift */
 
-// The tables of the precessing likelihood from the arguments of the call: doubles (as words) holds f_edges (n_edges), the
-// geometry (n_detectors, 13) and the weights of the edges (n_detectors, 5, n_edges, 2); floats holds the widths of the
-// bins, A0, A1 (n_detectors, 5, n_bins, 2), B0, B1, B2 (n_detectors, 5, 5, n_bins, 2), the tables of the calibration
-// spline (phi, range, K1, KK; see PrecessingTables) and its variances (n_detectors, 2 n_nodes), and the edges, fiducial
-// phase and weights of the linear-free shift (n_edges each); see gwsl.kernels.precessing_binned_likelihood. The phasors
-// of the phase grid and the powers of f of the edges are made by the caller (precessing_phasors, edge_powers).
+// The tables of the precessing likelihood from the arguments of the call: doubles (as words) holds f_edges (n_edges),
+// the geometry (n_detectors, 13) and the weights of the edges (n_detectors, 5, n_edges, 2); floats holds the widths of
+// the bins, A0, A1 (n_detectors, 5, n_bins, 2), B0, B1, B2 (n_detectors, 5, 5, n_bins, 2), the tables of the
+// calibration spline (phi, range, K1, KK; see PrecessingTables) and its variances (n_detectors, 2 n_nodes), and the
+// edges, fiducial phase and weights of the linear-free shift (n_edges each); see
+// gwsl.kernels.precessing_binned_likelihood. The phasors of the phase grid and the powers of f of the edges are made by
+// the caller (precessing_phasors, edge_powers).
 inline PrecessingTables precessing_tables(const Words& doubles, const Floats& floats, const Floats& qnm_ringdown,
                                           const Floats& qnm_damping, int32_t n_detectors, int32_t n_edges,
                                           int32_t n_nodes, int32_t n_phase, int32_t waveform, double f_ref, double gmst,
@@ -116,9 +118,13 @@ inline PrecessingTables precessing_tables(const Words& doubles, const Floats& fl
     t.kk = t.k1 + n_int * N_PHI * n;
     t.variances = t.kk + n_int * N_PHI_PAIRS * (n * (n + 1) / 2);
     const float* lf = t.variances + D * 2 * n;
-    t.linear_free = {lf, lf + n_edges, lf + 2 * n_edges,
+    t.linear_free = {lf,
+                     lf + n_edges,
+                     lf + 2 * n_edges,
                      QNMTables{qnm_ringdown.typed_data(), qnm_damping.typed_data(), (int)qnm_ringdown.element_count()},
-                     (float)f_ref, df, shift_max};
+                     (float)f_ref,
+                     df,
+                     shift_max};
     t.powers = nullptr;
     t.phasors = nullptr;
     t.pre = nullptr;
@@ -136,8 +142,9 @@ inline ffi::Error check(const PrecessingTables& t, const Words& doubles, const F
     if ((long)doubles.element_count() != 2 * (E + 13 * D + D * 5 * E * 2))
         return ffi::Error::InvalidArgument("the doubles of the precessing tables have the wrong size");
     const long n = t.n_nodes, n_int = n > 0 ? n - 1 : 0;
-    if ((long)floats.element_count() != B + 2 * D * 5 * B * 2 + 3 * D * 25 * B * 2 + D * B * N_PHI + D * n
-                                            + n_int * N_PHI * n + n_int * N_PHI_PAIRS * (n * (n + 1) / 2) + D * 2 * n + 3 * E)
+    if ((long)floats.element_count()
+        != B + 2 * D * 5 * B * 2 + 3 * D * 25 * B * 2 + D * B * N_PHI + D * n + n_int * N_PHI * n
+               + n_int * N_PHI_PAIRS * (n * (n + 1) / 2) + D * 2 * n + 3 * E)
         return ffi::Error::InvalidArgument("the floats of the precessing tables have the wrong size");
     return ffi::Error::Success();
 }
@@ -159,26 +166,27 @@ inline void precessing_phasors(int n_phase, float* out) {
 }
 
 // The arguments and attributes of the precessing likelihood, after those of a call
-#define GWSL_BIND_PRECESSING(binding)                                                                                \
-    binding.Arg<gwsl::Words>()       /* doubles */                                                                   \
-        .Arg<gwsl::Floats>()         /* floats */                                                                    \
-        .Arg<gwsl::Floats>()         /* qnm_ringdown */                                                              \
-        .Arg<gwsl::Floats>()         /* qnm_damping */                                                               \
-        .Attr<int32_t>("n_detectors")                                                                                \
-        .Attr<int32_t>("n_edges")                                                                                    \
-        .Attr<int32_t>("n_nodes")                                                                                    \
-        .Attr<int32_t>("n_phase")                                                                                    \
-        .Attr<int32_t>("waveform")                                                                                   \
-        .Attr<double>("f_ref")                                                                                       \
-        .Attr<double>("gmst")                                                                                        \
-        .Attr<double>("f_min")                                                                                       \
-        .Attr<double>("delta_f")                                                                                     \
-        .Attr<double>("f_top")                                                                                       \
-        .Attr<double>("tol")                                                                                         \
-        .Attr<int32_t>("spintaylor_end")                                                                             \
-        .Attr<float>("df")                                                                                           \
-        .Attr<float>("prune")                                                                                        \
-        .Attr<float>("calibration_shift_max")                                                                        \
+#define GWSL_BIND_PRECESSING(binding)                                                                                  \
+    binding                                                                                                            \
+        .Arg<gwsl::Words>()  /* doubles */                                                                             \
+        .Arg<gwsl::Floats>() /* floats */                                                                              \
+        .Arg<gwsl::Floats>() /* qnm_ringdown */                                                                        \
+        .Arg<gwsl::Floats>() /* qnm_damping */                                                                         \
+        .Attr<int32_t>("n_detectors")                                                                                  \
+        .Attr<int32_t>("n_edges")                                                                                      \
+        .Attr<int32_t>("n_nodes")                                                                                      \
+        .Attr<int32_t>("n_phase")                                                                                      \
+        .Attr<int32_t>("waveform")                                                                                     \
+        .Attr<double>("f_ref")                                                                                         \
+        .Attr<double>("gmst")                                                                                          \
+        .Attr<double>("f_min")                                                                                         \
+        .Attr<double>("delta_f")                                                                                       \
+        .Attr<double>("f_top")                                                                                         \
+        .Attr<double>("tol")                                                                                           \
+        .Attr<int32_t>("spintaylor_end")                                                                               \
+        .Attr<float>("df")                                                                                             \
+        .Attr<float>("prune")                                                                                          \
+        .Attr<float>("calibration_shift_max")                                                                          \
         .Attr<float>("shift_max")
 
 }  // namespace gwsl

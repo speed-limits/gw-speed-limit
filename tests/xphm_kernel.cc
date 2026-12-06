@@ -8,8 +8,8 @@ using namespace gwsl::xphm;
 
 extern "C" {
 
-// params: (n, 12): m1, m2, chi1 (3), chi2 (3), distance, inclination, phi_ref, f_ref. f: (n_f,). out: (n, 3, 5, n_f, 2):
-// h, t_plus, t_cross of each mode at each frequency, (re, im). twist_float: the twist in single precision.
+// params: (n, 12): m1, m2, chi1 (3), chi2 (3), distance, inclination, phi_ref, f_ref. f: (n_f,). out: (n, 3, 5, n_f,
+// 2): h, t_plus, t_cross of each mode at each frequency, (re, im). twist_float: the twist in single precision.
 void xphm_pieces_batch(int n, const double* params, int n_f, const double* f, int final_spin_mod, int twist_float,
                        double* out) {
     for (int i = 0; i < n; ++i) {
@@ -19,10 +19,8 @@ void xphm_pieces_batch(int n, const double* params, int n_f, const double* f, in
         double* o = out + (size_t)i * 3 * N_MODES * n_f * 2;
         for (int j = 0; j < n_f; ++j) {
             Complex pieces[3][N_MODES];
-            if (twist_float)
-                xphm_pieces<float>(w, f[j], pieces[0], pieces[1], pieces[2]);
-            else
-                xphm_pieces<double>(w, f[j], pieces[0], pieces[1], pieces[2]);
+            if (twist_float) xphm_pieces<float>(w, f[j], pieces[0], pieces[1], pieces[2]);
+            else xphm_pieces<double>(w, f[j], pieces[0], pieces[1], pieces[2]);
             for (int a = 0; a < 3; ++a)
                 for (int k = 0; k < N_MODES; ++k) {
                     double* z = o + ((size_t)(a * N_MODES + k) * n_f + j) * 2;
@@ -37,8 +35,8 @@ void xphm_pieces_batch(int n, const double* params, int n_f, const double* f, in
 // angles, see SpinTaylorSettings). route: (n,) 0 for the SpinTaylor angles, 1 for the MSA angles, -1 where the source
 // has no waveform (the pieces are then NaN). ends: (n, 2), the frequencies [Hz] of the first of the last time samples
 // and of the start of the MRD angles (NaN with the MSA angles).
-void xphm_st_pieces_batch(int n, const double* params, int n_f, const double* f, const double* settings, int twist_float,
-                          double* out, int* route, double* ends) {
+void xphm_st_pieces_batch(int n, const double* params, int n_f, const double* f, const double* settings,
+                          int twist_float, double* out, int* route, double* ends) {
     const SpinTaylorSettings s = {settings[0], settings[1], settings[2], settings[3], settings[4] == 1.0};
     int capacity = 256;
     std::vector<double> memory;
@@ -67,10 +65,8 @@ void xphm_st_pieces_batch(int n, const double* params, int n_f, const double* f,
             if (status != VALID)
                 for (int a = 0; a < 3; ++a)
                     for (int k = 0; k < N_MODES; ++k) pieces[a][k] = {NAN, NAN};
-            else if (twist_float)
-                xphm_st_pieces<float>(w, f[j], pieces[0], pieces[1], pieces[2]);
-            else
-                xphm_st_pieces<double>(w, f[j], pieces[0], pieces[1], pieces[2]);
+            else if (twist_float) xphm_st_pieces<float>(w, f[j], pieces[0], pieces[1], pieces[2]);
+            else xphm_st_pieces<double>(w, f[j], pieces[0], pieces[1], pieces[2]);
             for (int a = 0; a < 3; ++a)
                 for (int k = 0; k < N_MODES; ++k) {
                     double* z = o + ((size_t)(a * N_MODES + k) * n_f + j) * 2;
@@ -107,7 +103,7 @@ void xphm_st_last_batch(int n, const double* params, const double* settings, int
         const bool st = status == VALID && !w.msa;
         last[i] = st ? w.head.last : NAN;
         gated[i] = 0;
-        if (st) {       // the gate again, on a fresh solve of the source
+        if (st) {  // the gate again, on a fresh solve of the source
             memory.assign((size_t)2 * capacity * (1 + NODE + NODE_T), 0.0);
             double* m = memory.data();
             const NodeSlots slots = {{m, m + capacity},

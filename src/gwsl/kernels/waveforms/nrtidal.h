@@ -21,7 +21,9 @@ GWSL_HD void quadrupole_octupole(R lambda, R* quadrupole, R* octupole) {
     const R oct[5] = {R(0.003131), R(2.071), R(-0.7152), R(0.2458), R(-0.03309)};
     R log_q;
     if (lambda < R(1.0)) {
-        *quadrupole = R(1.0) + lambda * (R(0.427688866723244) + lambda * (R(-0.324336526985068) + lambda * R(0.1107439432180572)));
+        *quadrupole =
+            R(1.0)
+            + lambda * (R(0.427688866723244) + lambda * (R(-0.324336526985068) + lambda * R(0.1107439432180572)));
         log_q = math::log(*quadrupole);
     } else {
         log_q = universal_relation(quad, math::log(lambda));
@@ -34,9 +36,9 @@ template <class R>
 struct NRTidalT {
     PhenomDT<R> bbh;
     R kappa, X1, X2;
-    R f_merger;          // where the Planck taper starts [Hz]
-    R amplitude_0;       // the prefactor of the tidal amplitude at 1 Mpc
-    R spin;              // the 3.5PN spin-squared and spin-cubed terms of the phase, times 3 / (128 eta)
+    R f_merger;     // where the Planck taper starts [Hz]
+    R amplitude_0;  // the prefactor of the tidal amplitude at 1 Mpc
+    R spin;         // the 3.5PN spin-squared and spin-cubed terms of the phase, times 3 / (128 eta)
 };
 using NRTidal = NRTidalT<float>;
 
@@ -47,7 +49,7 @@ GWSL_HD NRTidalT<R> nrtidal_setup(R M_c, R q, R chi_1, R chi_2, R lambda_1, R la
     constexpr bool PHASE = PARTS & PHASE_PART, AMPLITUDE = PARTS & AMPLITUDE_PART;
     const R pi = R(PI_DOUBLE), mtsun = R(4.925490947641267e-6), mrsun = R(1.476625038050124729627979840144936351e3);
     NRTidalT<R> w;
-    R quad_1 = R(1.0), oct_1 = R(1.0), quad_2 = R(1.0), oct_2 = R(1.0);     // the amplitude does not read them
+    R quad_1 = R(1.0), oct_1 = R(1.0), quad_2 = R(1.0), oct_2 = R(1.0);  // the amplitude does not read them
     if (PHASE) {
         quadrupole_octupole(lambda_1, &quad_1, &oct_1);
         quadrupole_octupole(lambda_2, &quad_2, &oct_2);
@@ -55,8 +57,9 @@ GWSL_HD NRTidalT<R> nrtidal_setup(R M_c, R q, R chi_1, R chi_2, R lambda_1, R la
     w.bbh = phenomd_setup<PARTS, R>(M_c, q, chi_1, chi_2, f_ref, df, qnm, quad_1 - R(1.0), quad_2 - R(1.0));
     R m_1 = w.bbh.m_1, m_2 = w.bbh.m_2, M = m_1 + m_2;
     R X1 = m_1 / M, X2 = m_2 / M;
-    w.kappa = (R(3.0) / R(13.0)) * ((R(1.0) + R(12.0) * X2 / X1) * math::pow(X1, R(5.0)) * lambda_1
-                                    + (R(1.0) + R(12.0) * X1 / X2) * math::pow(X2, R(5.0)) * lambda_2);
+    w.kappa = (R(3.0) / R(13.0))
+              * ((R(1.0) + R(12.0) * X2 / X1) * math::pow(X1, R(5.0)) * lambda_1
+                 + (R(1.0) + R(12.0) * X1 / X2) * math::pow(X2, R(5.0)) * lambda_2);
     // the spin terms use the masses in seconds, as ripple does
     R m1_s = m_1 * mtsun, m2_s = m_2 * mtsun, M_s = m1_s + m2_s;
     w.X1 = m1_s / M_s;
@@ -66,19 +69,21 @@ GWSL_HD NRTidalT<R> nrtidal_setup(R M_c, R q, R chi_1, R chi_2, R lambda_1, R la
         R k = w.kappa;
         R Q_0 = R(0.3586) * math::pow(m1_s / m2_s, R(-0.5));
         R m_omega = Q_0 * (R(1.0) + R(3.35411203e-2) * k + R(4.31460284e-5) * k * k)
-                  / (R(1.0) + R(7.54224145e-2) * k + R(2.23626859e-4) * k * k);
+                    / (R(1.0) + R(7.54224145e-2) * k + R(2.23626859e-4) * k * k);
         w.f_merger = m_omega / (M * mtsun) / (R(2.0) * pi);
         w.amplitude_0 = R(2.0) * math::sqrt(R(5.0) / (R(64.0) * pi)) * M * mrsun * M * mtsun / R(3.085677581491367e22)
-                      * R(2.0) * math::sqrt(pi / R(5.0));
+                        * R(2.0) * math::sqrt(pi / R(5.0));
     }
     if (PHASE) {
         R x1 = w.X1, x2 = w.X2, x1s = x1 * x1, x2s = x2 * x2;
         R c1s = chi_1 * chi_1, c2s = chi_2 * chi_2, dq_1 = quad_1 - R(1.0), dq_2 = quad_2 - R(1.0);
         R do_1 = oct_1 - R(1.0), do_2 = oct_2 - R(1.0);
         R ss = R(-400.0) * pi * dq_1 * c1s * x1s - R(400.0) * pi * dq_2 * c2s * x2s;
-        R sss = R(10.0) * ((x1s + R(308.0) / R(3.0) * x1) * chi_1 + (x2s - R(89.0) / R(3.0) * x2) * chi_2) * dq_1 * x1s * c1s
-              + R(10.0) * ((x2s + R(308.0) / R(3.0) * x2) * chi_2 + (x1s - R(89.0) / R(3.0) * x1) * chi_1) * dq_2 * x2s * c2s
-              - R(440.0) * do_1 * x1 * x1s * c1s * chi_1 - R(440.0) * do_2 * x2 * x2s * c2s * chi_2;
+        R sss = R(10.0) * ((x1s + R(308.0) / R(3.0) * x1) * chi_1 + (x2s - R(89.0) / R(3.0) * x2) * chi_2) * dq_1 * x1s
+                    * c1s
+                + R(10.0) * ((x2s + R(308.0) / R(3.0) * x2) * chi_2 + (x1s - R(89.0) / R(3.0) * x1) * chi_1) * dq_2
+                      * x2s * c2s
+                - R(440.0) * do_1 * x1 * x1s * c1s * chi_1 - R(440.0) * do_2 * x2 * x2s * c2s * chi_2;
         w.spin = R(3.0) / (R(128.0) * w.bbh.eta) * (ss + sss);
     }
     return w;
@@ -100,12 +105,12 @@ GWSL_HD void nrtidal_amplitude_phase(const NRTidalT<R>& w, R f, R* amplitude, R*
     R x_32 = math::pow(x, R(1.5)), x_52 = math::pow(x, R(2.5));
     // the tidal amplitude (eq. 24 of 1905.06011)
     R poly = (R(1.0) + R(4.157407407407407) * x + R(2519.111111111111) * math::pow(x, R(2.89)))
-           / (R(1.0) + R(13477.8073677) * math::pow(x, R(4.0)));
+             / (R(1.0) + R(13477.8073677) * math::pow(x, R(4.0)));
     R a_tidal = R(-9.0) * w.kappa * math::pow(x, R(13.0) / R(4.0)) * poly * w.amplitude_0;
     *amplitude = planck_taper(f, w.f_merger) * (a_bbh + a_tidal);
     // the tidal phase (eq. 17)
     R num = R(1.0) - R(12.615214237993088) * x + R(19.0537346970349) * x_32 - R(21.166863146081035) * x * x
-          + R(90.55082156324926) * x_52 - R(60.25357801943598) * x * x * x;
+            + R(90.55082156324926) * x_52 - R(60.25357801943598) * x * x * x;
     R den = R(1.0) - R(15.111207827736678) * x + R(22.195327350624694) * x_32 + R(8.064109635305156) * x * x;
     R psi_tidal = -w.kappa * R(2.4375) / (w.X1 * w.X2) * x_52 * (num / den);
     *phase = phase_bbh - psi_tidal - w.spin * x;
@@ -126,12 +131,15 @@ GWSL_HD void nrtidal_terms(const NRTidal& w, const NRTidal& wa, const MassPowers
     const float a_tidal = -9.0f * wa.kappa * x_134 * poly * wa.amplitude_0;
     const float f_end = 1.2f * wa.f_merger;
     const float taper = f < wa.f_merger ? 1.0f
-                      : (f > f_end ? 0.0f
-                                   : 1.0f - 1.0f / (poly_exp((f_end - wa.f_merger) / (f - wa.f_merger)
-                                                             + (f_end - wa.f_merger) / (f - f_end)) + 1.0f));
+                                        : (f > f_end ? 0.0f
+                                                     : 1.0f
+                                                           - 1.0f
+                                                                 / (poly_exp((f_end - wa.f_merger) / (f - wa.f_merger)
+                                                                             + (f_end - wa.f_merger) / (f - f_end))
+                                                                    + 1.0f));
     *amplitude = taper * (a_bbh + a_tidal);
     const float num = 1.0f - 12.615214237993088f * x + 19.0537346970349f * x_32 - 21.166863146081035f * x * x
-                    + 90.55082156324926f * x_52 - 60.25357801943598f * x * x * x;
+                      + 90.55082156324926f * x_52 - 60.25357801943598f * x * x * x;
     const float den = 1.0f - 15.111207827736678f * x + 22.195327350624694f * x_32 + 8.064109635305156f * x * x;
     *phase = phase_bbh + w.kappa * 2.4375f / (w.X1 * w.X2) * x_52 * (num / den) - w.spin * x;
 }

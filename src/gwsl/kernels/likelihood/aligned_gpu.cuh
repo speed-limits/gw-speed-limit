@@ -28,18 +28,18 @@
 namespace gwsl {
 
 constexpr unsigned FULL_WARP = 0xffffffffu;
-constexpr int QUEUE = 16;              // the moves of a walker drawn ahead of it
-constexpr int LOCAL_NODES = 10;        // the nodes of the marginal in the local basis
-constexpr int SUM_THREADS = 3;         // the threads that share the sums of a B-spline
-constexpr int WINDOW = 6;              // the B-splines of a thread's window (the window form of the local basis's sums)
+constexpr int QUEUE = 16;        // the moves of a walker drawn ahead of it
+constexpr int LOCAL_NODES = 10;  // the nodes of the marginal in the local basis
+constexpr int SUM_THREADS = 3;   // the threads that share the sums of a B-spline
+constexpr int WINDOW = 6;        // the B-splines of a thread's window (the window form of the local basis's sums)
 
 // The tables of the calibration in the local basis of the B-splines (marginal.h: band_solve), made on the host
 struct LocalCalibration {
-    std::vector<int> first;         // (n_detectors, n_bins): the first B-spline that does not vanish in the bin
-    std::vector<float> weights;     // (n_detectors, n_bins, BAND): the B-splines first .. first + 3 at the bin
-    float precision[MAX_DETECTORS][2][MAX_NODES][BAND];   // A^T Sigma^-1 A of each block: (j, j + k), k = 0 .. 3
-    float node_map[MAX_DETECTORS][2][MAX_NODES][5];       // A_(k, k - 2 .. k + 2) / sigma_k
-    float log_variance_sum;         // ln det Sigma - 2 n_blocks ln |det A|
+    std::vector<int> first;      // (n_detectors, n_bins): the first B-spline that does not vanish in the bin
+    std::vector<float> weights;  // (n_detectors, n_bins, BAND): the B-splines first .. first + 3 at the bin
+    float precision[MAX_DETECTORS][2][MAX_NODES][BAND];  // A^T Sigma^-1 A of each block: (j, j + k), k = 0 .. 3
+    float node_map[MAX_DETECTORS][2][MAX_NODES][5];      // A_(k, k - 2 .. k + 2) / sigma_k
+    float log_variance_sum;                              // ln det Sigma - 2 n_blocks ln |det A|
 };
 
 // The cubic B-splines at x that do not vanish there (the last interval includes its end; x outside the knots
@@ -48,7 +48,7 @@ inline int bsplines_at(const double* knots, int n, double x, double* out) {
     int mu = 3;
     while (mu < n - 1 && x >= knots[mu + 1]) mu++;
     out[0] = 1.0;
-    for (int d = 1; d <= 3; d++) {                 // de Boor's recursion
+    for (int d = 1; d <= 3; d++) {  // de Boor's recursion
         double saved = 0.0;
         for (int r = 0; r < d; r++) {
             double right = knots[mu + r + 1] - x, left = x - knots[mu + 1 + r - d], q = out[r] / (right + left);
@@ -71,7 +71,7 @@ inline bool local_calibration(const Tables& t, LocalCalibration& out) {
         knots[n + i] = (double)(n - 1);
     }
     for (int i = 4; i < n; i++) knots[i] = (double)(i - 2);
-    for (int k = 0; k < n; k++) {                  // the nodes are at 0 .. n - 1 in these units
+    for (int k = 0; k < n; k++) {  // the nodes are at 0 .. n - 1 in these units
         int j0 = bsplines_at(knots, n, (double)k, values);
         for (int i = 0; i < BAND; i++) A[k][j0 + i] = values[i];
         for (int j = 0; j < n; j++)
@@ -83,7 +83,7 @@ inline bool local_calibration(const Tables& t, LocalCalibration& out) {
         for (int b = 0; b < nb; b++) {
             const float* s = t.basis + ((size_t)d * t.n_bins + b) * n;
             double x = 0.0, B[MAX_NODES];
-            for (int k = 0; k < n; k++) x += (double)k * (double)s[k];      // the spline through the node numbers
+            for (int k = 0; k < n; k++) x += (double)k * (double)s[k];  // the spline through the node numbers
             int j0 = bsplines_at(knots, n, x, values);
             for (int j = 0; j < n; j++) {
                 B[j] = 0.0;
@@ -112,11 +112,12 @@ inline bool local_calibration(const Tables& t, LocalCalibration& out) {
                 log_variances += std::log((double)s2[k]);
                 for (int i = 0; i < 5; i++) {
                     int j = k - 2 + i;
-                    out.node_map[d][part][k][i] = (j >= 0 && j < n) ? (float)(A[k][j] / std::sqrt((double)s2[k])) : 0.0f;
+                    out.node_map[d][part][k][i] =
+                        (j >= 0 && j < n) ? (float)(A[k][j] / std::sqrt((double)s2[k])) : 0.0f;
                 }
             }
         }
-    double log_det = 0.0;                          // ln |det A|, by elimination with partial pivoting
+    double log_det = 0.0;  // ln |det A|, by elimination with partial pivoting
     for (int c = 0; c < n; c++) {
         int p = c;
         for (int r = c + 1; r < n; r++)
@@ -133,7 +134,6 @@ inline bool local_calibration(const Tables& t, LocalCalibration& out) {
     return true;
 }
 
-
 __device__ __forceinline__ float warp_total(float x) {
     for (int o = 16; o > 0; o /= 2) x += __shfl_xor_sync(FULL_WARP, x, o);
     return x;
@@ -144,29 +144,29 @@ __device__ __forceinline__ float warp_total(float x) {
 // record of its j-th edge is at place 32 j + l, so that the threads read consecutive records in each step. The places
 // beyond the active edges hold the last of them with no weight.
 struct StageTables {
-    int epl, places;                   // the edges of a thread, and 32 epl
-    float f_max;                       // the highest frequency of the edges
-    int calibration;                   // 1: the calibration marginal, in the local basis
-    int shared_basis;                  // 1: the detectors have the same local basis (its tables are detector 0's)
-    int at_once;                       // the detectors whose bins a slot's scratch holds: all (shared basis), or one
-    int window;                        // 1: the sums of the local basis in the window form (many edges a thread)
-    float log_variance_sum;            // of the local basis
-    const float4* edges;               // (3, places): the powers of f (two records, N_POWERS), and 1 / A_fid, the phase
-                                       // of the fiducial, 2 pi f and the weight of the edge in the linear-free shift
-    const float4* bins;                // (n_detectors, 2, places): the bin that starts at the edge, in terms of the
-                                       // values at its two edges: its part of <d | h> before the detector's factor is
-                                       // alpha r_b + beta r_b+1 (alpha, beta complex: the first record), its part of
-                                       // <h | h> U- |r_b|^2 + U+ |r_b+1|^2 + V Re(r_b conj(r_b+1)) (the second, whose
-                                       // last value is 2 pi f of the edge)
-    const float4* weights;             // (n_detectors, nodes, places): B-splines j .. j + 3 at bin b, zero beyond
-    const int4* ranges;                // (n_detectors, nodes): the bins [lo, hi) in which B-spline j does not vanish
+    int epl, places;         // the edges of a thread, and 32 epl
+    float f_max;             // the highest frequency of the edges
+    int calibration;         // 1: the calibration marginal, in the local basis
+    int shared_basis;        // 1: the detectors have the same local basis (its tables are detector 0's)
+    int at_once;             // the detectors whose bins a slot's scratch holds: all (shared basis), or one
+    int window;              // 1: the sums of the local basis in the window form (many edges a thread)
+    float log_variance_sum;  // of the local basis
+    const float4* edges;     // (3, places): the powers of f (two records, N_POWERS), and 1 / A_fid, the phase
+                             // of the fiducial, 2 pi f and the weight of the edge in the linear-free shift
+    const float4* bins;      // (n_detectors, 2, places): the bin that starts at the edge, in terms of the
+                             // values at its two edges: its part of <d | h> before the detector's factor is
+                             // alpha r_b + beta r_b+1 (alpha, beta complex: the first record), its part of
+                             // <h | h> U- |r_b|^2 + U+ |r_b+1|^2 + V Re(r_b conj(r_b+1)) (the second, whose
+                             // last value is 2 pi f of the edge)
+    const float4* weights;   // (n_detectors, nodes, places): B-splines j .. j + 3 at bin b, zero beyond
+    const int4* ranges;      // (n_detectors, nodes): the bins [lo, hi) in which B-spline j does not vanish
     // the window form, for many edges a thread: thread l adds its bins' parts into the sums of a window of WINDOW
     // B-splines first .. first + WINDOW - 1, in registers
-    const float4* window_weights;      // (n_detectors, places, 2): the window's B-splines at the bin, by place
-    const int4* window_first;          // (n_detectors, 32): the first B-spline of thread l's window
-    const int4* window_lanes;          // (n_detectors, nodes): the threads [la, lb) whose windows hold B-spline j
-    const float* precision;            // (n_detectors, 2, nodes, BAND): the prior's band in the local basis
-    const float* node_map;             // (n_detectors, 2, nodes, 5)
+    const float4* window_weights;  // (n_detectors, places, 2): the window's B-splines at the bin, by place
+    const int4* window_first;      // (n_detectors, 32): the first B-spline of thread l's window
+    const int4* window_lanes;      // (n_detectors, nodes): the threads [la, lb) whose windows hold B-spline j
+    const float* precision;        // (n_detectors, 2, nodes, BAND): the prior's band in the local basis
+    const float* node_map;         // (n_detectors, 2, nodes, 5)
 };
 
 // The tables of the staged form on the host, in one buffer of 16-byte records; false if the calibration's basis is not
@@ -200,18 +200,20 @@ inline bool stage_tables(const Tables& host, StageTablesHost& out) {
     out.edges = take(3 * (size_t)P);
     for (int e = 0; e < P; e++) {
         const int place = 32 * (e % s.epl) + e / s.epl;
-        const int from = e < ne ? e : ne - 1;                    // beyond the active edges: the last one, no weight
+        const int from = e < ne ? e : ne - 1;  // beyond the active edges: the last one, no weight
         const float* p = host.powers + N_POWERS * from;
         const float* x = host.edges + 4 * from;
         float4* r = &d[out.edges];
         r[place] = make_float4(p[0], p[1], p[2], p[3]);
         r[P + place] = make_float4(p[4], p[5], p[6], 0.0f);
-        r[2 * P + place] = make_float4(e < ne ? x[1] : 0.0f, e < ne ? x[2] : 0.0f, (2.0f * PI) * x[0], e < ne ? x[3] : 0.0f);
+        r[2 * P + place] =
+            make_float4(e < ne ? x[1] : 0.0f, e < ne ? x[2] : 0.0f, (2.0f * PI) * x[0], e < ne ? x[3] : 0.0f);
         s.f_max = fmaxf(s.f_max, x[0]);
     }
     out.bins = take(2 * (size_t)nd * P);
     for (int det = 0; det < nd; det++)
-        for (int place = 0; place < P; place++) d[out.bins + (size_t)(2 * det + 1) * P + place].w = d[out.edges + 2 * P + place].z;
+        for (int place = 0; place < P; place++)
+            d[out.bins + (size_t)(2 * det + 1) * P + place].w = d[out.edges + 2 * P + place].z;
     for (int det = 0; det < nd; det++)
         for (int b = 0; b < nb; b++) {
             const int place = 32 * (b % s.epl) + b / s.epl;
@@ -236,9 +238,9 @@ inline bool stage_tables(const Tables& host, StageTablesHost& out) {
     out.precision = take(s.calibration ? (size_t)nd * 2 * n * BAND / 4 : 0);
     out.node_map = take(s.calibration ? ((size_t)nd * 2 * n * 5 + 3) / 4 : 0);
     // whether each detector's basis is that of the one before
-    s.shared_basis = s.calibration && std::equal(local.first.begin() + host.n_bins, local.first.end(), local.first.begin())
-                     && std::equal(local.weights.begin() + (size_t)host.n_bins * BAND, local.weights.end(),
-                                   local.weights.begin());
+    s.shared_basis =
+        s.calibration && std::equal(local.first.begin() + host.n_bins, local.first.end(), local.first.begin())
+        && std::equal(local.weights.begin() + (size_t)host.n_bins * BAND, local.weights.end(), local.weights.begin());
     s.at_once = 1;
     if (s.calibration) {
         for (int det = 0; det < nd; det++) {
@@ -273,7 +275,7 @@ inline bool stage_tables(const Tables& host, StageTablesHost& out) {
                     w_hi = std::max(w_hi, j0 + BAND - 1);
                 }
                 first[l] = make_int4(0, 0, 0, 0);
-                if (w_hi < 0) continue;                          // a thread without bins
+                if (w_hi < 0) continue;  // a thread without bins
                 if (w_hi - w_lo >= WINDOW) s.window = 0;
                 w_lo = std::min(w_lo, n - WINDOW);
                 first[l].x = w_lo;
@@ -289,7 +291,8 @@ inline bool stage_tables(const Tables& host, StageTablesHost& out) {
                 }
             }
             int4* lanes = reinterpret_cast<int4*>(&d[out.window_lanes + (size_t)det * n]);
-            for (int j = 0; j < n; j++) lanes[j] = lb[j] > la[j] ? make_int4(la[j], lb[j], 0, 0) : make_int4(0, 0, 0, 0);
+            for (int j = 0; j < n; j++)
+                lanes[j] = lb[j] > la[j] ? make_int4(la[j], lb[j], 0, 0) : make_int4(0, 0, 0, 0);
         }
         std::memcpy(&d[out.precision], local.precision, sizeof(float) * nd * 2 * n * BAND);
         std::memcpy(&d[out.node_map], local.node_map, sizeof(float) * nd * 2 * n * 5);
@@ -325,7 +328,7 @@ struct Group {
     Response response[SLOTS][MAX_DETECTORS][2];
     // the edge stage's: z (Re, Im), <h | h>, and 1 if the point is inside the prior; the sums of the local basis
     float4 sums[SLOTS];
-    float4 factor[SLOTS][MAX_DETECTORS];     // the detectors' factors f (Re, Im) and |f|^2
+    float4 factor[SLOTS][MAX_DETECTORS];  // the detectors' factors f (Re, Im) and |f|^2
     float4 local[SLOTS][MAX_DETECTORS][LOCAL_NODES][2];
     // the solve stage's
     BlockSums blocks[SLOTS][2 * MAX_DETECTORS];
@@ -352,7 +355,6 @@ GWSL_HD size_t group_bytes(const StageTables& s) {
     return (sizeof(G) + 15) / 16 * 16 + (size_t)G::SLOTS * slot_scratch_bytes(s);
 }
 
-
 // The groups (walkers, candidates of a walker, edge warps), in the order of preference, and the detectors whose bins a
 // slot holds at once: the first whose shared memory the GPU has (-1 if none). Groups of 5 walkers, or of 3 where the
 // shared memory is short.
@@ -369,8 +371,9 @@ inline int choose_group(StageTables& s, int n_detectors) {
         for (int all = 1; all >= 0; all--) {
             if (all && !(s.shared_basis && n_detectors > 1 && !s.window)) continue;
             s.at_once = all ? n_detectors : 1;
-            const size_t bytes = group == GROUP_TREE ? group_bytes<TreeGroup>(s)
-                               : group == GROUP_SINGLE ? group_bytes<SingleGroup>(s) : group_bytes<SmallGroup>(s);
+            const size_t bytes = group == GROUP_TREE     ? group_bytes<TreeGroup>(s)
+                                 : group == GROUP_SINGLE ? group_bytes<SingleGroup>(s)
+                                                         : group_bytes<SmallGroup>(s);
             if (bytes <= (size_t)limit) return group;
         }
     s.at_once = 1;
@@ -523,7 +526,8 @@ __device__ __forceinline__ void window_gather(const StageTables& s, int d, const
             v[6] += q.w;
         }
     }
-    for (int i = 0; i < 7; i++) v[i] = v[i] + __shfl_down_sync(FULL_WARP, v[i], 1) + __shfl_down_sync(FULL_WARP, v[i], 2);
+    for (int i = 0; i < 7; i++)
+        v[i] = v[i] + __shfl_down_sync(FULL_WARP, v[i], 1) + __shfl_down_sync(FULL_WARP, v[i], 2);
     if (j < LOCAL_NODES && k == 0) {
         out[j][0] = make_float4(v[0], v[1], v[2], 0.0f);
         out[j][1] = make_float4(v[3], v[4], v[5], v[6]);
@@ -550,13 +554,13 @@ __device__ __forceinline__ void edge_stage(const Chart& c, const Tables& t, cons
     const PhenomD bp = wp.model.bbh, ba = wa.model.bbh;
     const MassPowers m = g.powers[slot];
     const bool merger_ringdown = !(s.f_max < bp.f2 && s.f_max < ba.f4);
-    float2* values = reinterpret_cast<float2*>(scratch);               // (places): the ratio and phase difference
-    float4* bins = reinterpret_cast<float4*>(values + s.places);       // (at_once, places): the bins, in their order
+    float2* values = reinterpret_cast<float2*>(scratch);          // (places): the ratio and phase difference
+    float4* bins = reinterpret_cast<float4*>(values + s.places);  // (at_once, places): the bins, in their order
     const float4* edge_a = s.edges;
     const float4* edge_b = s.edges + s.places;
     const float4* edge_c = s.edges + 2 * s.places;
     const int epl = EPL > 0 ? EPL : s.epl;
-    float2 kept[EPL > 0 ? EPL : 1];                          // EPL > 0: the values of the thread's edges
+    float2 kept[EPL > 0 ? EPL : 1];  // EPL > 0: the values of the thread's edges
     float sum = 0.0f;
     for (int j = 0; j < epl; j++) {
         const int place = 32 * j + lane;
@@ -577,7 +581,7 @@ __device__ __forceinline__ void edge_stage(const Chart& c, const Tables& t, cons
         return;
     }
     const Extrinsic ex = extrinsic_scalars(x.p, shift);
-    const float gmst_shift = OMEGA_EARTH * shift;     // the change of the sidereal time of the responses
+    const float gmst_shift = OMEGA_EARTH * shift;  // the change of the sidereal time of the responses
     float z_re = 0.0f, z_im = 0.0f, h = 0.0f;
     for (int d = 0; d < t.n_detectors; d++) {
         const Response r0 = g.response[slot][d][0], rate = g.response[slot][d][1];
@@ -588,27 +592,29 @@ __device__ __forceinline__ void edge_stage(const Chart& c, const Tables& t, cons
         const float f2 = f_re * f_re + f_im * f_im;
         if (lane == 0) g.factor[slot][d] = make_float4(f_re, f_im, f2, 0.0f);
         const float4* y = s.bins + (size_t)(2 * d) * s.places;
-        float y_re = 0.0f, y_im = 0.0f, y_h = 0.0f;           // the detector's sums before its factor
+        float y_re = 0.0f, y_im = 0.0f, y_h = 0.0f;  // the detector's sums before its factor
         WindowSums window;
         if (WINDOW_FORM) window_zero(window);
         const float4* window_weights = s.window_weights + (size_t)d * s.places * 2;
-        float4 uv = y[s.places + lane];                       // of the bin that starts at the edge; w: 2 pi f of the edge
+        float4 uv = y[s.places + lane];  // of the bin that starts at the edge; w: 2 pi f of the edge
         float lower_re, lower_im;
         edge_phasor(EPL > 0 ? kept[0] : values[lane], uv.w, dt, &lower_re, &lower_im);
-        const float next_re = __shfl_down_sync(FULL_WARP, lower_re, 1), next_im = __shfl_down_sync(FULL_WARP, lower_im, 1);
+        const float next_re = __shfl_down_sync(FULL_WARP, lower_re, 1),
+                    next_im = __shfl_down_sync(FULL_WARP, lower_im, 1);
         for (int j = 0; j < epl; j++) {
             const int place = 32 * j + lane;
             const float4 ab = y[place], ub = uv;
             float upper_re = next_re, upper_im = next_im;
             if (j + 1 < epl) {
                 uv = y[s.places + place + 32];
-                edge_phasor(EPL > 0 ? kept[j + 1 < epl ? j + 1 : 0] : values[place + 32], uv.w, dt, &upper_re, &upper_im);
+                edge_phasor(EPL > 0 ? kept[j + 1 < epl ? j + 1 : 0] : values[place + 32], uv.w, dt, &upper_re,
+                            &upper_im);
             }
             const float b_re = ab.x * lower_re - ab.y * lower_im + ab.z * upper_re - ab.w * upper_im;
             const float b_im = ab.x * lower_im + ab.y * lower_re + ab.z * upper_im + ab.w * upper_re;
             const float b_h = ub.x * (lower_re * lower_re + lower_im * lower_im)
-                            + ub.y * (upper_re * upper_re + upper_im * upper_im)
-                            + ub.z * (lower_re * upper_re + lower_im * upper_im);
+                              + ub.y * (upper_re * upper_re + upper_im * upper_im)
+                              + ub.z * (lower_re * upper_re + lower_im * upper_im);
             y_re += b_re;
             y_im += b_im;
             y_h += b_h;
@@ -663,19 +669,18 @@ __device__ __forceinline__ void solve_stage(const Chart& c, const Tables& t, con
     float log_l = 0.0f;
     if (s.calibration) {
         float xg[LOCAL_NODES], xv[LOCAL_NODES], xw[LOCAL_NODES];
-        if (active)
-        {
+        if (active) {
             const float4 f = g.factor[slot][blk / 2];
-            g.blocks[slot][blk] = band_solve<LOCAL_NODES>(&g.local[slot][blk / 2][0][0].x,
-                                                          s.precision + blk * LOCAL_NODES * BAND, blk & 1,
-                                                          i1_over_i0(az), z.x / az, z.y / az, xg, xv, xw, f.x, f.y, f.z);
+            g.blocks[slot][blk] =
+                band_solve<LOCAL_NODES>(&g.local[slot][blk / 2][0][0].x, s.precision + blk * LOCAL_NODES * BAND,
+                                        blk & 1, i1_over_i0(az), z.x / az, z.y / az, xg, xv, xw, f.x, f.y, f.z);
         }
         __syncwarp();
         MarginalTerms terms;
         if (active) {
             terms = marginal_terms(z.x, z.y, z.z, g.blocks[slot], l.per_slot, s.log_variance_sum);
-            g.worst[slot][blk] = band_worst<LOCAL_NODES>(s.node_map + blk * LOCAL_NODES * 5, xg, xv, xw, terms.y0,
-                                                        terms.y1);
+            g.worst[slot][blk] =
+                band_worst<LOCAL_NODES>(s.node_map + blk * LOCAL_NODES * 5, xg, xv, xw, terms.y0, terms.y1);
         }
         __syncwarp();
         if (active && blk == 0) {
@@ -742,7 +747,7 @@ __global__ void __launch_bounds__(32 * (NW * CANDIDATES + 1))
                  int d, float* out) {
     using G = Group<NW, CANDIDATES>;
     const int n = *count;
-    if ((int)blockIdx.x * G::SLOTS >= n) return;       // the whole block
+    if ((int)blockIdx.x * G::SLOTS >= n) return;  // the whole block
     extern __shared__ float4 shared_memory[];
     G& g = *reinterpret_cast<G*>(shared_memory);
     float* scratch = reinterpret_cast<float*>(shared_memory + (sizeof(G) + 15) / 16);
@@ -768,7 +773,7 @@ __global__ void __launch_bounds__(32 * (NW * CANDIDATES + 1))
 // A warp a point: the likelihood of gwsl.kernels.binned_likelihood on the GPU (gpu/aligned.cu), and the density
 // where the tables of the staged form cannot be made (stage_tables: a calibration spline of other than
 // LOCAL_NODES nodes) or a group does not fit in the shared memory (choose_group)
-constexpr int WARPS = 4;    // the points of a block
+constexpr int WARPS = 4;  // the points of a block
 
 static __device__ float warp_sum(float x) {
     for (int o = 16; o > 0; o /= 2) x += __shfl_xor_sync(0xffffffffu, x, o);
@@ -781,7 +786,7 @@ static __device__ float warp_marginalise(const Tables& t, const float* moments, 
     const float z_re = moments[0], z_im = moments[1], h = moments[2];
     const float az = sqrtf(z_re * z_re + z_im * z_im);
     const float log_l0 = log_i0(az) - 0.5f * h;
-    if (t.n_nodes != 10) {                      // the general form, on the first thread
+    if (t.n_nodes != 10) {  // the general form, on the first thread
         float out = lane == 0 ? marginalise(t, moments) : 0.0f;
         return __shfl_sync(0xffffffffu, out, 0);
     }
@@ -807,7 +812,6 @@ static __device__ float warp_marginalise(const Tables& t, const float* moments, 
     const bool ok = det_k > 0.0f && worst < t.calibration_shift_max && isfinite(out);
     return ok ? out : log_l0;
 }
-
 
 // The density of a point on the 32 threads of a warp: every thread computes the chart and the set-up of the
 // waveform, the threads share the edges, the bins and the moments, and the first thread marginalises. All threads
