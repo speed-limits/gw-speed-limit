@@ -299,14 +299,14 @@ def kernel_responses(info, event, fd, p, chunk=16):
 
     from .data import waveform_f_min
     from .detectors import OMEGA_EARTH, detector, response, sidereal_time
-    from .kernels import SPINTAYLOR_TOLERANCE, spintaylor_pieces_many
+    from .kernels import SPINTAYLOR_TOLERANCE, spintaylor_waveform_modes_batch
     from .kernels.exact import _source
     from .xphm import M_PRIME
 
     s = event.settings
     f = np.asarray(fd.f, float)
     end = info.get("settings", {}).get("spintaylor_end", "root")
-    pieces = spintaylor_pieces_many(waveform_f_min(event, fd), fd.df, float(f[-1]), SPINTAYLOR_TOLERANCE, end)
+    pieces = spintaylor_waveform_modes_batch(waveform_f_min(event, fd), fd.df, float(f[-1]), SPINTAYLOR_TOLERANCE, end)
     keys = ("M_c", "q", "a_1", "a_2", "tilt_1", "tilt_2", "phi_12", "phi_jl", "theta_jn")
     frame = np.asarray(_source({k: jax.numpy.asarray(p[k]) for k in keys}, float(s["f_ref"])), float)
     params = np.concatenate([frame[:, :8], np.asarray(p["d_L"], float)[:, None], frame[:, 8:9]], axis=1)

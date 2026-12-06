@@ -105,7 +105,7 @@ def precessing_binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, w
         raise NotImplementedError(f"no compiled likelihood for {waveform}")
     if waveform == "IMRPhenomXPHM_SpinTaylor" and "pieces" not in relbin:     # the summary data of the same waveform
         f_lo = float(fd.f[0] if f_min is None else f_min)
-        relbin["pieces"] = spintaylor_pieces(f_lo, float(fd.df), float(fd.f[-1]), end=spintaylor_end)
+        relbin["pieces"] = spintaylor_waveform_modes(f_lo, float(fd.df), float(fd.f[-1]), end=spintaylor_end)
     jax_l = jax_likelihood(fd, detectors, trigger_time, f_ref, fiducial, single=True, calibration=calibration, **relbin)
     s = jax_l.summary
     f_e, dets = np.asarray(s["f_edges"], float), s["detectors"]
@@ -150,42 +150,40 @@ def precessing_binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, w
     return CompiledPrecessingLikelihood(arrays, attributes, n_edges - 1, linear_free)
 
 
-def spintaylor_pieces(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
-    """The modes of IMRPhenomXPHM with the SpinTaylor angles (and LAL's MSA fallback) from the compiled waveform on the
-    CPU (``xphm_st.h``), for the summary data of the fiducial: a function of the physical parameters, the frequencies and
-    f_ref that returns h, t_plus and t_cross as ``gwsl.xphm.mode_pieces`` (the ``pieces`` of
-    ``gwsl.relbin.precessing_binned_likelihood``). end: the end of the inspiral angles (``SPINTAYLOR_END``)."""
+def spintaylor_waveform_modes(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
+    """Returns a function that evaluates the IMRPhenomXPHM-SpinTaylor waveform of one source with the CPU kernel.
+
+    The returned function takes the physical parameters ``p`` (a dictionary), the frequencies ``f`` and ``f_ref``.
+    It returns ``h``, ``t_plus`` and ``t_cross``, each of shape (5 modes, len(f)), as ``gwsl.xphm.mode_pieces`` does.
+    Pass it as the ``pieces`` argument of ``gwsl.relbin.precessing_binned_likelihood`` to build the summary data of a
+    SpinTaylor fiducial.
+
+    ``f_min``, ``delta_f`` and ``f_top`` are those of the data. ``end`` chooses where the inspiral angles end
+    (``SPINTAYLOR_END``). Where LAL falls back to the MSA angles, so does the kernel (``xphm_st.h``).
+    """
     from ..prior import component_masses, lal_frame_spins
 
-    if not available("cpu"):
-        raise RuntimeError("the kernel for the CPU is not built (see scripts/build_kernels.sh)")
-    lib = ctypes.cdll.LoadLibrary(str(library("cpu")))
-    entry = lib.gwsl_xphm_st_pieces
-    entry.restype = ctypes.c_int
-    settings = np.asarray([f_min, delta_f, f_top, tolerance, SPINTAYLOR_END[end]], float)
-    pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
+    batch = spintaylor_waveform_modes_batch(f_min, delta_f, f_top, tolerance, end)
 
     def pieces(p, f, f_ref):
         iota, chi_1, chi_2 = (np.asarray(x, float) for x in lal_frame_spins(p, f_ref))
         m_1, m_2 = (float(x) for x in component_masses(p["M_c"], p["q"]))
-        params = np.ascontiguousarray(np.concatenate([[m_1, m_2], chi_1, chi_2, [1.0, float(iota)]]), float)
-        f = np.ascontiguousarray(np.asarray(f, float))
-        out = np.empty((3, 5, len(f), 2))
-        ok = np.empty(1, np.int32)
-        if entry(ctypes.c_int(1), pointer(params), ctypes.c_int(len(f)), pointer(f), ctypes.c_double(f_ref),
-                 pointer(settings), pointer(out), pointer(ok)) != 0:
-            raise RuntimeError("the SpinTaylor pieces kernel failed")
+        z, ok = batch(np.concatenate([[m_1, m_2], chi_1, chi_2, [1.0, float(iota)]])[None], f, f_ref)
         if not ok[0]:      # the kernel then gives zeros, which relative binning cannot divide by
             raise RuntimeError(f"no SpinTaylor waveform for the fiducial {p}")
-        z = out[..., 0] + 1j * out[..., 1]
-        return z[0], z[1], z[2]
+        return z[0, 0], z[0, 1], z[0, 2]
 
     return pieces
 
-def spintaylor_pieces_many(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
-    """As ``spintaylor_pieces``, for many sources at once: a function of params (n, 10), m_1, m_2 [solar masses],
-    chi_1, chi_2 (LAL's frame), d_L [Mpc] and iota, of the frequencies and of f_ref, that returns h, t_plus and t_cross
-    (n, 3, 5 modes, n_f) and whether each source has a waveform (n,)."""
+
+def spintaylor_waveform_modes_batch(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
+    """As ``spintaylor_waveform_modes``, for many sources in one call of the kernel.
+
+    The returned function takes ``params`` of shape (n, 10), the frequencies ``f`` and ``f_ref``. A row of ``params``
+    is m_1, m_2 [solar masses], chi_1 (3), chi_2 (3) in LAL's frame, d_L [Mpc] and iota. It returns the modes, of
+    shape (n, 3, 5 modes, len(f)) with h, t_plus and t_cross along the second axis, and whether each source has a
+    waveform, of shape (n,).
+    """
     if not available("cpu"):
         raise RuntimeError("the kernel for the CPU is not built (see scripts/build_kernels.sh)")
     lib = ctypes.cdll.LoadLibrary(str(library("cpu")))

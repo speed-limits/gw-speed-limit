@@ -301,7 +301,7 @@ def precessing_binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, e
             the centres of the bins.
         pieces: if given, the modes and twist of the fiducial (a function of its parameters, the frequencies and
             f_ref, as ``_pieces``) in place of those of IMRPhenomXPHM, as for the SpinTaylor angles
-            (``gwsl.kernels.spintaylor_pieces``).
+            (``gwsl.kernels.spintaylor_waveform_modes``).
     """
     from jax.scipy.special import logsumexp
 

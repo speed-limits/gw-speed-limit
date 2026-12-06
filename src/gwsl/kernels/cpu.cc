@@ -355,15 +355,12 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
     gwsl_latent_stage_cpu, gwsl::latent_stage_cpu,
     GWSL_BIND_LATENT(GWSL_BIND_ALIGNED(GWSL_BIND_STAGE(xla::ffi::Ffi::Bind()).Arg<gwsl::Floats>())));  // mirrors (m, 4)
 
-// The exact likelihood of the refits (exact.h), called from Python with ctypes: the candidates are on the host
-extern "C" int gwsl_exact_log_likelihood(int n_frequencies, int n_detectors, int n_nodes, const double* f,
-                                         const double* data, const double* weight, const double* basis,
-                                         const double* detectors, const double* variances, double df, double f_ref,
-                                         double t_trigger, double gmst, double shift_max, const float* f_ringdown,
-                                         const float* f_damping, int n_qnm, int tidal, int n, int n_parameters,
-                                         const double* candidates, double* out) {
-    if (n_nodes != gwsl::EXACT_NODES || n_detectors > gwsl::MAX_DETECTORS) return 1;
-    gwsl::ExactTables t;
+// The tables that the two exact likelihoods share, from the arguments of their entry points.
+static gwsl::ExactTables exact_tables(int n_frequencies, int n_detectors, int n_nodes, const double* f,
+                                      const double* data, const double* weight, const double* basis,
+                                      const double* detectors, const double* variances, double df, double f_ref,
+                                      double t_trigger, double gmst, double shift_max) {
+    gwsl::ExactTables t = {};
     t.n_frequencies = n_frequencies;
     t.n_detectors = n_detectors;
     t.n_nodes = n_nodes;
@@ -376,10 +373,23 @@ extern "C" int gwsl_exact_log_likelihood(int n_frequencies, int n_detectors, int
     t.f_ref = f_ref;
     t.t_trigger = t_trigger;
     t.gmst = gmst;
-    t.qnm = gwsl::QNMTables{f_ringdown, f_damping, n_qnm};
-    t.tidal = tidal;
     t.calibration_shift_max = shift_max;
     gwsl::finish_exact_tables(t, variances);
+    return t;
+}
+
+// The exact likelihood of the refits (exact.h), called from Python with ctypes: the candidates are on the host
+extern "C" int gwsl_exact_log_likelihood(int n_frequencies, int n_detectors, int n_nodes, const double* f,
+                                         const double* data, const double* weight, const double* basis,
+                                         const double* detectors, const double* variances, double df, double f_ref,
+                                         double t_trigger, double gmst, double shift_max, const float* f_ringdown,
+                                         const float* f_damping, int n_qnm, int tidal, int n, int n_parameters,
+                                         const double* candidates, double* out) {
+    if (n_nodes != gwsl::EXACT_NODES || n_detectors > gwsl::MAX_DETECTORS) return 1;
+    gwsl::ExactTables t = exact_tables(n_frequencies, n_detectors, n_nodes, f, data, weight, basis, detectors,
+                                       variances, df, f_ref, t_trigger, gmst, shift_max);
+    t.qnm = gwsl::QNMTables{f_ringdown, f_damping, n_qnm};
+    t.tidal = tidal;
     gwsl::exact_log_likelihoods(t, n, n_parameters, candidates, out);
     return 0;
 }
@@ -452,21 +462,8 @@ extern "C" int gwsl_exact_precessing_log_likelihood(int n_frequencies, int n_det
                                                     int spintaylor, const double* settings, int n_phase, double prune,
                                                     int n, const double* candidates, double* out) {
     if (n_nodes != gwsl::EXACT_NODES || n_detectors > gwsl::MAX_DETECTORS || n_phase < 1) return 1;
-    gwsl::ExactTables t = {};
-    t.n_frequencies = n_frequencies;
-    t.n_detectors = n_detectors;
-    t.n_nodes = n_nodes;
-    t.f = f;
-    t.data = data;
-    t.weight = weight;
-    t.basis = basis;
-    t.detectors = detectors;
-    t.df = df;
-    t.f_ref = f_ref;
-    t.t_trigger = t_trigger;
-    t.gmst = gmst;
-    t.calibration_shift_max = shift_max;
-    gwsl::finish_exact_tables(t, variances);
+    const gwsl::ExactTables t = exact_tables(n_frequencies, n_detectors, n_nodes, f, data, weight, basis, detectors,
+                                             variances, df, f_ref, t_trigger, gmst, shift_max);
     const gwsl::xphm::SpinTaylorSettings st = {settings[0], settings[1], settings[2], settings[3], settings[4] == 1.0};
     const gwsl::ExactPrecessing x = {spintaylor, st, n_phase, prune};
     gwsl::exact_precessing_log_likelihoods(t, x, n, candidates, out);

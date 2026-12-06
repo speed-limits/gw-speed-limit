@@ -101,7 +101,7 @@ waveform at every frequency of the data and the sums that the calibration margin
 each frequency. The waveforms of the refits are the same models as those of the samplers, on a template of their
 precision; for IMRPhenomXPHM the calibration term is computed at the phases within a margin of the largest
 likelihood. For GW170817 (259 201 frequencies), the eight candidates of a refit take about 0.3 s on eight threads. The
-summary data of a SpinTaylor fiducial come from the same code (`gwsl.kernels.spintaylor_pieces`).
+summary data of a SpinTaylor fiducial come from the same code (`gwsl.kernels.spintaylor_waveform_modes`).
 
 ## Building
 

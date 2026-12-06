@@ -37,6 +37,21 @@ GWSL_HD float log_density_fast(const Chart& c, const Tables& t, const float* u, 
     return out == out ? out : -INFINITY;
 }
 
+// Fills the point of the likelihood: the masses, the inclination and the spins in LAL's frame from the masses and
+// spin angles of the chart point x, then the given distance, sky, polarisation and t_c.
+GWSL_HD void precessing_point_from(const PrecessingChartPoint& x, double f_ref, double d_L, double ra, double dec,
+                                   double psi, double t_c, PrecessingPoint* p) {
+    const double m_1 = x.M_c * pow(1.0 + x.q, 0.2) / pow(x.q, 0.6);
+    p->m_1 = m_1;
+    p->m_2 = x.q * m_1;
+    lal_frame_spins(x, f_ref, p->m_1, p->m_2, &p->iota, p->chi_1, p->chi_2);
+    p->d_L = d_L;
+    p->ra = ra;
+    p->dec = dec;
+    p->psi = psi;
+    p->t_c = t_c;
+}
+
 // The point without its linear-free shift (in p->t_c and tau: the times before it), and what the shift needs (M_c, q
 // and the aligned spin components, for precessing_shift); false outside the chart
 GWSL_HD bool precessing_point_unshifted(const Chart& c, const PrecessingTables& t, const float* u, PrecessingPoint* p,
@@ -49,15 +64,7 @@ GWSL_HD bool precessing_point_unshifted(const Chart& c, const PrecessingTables& 
     shift_of[1] = (float)x.q;
     shift_of[2] = (float)(x.a[0] * cos(x.tilt[0]));
     shift_of[3] = (float)(x.a[1] * cos(x.tilt[1]));
-    const double m_1 = x.M_c * pow(1.0 + x.q, 0.2) / pow(x.q, 0.6);
-    p->m_1 = m_1;
-    p->m_2 = x.q * m_1;
-    lal_frame_spins(x, t.f_ref, p->m_1, p->m_2, &p->iota, p->chi_1, p->chi_2);
-    p->d_L = x.d_L;
-    p->ra = x.ra;
-    p->dec = x.dec;
-    p->psi = x.psi;
-    p->t_c = x.t_c;
+    precessing_point_from(x, t.f_ref, x.d_L, x.ra, x.dec, x.psi, x.t_c, p);
     *tau = x.tau;
     *log_prior = x.log_prior + (double)c.log_volume;
     return true;
@@ -86,15 +93,7 @@ GWSL_HD bool precessing_point(const Chart& c, const PrecessingTables& t, const f
     const float shift = precessing_shift(t.linear_free, t.n_edges, (float)x.M_c, (float)x.q,
                                          (float)(x.a[0] * cos(x.tilt[0])), (float)(x.a[1] * cos(x.tilt[1])));
     if (!precessing_time_inside(c, x, (double)shift)) return false;
-    const double m_1 = x.M_c * pow(1.0 + x.q, 0.2) / pow(x.q, 0.6);
-    p->m_1 = m_1;
-    p->m_2 = x.q * m_1;
-    lal_frame_spins(x, t.f_ref, p->m_1, p->m_2, &p->iota, p->chi_1, p->chi_2);
-    p->d_L = x.d_L;
-    p->ra = x.ra;
-    p->dec = x.dec;
-    p->psi = x.psi;
-    p->t_c = x.t_c + (double)shift;
+    precessing_point_from(x, t.f_ref, x.d_L, x.ra, x.dec, x.psi, x.t_c + (double)shift, p);
     *log_prior = x.log_prior + (double)c.log_volume;
     return true;
 }
@@ -119,15 +118,7 @@ GWSL_HD float precessing_physical_point(const PrecessingTables& t, const double*
     c.theta_jn = x[8];
     const float shift = precessing_shift(t.linear_free, t.n_edges, (float)c.M_c, (float)c.q,
                                          (float)(c.a[0] * cos(c.tilt[0])), (float)(c.a[1] * cos(c.tilt[1])));
-    const double m_1 = c.M_c * pow(1.0 + c.q, 0.2) / pow(c.q, 0.6);
-    p->m_1 = m_1;
-    p->m_2 = c.q * m_1;
-    lal_frame_spins(c, t.f_ref, p->m_1, p->m_2, &p->iota, p->chi_1, p->chi_2);
-    p->d_L = x[9];
-    p->ra = x[10];
-    p->dec = x[11];
-    p->psi = x[12];
-    p->t_c = x[13] + (double)shift;
+    precessing_point_from(c, t.f_ref, x[9], x[10], x[11], x[12], x[13] + (double)shift, p);
     return shift;
 }
 

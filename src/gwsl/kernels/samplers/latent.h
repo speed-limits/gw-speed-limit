@@ -246,18 +246,18 @@ template <class Mover>
 int latent_stage(const LatentSettings& s, int n_mirrors, int d, uint64_t seed, double log_x, const float* u0,
                  const float* l0, float* dead_u, float* dead_l, float* live_u, float* live_l, Mover& mover) {
     const int N = s.n_live, K = s.n_delete, M = N - K;
-    LiveSet live(N, d, u0, l0, log_x);
-    std::vector<float>&u = live.u, &l = live.l, &su = live.su, &sl = live.sl;
-    std::vector<int> half(M), other(K);
+    std::vector<float> u(u0, u0 + (size_t)N * d), l(l0, l0 + N), su((size_t)N * d), sl(N);
+    std::vector<int> order(N), half(M), other(K);
     std::vector<float> x((size_t)K * d), lx(K), x_start((size_t)K * d), l_start(K);
-    double budget = s.adapt ? s.initial_blocks : s.n_blocks, smooth = NAN;
+    double log_z = -INFINITY, budget = s.adapt ? s.initial_blocks : s.n_blocks, smooth = NAN;
     std::string head = s.head, block = s.block;  // no mirror moves where there are no mirror planes
     if (n_mirrors == 0) {
         head.erase(std::remove(head.begin(), head.end(), 'M'), head.end());
         block.erase(std::remove(block.begin(), block.end(), 'M'), block.end());
     }
     int it = 0;
-    while (live.kill(it, K, s.max_iter, s.dlogz, dead_u, dead_l)) {
+    while (kill_lowest(N, d, K, it, s.max_iter, s.dlogz, u.data(), l.data(), order.data(), su.data(), sl.data(), &log_z,
+                       &log_x, dead_u, dead_l)) {
         const float lstar = sl[K - 1];
         const float* surv = su.data() + (size_t)K * d;
         // the halves of the survivors, and the fits to each
