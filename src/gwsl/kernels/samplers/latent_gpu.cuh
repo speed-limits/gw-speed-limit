@@ -1,7 +1,7 @@
-// The nested sampler of gwsl.latent on the GPU: a whole stage as one CUDA graph, whose while node runs the iterations
-// until the stopping rule, with latent.h's loop (latent_stage and CpuMover) as kernels on the device. The candidates
-// of the moves are those of moves.h with the same random numbers, so that the chain is the CPU's up to the rounding of
-// the densities and of the sums of the fits.
+// The nested sampler of gwsl.sampling.latent on the GPU: a whole stage as one CUDA graph, whose while node runs the
+// iterations until the stopping rule, with latent.h's loop (latent_stage and CpuMover) as kernels on the device. The
+// candidates of the moves are those of moves.h with the same random numbers, so that the chain is the CPU's up to the
+// rounding of the densities and of the sums of the fits.
 //
 // An iteration (put_iteration):
 //   begin_iteration       the K lowest points die (the dead points, the evidence, ln X and L*); the survivors are split

@@ -24,7 +24,7 @@ enum { M_C, Q, CHI_1, CHI_2, LAMBDA_1, LAMBDA_2, D_L, IOTA, RA, DEC, PSI, T_C, N
 // The waveform models
 enum { IMRPHENOMD, IMRPHENOMD_NRTIDALV2 };
 
-// The data of the binned likelihood for a fiducial (built in gwsl.kernels from gwsl.relbin's summary data)
+// The data of the binned likelihood for a fiducial (built in gwsl.kernels from gwsl.model.relbin's summary data)
 struct Tables {
     const float* edges;      // (n_edges, 4): f, 1 / A_fiducial (0 where it vanishes), phase of the fiducial,
                              // weight of the edge in the linear-free time shift
@@ -133,7 +133,8 @@ struct ResponseT {
 };
 using Response = ResponseT<float>;
 
-// The antenna patterns and time delay of a detector with this response tensor and vertex [m] (gwsl.detectors.response)
+// The antenna patterns and time delay of a detector with this response tensor and vertex [m]
+// (gwsl.instrument.detectors.response)
 template <class R>
 GWSL_HD ResponseT<R> detector_response(const R* tensor, const R* vertex, R ra, R dec, R psi, R gmst) {
     R phi = ra - gmst, theta = R(PI_DOUBLE) / R(2.0) - dec;
@@ -201,7 +202,7 @@ struct Extrinsic {
     Response response[MAX_DETECTORS];
 };
 
-// The linear-free time shift from the sum of the edges' terms (gwsl.coordinates.linear_free_shift)
+// The linear-free time shift from the sum of the edges' terms (gwsl.model.coordinates.linear_free_shift)
 GWSL_HD float linear_free_shift(const Tables& t, float sum) {
     if (t.shift_max <= 0.0f) return 0.0f;
     float s = sum / (2.0f * PI);

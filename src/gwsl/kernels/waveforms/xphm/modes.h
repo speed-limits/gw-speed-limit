@@ -1,10 +1,10 @@
 // The co-precessing modes of IMRPhenomXPHM, in double precision: the (2, 2) mode of IMRPhenomXAS and the (2, 1),
 // (3, 3), (4, 4) and (3, 2) modes of IMRPhenomXHM, the last with the mixing of its ringdown with the (2, 2) mode.
 //
-// The modes are those of ripple's XLALSimIMRPhenomXHMGethlmModes with phi0 = 0 (gwsl.ripple_st, IMRPhenomXHM.py).
-// They are computed in two steps: modes_setup (modes_setup.h) finds the coefficients of each mode in each of its
-// regions of frequency (struct Modes) from the parameters of a source, and modes_at (here) evaluates the five modes at
-// one frequency from them, with few operations.
+// The modes are those of ripple's XLALSimIMRPhenomXHMGethlmModes with phi0 = 0 (gwsl.waveforms.ripple_st,
+// IMRPhenomXHM.py). They are computed in two steps: modes_setup (modes_setup.h) finds the coefficients of each mode in
+// each of its regions of frequency (struct Modes) from the parameters of a source, and modes_at (here) evaluates the
+// five modes at one frequency from them, with few operations.
 #pragma once
 
 #include "waveforms/xphm/fits.h"

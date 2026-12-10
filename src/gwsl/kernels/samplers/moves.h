@@ -1,4 +1,4 @@
-// The moves of the latent sampler (gwsl.latent) for one walker or one candidate, shared by the loop on the CPU
+// The moves of the latent sampler (gwsl.sampling.latent) for one walker or one candidate, shared by the loop on the CPU
 // (latent.h) and the kernels on the GPU (latent_gpu.cuh): normal numbers from the counter-based random numbers
 // (core/random.h), ellipsoids, and the candidates of the independence, latent slice and mirror moves. Everything here
 // is double precision; the points are single precision.
@@ -169,9 +169,9 @@ GWSL_HD double chi_log_cdf(double radius, int d, const double* series) {
     return chi_log_cdf_closed(radius, d, series);
 }
 
-// A point uniform in the unit cube (d) to a point uniform in the unit ball (gwsl.latent.cube_to_ball): the normal
-// quantiles of the coordinates, scaled to the radius whose share of the ball is the chi CDF of their norm. series:
-// chi_series of d, or null.
+// A point uniform in the unit cube (d) to a point uniform in the unit ball (gwsl.sampling.latent.cube_to_ball): the
+// normal quantiles of the coordinates, scaled to the radius whose share of the ball is the chi CDF of their norm.
+// series: chi_series of d, or null.
 GWSL_HD void cube_to_ball(const double* u, int d, double* out, const double* series = nullptr) {
     if (d == 1) {
         out[0] = 2 * u[0] - 1;

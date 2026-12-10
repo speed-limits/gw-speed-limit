@@ -300,6 +300,7 @@ GWSL_HD Row32 row32_of(const XPHMST& w) {
     r.kappa = (float)w.row.kappa;
     for (int i = 0; i < 3; ++i) r.hb[i] = (float)w.head.beta[i];
     r.off_pi = w.head.beta[3] != 0.0;
+    // 0.6307831305050401 = sqrt(5 / (4 pi)), the prefactor of -2Y_2,+-2 (TW22 below)
     const double cc = sqrt(w.w.observer.y[Y2 + 4] * (1.0 / 0.6307831305050401));
     const double ss = sqrt(w.w.observer.y[Y2] * (1.0 / 0.6307831305050401));
     r.q0 = (float)cc;
@@ -399,6 +400,9 @@ GWSL_HD Ang32 msa_angles32(const Msa& msa, double mf, int mp) {
 }
 
 // -------------------------------------------------------------------------------------------------------- the twist
+// The prefactors of -2Y_lm in LAL's XLALSpinWeightedSphericalHarmonic (lal/lib/utilities/SphericalHarmonics.c; ripple's
+// compute_sminus2_l2 .. l4): TW22 = sqrt(5 / (4 pi)) (= 4 sqrt(5 / (64 pi))), TW21 = 2 TW22, TW32 = sqrt(7 / (4 pi)),
+// TW325 = 5 TW32, TW33 = sqrt(21 / (2 pi)), TW44 = 3 sqrt(7 / pi)
 constexpr float TW22 = 0.6307831305050401f, TW21 = 1.2615662610100802f, TW32 = 0.7463526651802308f,
                 TW325 = 3.731763325901154f, TW33 = 1.8281831978578629f, TW44 = 4.478115991081385f;
 

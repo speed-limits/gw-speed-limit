@@ -171,7 +171,7 @@ static int de_stage_run(const Density& density, int N, int d, int K, int n_steps
     return de_stage(N, d, K, max_iter, dlogz, seed, log_x0, u0, l0, dead_u, dead_l, live_u, live_l, evolve);
 }
 
-// One stage of the sampler of gwsl.latent (latent.h): the candidates of the walkers are spread over threads
+// One stage of the sampler of gwsl.sampling.latent (latent.h): the candidates of the walkers are spread over threads
 template <class Density>
 static int latent_stage_run(const Density& density, const LatentSettings& s, const Chart& c,
                             const std::vector<double>& planes, int d, uint64_t seed, double log_x0, const float* u0,
@@ -220,7 +220,7 @@ static ffi::Error de_stage_handler(const T& t, GWSL_STAGE_ARGUMENTS, GWSL_DE_SET
     return ffi::Error::Success();
 }
 
-// One stage of the sampler of gwsl.latent (latent.h) with the density of the tables t.
+// One stage of the sampler of gwsl.sampling.latent (latent.h) with the density of the tables t.
 template <class Density, class T>
 static ffi::Error latent_stage_handler(const T& t, GWSL_STAGE_ARGUMENTS, Floats mirrors, GWSL_LATENT_SETTINGS) {
     Chart c = chart_from(chart.typed_data());

@@ -1,7 +1,8 @@
-// The marginalisation of the binned likelihood over the phase and the calibration (gwsl.calibration.marginal), from
-// the sums over the bins, in its forms: for any number of nodes (marginalise), for a fixed number in double precision
-// (marginalise_nodes: the CPU, and the exact likelihood of the refits), split by block for the threads of a warp
-// (block_solve), and in the local basis of the B-splines (band_solve: the staged form of the GPU).
+// The marginalisation of the binned likelihood over the phase and the calibration
+// (gwsl.instrument.calibration.marginal), from the sums over the bins, in its forms: for any number of nodes
+// (marginalise), for a fixed number in double precision (marginalise_nodes: the CPU, and the exact likelihood of the
+// refits), split by block for the threads of a warp (block_solve), and in the local basis of the B-splines (band_solve:
+// the staged form of the GPU).
 #pragma once
 
 #include "likelihood/tables.h"
@@ -102,7 +103,7 @@ GWSL_HD void cholesky_solve(const float* l, int n, float* b) {
 }
 
 // The log likelihood, marginalised over the phase and, with calibration, over the calibration (the second-order
-// expansion of gwsl.calibration.marginal, with its fallback to the likelihood at the mean of the prior)
+// expansion of gwsl.instrument.calibration.marginal, with its fallback to the likelihood at the mean of the prior)
 GWSL_HD float marginalise(const Tables& t, const float* moments) {
     float z_re = moments[0], z_im = moments[1], h = moments[2];
     float az = sqrtf(z_re * z_re + z_im * z_im);
@@ -375,11 +376,11 @@ GWSL_HD float block_worst(const Tables& t, int blk, const float* xg, const float
 }
 
 // ------------------------------------------------------------------------------ the calibration in a local basis
-// The spline basis S of the calibration (gwsl.calibration.spline_basis: bilby's not-a-knot cubic spline through the
-// values at n nodes equally spaced in log f) is S = B A^-1, where B are the n cubic B-splines on the knots at the nodes
-// without the second and the second-to-last (four times at each end), and A is B at the nodes. In the coefficients
-// c = A^-1 x of the B-splines, four functions do not vanish in a bin, so the sums over the bins of a detector are a
-// band of width 3, and so is each block of the marginal (marginalise_nodes) in these coordinates:
+// The spline basis S of the calibration (gwsl.instrument.calibration.spline_basis: bilby's not-a-knot cubic spline
+// through the values at n nodes equally spaced in log f) is S = B A^-1, where B are the n cubic B-splines on the knots
+// at the nodes without the second and the second-to-last (four times at each end), and A is B at the nodes. In the
+// coefficients c = A^-1 x of the B-splines, four functions do not vanish in a bin, so the sums over the bins of a
+// detector are a band of width 3, and so is each block of the marginal (marginalise_nodes) in these coordinates:
 //     D = B^T H B + A^T Sigma^-1 A = A^T M A,
 // with A a band of width 2 and the right-hand sides mapped by A^T. Then g^T M^-1 g = g_B^T D^-1 g_B, ln det M =
 // ln det D - 2 ln |det A|, and the shift of the node values, whose size the validity bound checks, is x = A D^-1 g_B.

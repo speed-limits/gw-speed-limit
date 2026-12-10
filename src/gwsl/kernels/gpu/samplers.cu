@@ -229,7 +229,7 @@ __global__ void warp_batch(Chart c, Tables t, const float* rows, const int* coun
     if (lane == 0) out[index[j]] = value;
 }
 
-// One stage of the sampler of gwsl.latent on the GPU (latent_gpu.cuh): the whole loop in one graph. make(c, d,
+// One stage of the sampler of gwsl.sampling.latent on the GPU (latent_gpu.cuh): the whole loop in one graph. make(c, d,
 // max_rows, take) gives the density of a batch of rows (empty if it could not take its memory)
 template <class Make>
 static ffi::Error latent_stage_with(cudaStream_t stream, ffi::ScratchAllocator& scratch, GWSL_STAGE_ARGUMENTS,

@@ -1,5 +1,5 @@
 // The twist of the co-precessing modes of IMRPhenomXPHM into the frame of the observer: the Wigner-d matrices of the
-// precession angles and the harmonics of the line of sight, as ripple's twist_21 .. twist_44 (gwsl.ripple_st,
+// precession angles and the harmonics of the line of sight, as ripple's twist_21 .. twist_44 (gwsl.waveforms.ripple_st,
 // IMRPhenomX/IMRPhenomXPHM.py).
 //
 // For each mode, twist_factors gives the two factors t_plus and t_cross such that h_+ = sum_modes h_lm t_plus and

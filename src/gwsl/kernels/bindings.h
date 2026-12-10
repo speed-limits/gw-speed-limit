@@ -185,7 +185,7 @@ inline void precessing_powers(const PrecessingTables& t, double* out) {
     for (int e = 0; e < t.n_edges; e++) xphm::edge_powers(t.f_edges[e], out + xphm::EDGE_POWERS * e);
 }
 
-// exp(i m phi) for m = 1..4 at the phases 2 pi j / n_phase of the grid, as gwsl.relbin makes them (in double
+// exp(i m phi) for m = 1..4 at the phases 2 pi j / n_phase of the grid, as gwsl.model.relbin makes them (in double
 // precision, then rounded)
 inline void precessing_phasors(int n_phase, float* out) {
     for (int j = 0; j < n_phase; j++)

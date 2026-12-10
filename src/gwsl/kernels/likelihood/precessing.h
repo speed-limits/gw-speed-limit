@@ -1,6 +1,6 @@
 // The binned likelihood of IMRPhenomXPHM, marginalised over the reference phase and the calibration, for one point:
-// gwsl.relbin.precessing_binned_likelihood with single=True and its calibration marginal at each phase
-// (gwsl.calibration.phase_terms).
+// gwsl.model.relbin.precessing_binned_likelihood with single=True and its calibration marginal at each phase
+// (gwsl.instrument.calibration.phase_terms).
 //
 // The waveform is in double precision (xphm/xphm.h with the MSA angles, or xphm/xphm_st.h with the SpinTaylor
 // angles), and so is the ratio u_k of each mode in each detector to the fiducial's at each edge of the bins; from u_k
@@ -8,7 +8,7 @@
 //
 //   1. the edges: u_k(f) = (h_k / h'_k) (C_k / C'_k) exp(-2 pi i f (T - T')) kappa / d_L for the five modes, with C_k
 //   the
-//      twist as the detector sees it (see gwsl.relbin), from the powers of f of each edge made once, with nothing
+//      twist as the detector sees it (see gwsl.model.relbin), from the powers of f of each edge made once, with nothing
 //      computed above the cut of the twist (where the modes are zero), and the nodes of the SpinTaylor angles followed
 //      along the edges;
 //   2. the bins: the contributions of each bin to z_a = <d | R_a> for the four groups a of modes with the same m', and
@@ -35,7 +35,7 @@ constexpr int MAX_PHASES = 4096;
 
 enum { XPHM_MSA, XPHM_SPINTAYLOR };  // the precession angles of the waveform
 
-// The linear-free time shift of the sampling coordinates (gwsl.coordinates.linear_free_shift): the (2, 2) mode of
+// The linear-free time shift of the sampling coordinates (gwsl.model.coordinates.linear_free_shift): the (2, 2) mode of
 // IMRPhenomD at the components of the spins along the orbital angular momentum, against that of the fiducial, in
 // single precision
 struct LinearFree {
@@ -129,7 +129,7 @@ GWSL_HD PrecessingWorkspace precessing_workspace(const PrecessingTables& t, floa
     return w;
 }
 
-// The antenna patterns and time delay of detector d, in double precision (gwsl.detectors.response)
+// The antenna patterns and time delay of detector d, in double precision (gwsl.instrument.detectors.response)
 GWSL_HD void response_double(const double* geometry, double ra, double dec, double psi, double gmst, double* f_plus,
                              double* f_cross, double* delay) {
     const double* tensor = geometry;
@@ -258,7 +258,7 @@ GWSL_HD void precessing_bin(const PrecessingTables& t, const float* u_all, int d
         u1[k][1] = (hi[1] - lo[1]) * inv_width;
     }
     for (int c = 0; c < N_HARMONICS; c++) out[c] = 0.0f;
-    // z_k = u0 A0 + u1 A1 (gwsl.relbin: no conjugate)
+    // z_k = u0 A0 + u1 A1 (gwsl.model.relbin: no conjugate)
     for (int k = 0; k < 5; k++) {
         const float* p0 = t.a0 + 2 * ((size_t)(d * 5 + k) * B + b);
         const float* p1 = t.a1 + 2 * ((size_t)(d * 5 + k) * B + b);
@@ -373,7 +373,7 @@ inline void precessing_pre(const PrecessingTables& t, const float* variances, fl
     }
 }
 
-// The calibration term of detector d (gwsl.calibration.phase_terms) for the GPU's phase items (phase_item).
+// The calibration term of detector d (gwsl.instrument.calibration.phase_terms) for the GPU's phase items (phase_item).
 // The two blocks of detector d apart (out[0],
 // out[1]: each NaN where its expansion is not valid), the loops unrolled to MAX_NODES so that the matrices stay in
 // registers, and the factorisation by reciprocal square roots, with the log-determinant from log2 of the pivots (the

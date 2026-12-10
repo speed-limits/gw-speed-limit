@@ -1,6 +1,6 @@
-// The exact likelihood of the refits of the fiducial (gwsl.likelihood.calibrated_likelihood) on the CPU, in double
-// precision: the waveform at every frequency of the data, and the sums that the calibration marginal needs with the
-// spline basis at each frequency. The candidates of a refit are spread over the threads, one at a time.
+// The exact likelihood of the refits of the fiducial (gwsl.model.likelihood.calibrated_likelihood) on the CPU, in
+// double precision: the waveform at every frequency of the data, and the sums that the calibration marginal needs with
+// the spline basis at each frequency. The candidates of a refit are spread over the threads, one at a time.
 #pragma once
 
 #include <math.h>
@@ -102,11 +102,11 @@ inline void exact_log_likelihoods(const ExactTables& t, int n, int n_parameters,
 }
 
 // ------------------------------------------------------------------------------------------------ IMRPhenomXPHM
-// The exact likelihood of gwsl.likelihood.precessing_likelihood with the calibration marginal at each phase, for the
-// refits of the fiducial: the five modes and their twist at every frequency of the data, the sums of each detector over
-// the frequencies (the four groups of modes with the same m', and their products, with the spline basis), then ln L on
-// the grid of phases, the calibration term at the phases within `prune` of the largest value, and the log mean over the
-// grid. Everything in double precision.
+// The exact likelihood of gwsl.model.likelihood.precessing_likelihood with the calibration marginal at each phase, for
+// the refits of the fiducial: the five modes and their twist at every frequency of the data, the sums of each detector
+// over the frequencies (the four groups of modes with the same m', and their products, with the spline basis), then ln
+// L on the grid of phases, the calibration term at the phases within `prune` of the largest value, and the log mean
+// over the grid. Everything in double precision.
 struct ExactPrecessing {
     int spintaylor;  // the SpinTaylor angles (else MSA)
     xphm::SpinTaylorSettings settings;

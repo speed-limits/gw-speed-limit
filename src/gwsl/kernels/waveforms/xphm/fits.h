@@ -1,9 +1,9 @@
 // The fit formulas of the set-up of IMRPhenomXAS and IMRPhenomXHM, in double precision.
 //
-// Each function is the text of a function of the vendored ripple (gwsl.ripple_st, IMRPhenomX/), or of a range of its
-// statements, with the Python written as C++; the comment above each names it. The tables of the coefficients of
-// IMRPhenomXAS are ripple's PhenomX_phase_coeff_table and PhenomX_amp_coeff_table. Half-integer powers are integer powers
-// times a square root, so that nothing calls pow.
+// Each function is the text of a function of the vendored ripple (gwsl.waveforms.ripple_st, IMRPhenomX/), or of a
+// range of its statements, with the Python written as C++; the comment above each names it. The tables of the
+// coefficients of IMRPhenomXAS are ripple's PhenomX_phase_coeff_table and PhenomX_amp_coeff_table. Half-integer powers
+// are integer powers times a square root, so that nothing calls pow.
 //
 // The fit values of a source are kept in one record (an array of FIT_COUNT values, filled by fit_record in modes.h) at
 // the offsets below; the set-up of the modes (modes.h) reads them from there.
@@ -21,15 +21,21 @@ GWSL_HD double ipow(double x, int n) {
     return r;
 }
 
+// ampNorm and dphase0 of LAL's IMRPhenomXSetWaveformVariables (LALSimIMRPhenomX_internals.c);
+// PHI_N = -3 / (128 pi^(5/3))
 constexpr double PI_M16 = 0.8263074871107581;   // pi^(-1/6), in ampNorm
 constexpr double PHI_N = -0.0034779886781413872;  // the factor of the inspiral phase
-constexpr double DPHASE0 = 0.005796647796902313;
+constexpr double DPHASE0 = 0.005796647796902313;  // 5 / (128 pi^(5/3))
+// gpoints5 of LAL's IMRPhenomXGetPhaseCoefficients (LALSimIMRPhenomX_internals.c): 1/2 -+ 1/(2 sqrt 2)
 constexpr double G5_A = 0.14644660940672627, G5_B = 0.8535533905932737;  // the inner Gauss-Chebyshev points of 5
 constexpr double CBRT_HALF = 0.7937005259840998, CBRT_34 = 0.9085602964160698;
 // The sign of the PN amplitude of the (2,1) mode at Mf = 0.008 is the sign of
-// eta (SIGN21_A delta + SIGN21_B (chi1 - chi2 + delta (chi1 + chi2)) + SIGN21_C (306 delta - 360 delta eta)).
+// eta (SIGN21_A delta + SIGN21_B (chi1 - chi2 + delta (chi1 + chi2)) + SIGN21_C (306 delta - 360 delta eta)): the
+// output of LAL's IMRPhenomXHM_PN21AmpSign (LALSimIMRPhenomXHM_internals.c) at ff = 0.008, its constants folded.
 constexpr double SIGN21_A = -0.10624989800047728, SIGN21_B = 0.029408964761513036, SIGN21_C = 2.871295490843604e-05;
-// _AMP_PREFACTORS of the mode modeInt (0..3 = (2,1), (3,3), (3,2), (4,4)).
+// _AMP_PREFACTORS of the mode modeInt (0..3 = (2,1), (3,3), (3,2), (4,4)): the prefactors[] of LAL's
+// IMRPhenomXHM_GetPNAmplitudeCoefficients (LALSimIMRPhenomXHM_internals.c), sqrt(2)/3, 3/4 sqrt(5/7), sqrt(5/7)/3,
+// 4 sqrt(2)/9 sqrt(5/7).
 GWSL_HD double amp_prefactor(int modeInt) { return modeInt == 0 ? 0.47140452079103173 : modeInt == 1 ? 0.6338656910463875 : modeInt == 2 ? 0.2817180849095055 : 0.5312127152597306; }
 // (2 / m)^(-7/6).
 GWSL_HD double emm_power(int emm) { return emm == 1 ? 0.44544935907016964 : emm == 2 ? 1.0 : emm == 3 ? 1.6048697909004945 : 2.244924096618746; }
@@ -143,18 +149,31 @@ GWSL_HD double Amp_Uneqspin_CV(const double *UneqSpin_coeffs, double eta, double
 // PhenomX_phase_coeff_table: the value of row `row` (no spin + equal spin + unequal spin).
 GWSL_HD double xas_phase_cv(int row, double eta, double S, double chia) {
     constexpr double t[13][49] = {
+            // IMRPhenomX_Inspiral_Phase_22_d13 (LALSimIMRPhenomX_inspiral.c)
             {-17294.000000000007, -19943.076428555978, 483033.0998073767, 0.0, 0.0, 0.0, 1.0, 4.460294035404433, 0.0, 0.0, 68384.62786426462, 67663.42759836042, -2179.3505885609297, 19703.894135534803, 32614.091002011017, -58475.33302037833, 62190.404951852535, 18298.307770807573, -303141.1945565486, 0.0, -148368.4954044637, -758386.5685734496, -137991.37032619823, 1076587.7367729193, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0412979553629143, 1.0, 0.0, 0.0, 12017.062595934838, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Inspiral_Phase_22_d23 (LALSimIMRPhenomX_inspiral.c)
             {-7579.300000000004, -120297.86185566607, 1169435.6931282217, -557253.0066989232, 0.0, 0.0, 1.0, 18.53018618227582, 0.0, 0.0, -27089.36915061857, -66228.9369155027, -44331.41741405198, 0.0, 0.0, 50644.13475990821, 157036.45676788126, 126736.43159783827, 0.0, 0.0, 150022.21343386435, -50166.382087278434, -399712.22891153296, 0.0, 0.0, -593633.5370110178, -325423.99477314285, 847483.2999508682, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.5232497464826662, -3.062957826830017, -1.130185486082531, 1.0, 3843.083992827935, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Inspiral_Phase_22_v3 (LALSimIMRPhenomX_inspiral.c)
             {15415.000000000007, 873401.6255736464, 376665.64637025696, -3971998.0569125614, 8913612.508054944, 0.0, 1.0, 46.83697749859996, 0.0, 0.0, 397951.95299014193, -207180.42746987, -130668.37221912303, 0.0, 0.0, -1005307.3129700898, 1235279.439281927, -174952.69161683554, 0.0, 0.0, -1982632.3844247842, 208349.45742548333, 895372.155565861, 0.0, 0.0, 4662143.741417853, -584728.050612325, -1689418.9124921719, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -9.675704197652225, 3.5804521763363075, 2.5298346636273306, 1.0, -24708.109411857182, 24703.28267342699, 0.0, 0.0, 0.0, 0.0, 47752.17032707405, 0.0, 0.0, -1296.9289110696955},
+            // IMRPhenomX_Inspiral_Phase_22_d43 (LALSimIMRPhenomX_inspiral.c)
             {2439.000000000001, -31133.52170083207, 28867.73328134167, 0.0, 0.0, 0.0, 1.0, 0.41143032589262585, 0.0, 0.0, 16116.057657391262, 9861.635308837876, 0.0, 0.0, 0.0, -82355.86732027541, -25843.06175439942, 0.0, 0.0, 0.0, 229284.04542668918, 117410.37432997991, 0.0, 0.0, 0.0, -375818.0132734753, -386247.80765802023, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -3.7385208695213668, 0.25294420589064653, 1.0, 0.0, 194.5554531509207, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Intermediate_Phase_22_v2mRDv4 (LALSimIMRPhenomX_intermediate.c)
             {0.0, 0.9951733419499662, 101.21991715215253, 632.4731389009143, 0.0, 0.0, 0.00016803066316882238, 0.11412314719189287, 1.8413983770369362, 1.0, 18.694178521101332, 16.89845522539974, 0.3612417066833153, 0.0, 0.0, -697.6773920613674, 0.0, -147.53381808989846, 0.0, 0.0, 0.0, 4941.31613710257, 0.0, 0.0, 0.0, 3531.552143264721, -14302.70838220423, 178.85850322465944, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.965640445745779, -2.7706595614504725, 1.0, 0.0, 0.0, 356.74395864902294, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1693.326644293169, 0.0},
+            // IMRPhenomX_Intermediate_Phase_22_v3mRDv4 (LALSimIMRPhenomX_intermediate.c)
             {0.0, -5.126358906504587, -227.46830225846668, 688.3609087244353, -751.4184178636324, 0.0, -0.004551938711031158, -0.7811680872741462, 1.0, 0.0, 0.1549280856660919, -0.9539250460041732, -2.84311102369862, 0.0, 0.0, 73.79645135116367, 0.0, -8.13494176717772, 0.0, 0.0, 0.0, -539.4071941841604, 0.0, 0.0, 0.0, -936.3740515136005, 1862.9097047992134, 224.77581754671272, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.5308507364054487, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2993.3598520496153, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Intermediate_Phase_22_v2 (LALSimIMRPhenomX_intermediate.c)
             {-82.54500000000004, -5581973.49185435, -352257424.21184325, 1466725833.4378073, 0.0, 0.0, 1.0, 66757.12830903867, 5385164.380400193, 2517658.5751772933, 19.416719811164853, -36.066611959079935, -0.8612656616290079, 5.95010003393006, 4.984750041013893, 207.69898051583655, -132.88417400679026, -17.671713040498304, 29.071788188638315, 37.462217031512786, 170.97203068800542, -107.41099349364234, 0.0, -647.8103976942541, 0.0, -1365.1499998427248, 1152.425940764218, 415.7134909564443, 1897.5444343138167, -866.283566780576, 0.0, 0.0, 0.0, 0.0, 0.0, -1.1492259468169692, 1.0, 0.0, 0.0, 0.0, 0.0, 7343.130973149263, -20486.813161100774, 0.0, 0.0, 0.0, 515.9898508588834, 0.0, 0.0},
+            // IMRPhenomX_Intermediate_Phase_22_d43 (LALSimIMRPhenomX_intermediate.c)
             {0.4248820426833804, -906.746595921514, -282820.39946006844, -967049.2793750163, 670077.5414916876, 0.0, 1.0, 1670.9440812294847, 19783.077247023448, 0.0, 0.22814271667259703, 1.1366593671801855, 0.4818323187946999, 0.0, 0.0, 12.840649528989287, 0.0, -61.17248283184154, 0.0, 0.0, -711.8532052499075, 269.9234918621958, 941.6974723887743, 0.0, 0.0, 3499.432393555856, -877.8811492839261, -4974.189172654984, 0.0, 0.0, -4939.642457025497, -227.7672020783411, 8745.201037897836, 0.0, 0.0, -1.2442293719740283, 1.0, 0.0, 0.0, 0.0, 0.0, -514.8494071830514, 1493.3851099678195, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Phase_22_d12 (LALSimIMRPhenomX_ringdown.c)
             {0.0, 0.7207992174994245, -1.237332073800276, 6.086871214811216, 0.0, 0.0, 0.006851189888541745, 0.06099184229137391, -0.15500218299268662, 1.0, 0.06519048552628343, 0.0, 0.20035146870472367, 0.0, -0.2697933899920511, -25.25397971063995, -5.215945111216946, -0.28745205203100666, 5.7756520242745735, 4.917070939324979, 58.59408241189781, 153.95945758807616, 0.0, -43.97332874253772, -11.61488280763592, 160.14971486043524, -693.0504179144295, 0.0, 0.0, 0.0, -308.62513664956975, 835.1725103648205, -47.56042058800358, 338.7263666984089, -22.384949087140086, 1.0, -0.6628745847248266, 0.0, 0.0, 0.0, -23.504907495268824, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Phase_22_d24 (LALSimIMRPhenomX_ringdown.c)
             {0.0, -9.460253118496386, 9.429314399633007, 64.69109972468395, 0.0, 0.0, -0.0670554310666559, -0.09987544893382533, 1.0, 0.0, 0.0, 0.0, 0.04497628581617564, 0.0, 0.0, 17.36495157980372, 0.0, 0.0, 0.0, 0.0, -191.00932194869588, -62.997389062600035, 64.42947340363101, 0.0, 0.0, 930.3458437154668, 808.457330742532, 0.0, 0.0, 0.0, -774.3633787391745, -2177.554979351284, -1031.846477275069, 0.0, 0.0, 1.0, -0.7267610313751913, 0.0, 0.0, 0.0, -36.66374091965371, 91.60477826830407, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Phase_22_d34 (LALSimIMRPhenomX_ringdown.c)
             {0.0, -8.506898502692536, 13.936621412517798, 0.0, 0.0, 0.0, -0.40919671232073945, 1.0, 0.0, 0.0, 0.0, 0.046849371468156265, 0.0, 0.0, 0.0, 1.7280582989361533, 0.0, 18.41570325463385, -13.743271480938104, 0.0, 73.8367329022058, 0.0, -95.57802408341716, 215.78111099820157, 0.0, -27.976989112929353, 6.404060932334562, 109.04824706217418, -633.1966645925428, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, -0.6862449113932192, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 641.8965762829259, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Phase_22_v4 (LALSimIMRPhenomX_ringdown.c)
             {-85.86062966719405, -4616.740713893726, -4925.756920247186, 7732.064464348168, 12828.269960300782, -39783.51698102803, 1.0, 50.206318806624004, 0.0, 0.0, 33.335857451144356, -36.49019206094966, -3.835967351280833, 2.302712009652155, 1.6533417657003922, -69.19412903018717, 26.580344399838758, -15.399770764623746, 31.231253209893488, 97.69027029734173, 93.64156367505917, -18.184492163348665, 423.48863373726243, -104.36120236420928, -719.8775484010988, 0.0, 1497.3545918387515, -101.72731770500685, 0.0, 0.0, 1075.8686153198323, -3443.0233614187396, -4253.974688619423, -608.2901586790335, 5064.173605639933, -1.3705601055555852, 1.0, 0.0, 0.0, 22.363215261437862, 156.08206945239374, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Phase_22_d54 (LALSimIMRPhenomX_ringdown.c)
             {0.0, 7.05731400277692, 22.455288821807095, 119.43820622871043, 0.0, 0.0, 0.26026709603623255, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -7.9407123129681425, 9.486783128047414, 0.0, 0.0, 0.0, 134.88158268621922, -56.05992404859163, 0.0, 0.0, 0.0, -316.26970506215554, 90.31815139272628, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, -0.7162058321905909, 0.0, 0.0, 0.0, 0.0, 43.82713604567481, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}};
     const double *c = t[row];
     return nospin_CV(c, eta) + Eqspin_CV(c + 10, eta, S) + Uneqspin_CV(c + 39, eta, S, chia);
@@ -163,18 +182,26 @@ GWSL_HD double xas_phase_cv(int row, double eta, double S, double chia) {
 // PhenomX_amp_coeff_table: the value of row `row`.
 GWSL_HD double xas_amp_cv(int row, double eta, double S, double chia) {
     constexpr double t[7][42] = {
+            // IMRPhenomX_Inspiral_Amp_22_v2 (LALSimIMRPhenomX_inspiral.c)
             {-0.015178276424448592, -0.06098548699809163, 0.4845148547154606, 0.0, 0.0, 1.0, 0.09799277215675059, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02300153747158323, 0.0, 0.10495263104245876, 0.0, 0.01761591799745109, 0.0, -0.14404522791467844, 0.0, 0.0, 0.04834642258922544, -0.14189350657140673, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, -0.7340448493183307, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0018724905795891192, 34.90874132485147},
+            // IMRPhenomX_Inspiral_Amp_22_v3 (LALSimIMRPhenomX_inspiral.c)
             {-0.058572000924124644, -1.1970535595488723, 8.4630293045015, 0.0, 0.0, 1.0, 15.430818840453686, 0.0, 0.0, 0.0, 0.0, 0.0, -0.08746408292050666, -0.20646621646484237, 0.788717372588848, 0.0, -0.018924013869130434, -0.21291764491897636, 0.8282888482429105, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.332123330797879, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.004389995099201855, 105.84553997647659},
+            // IMRPhenomX_Inspiral_Amp_22_v4 (LALSimIMRPhenomX_inspiral.c)
             {-0.16212854591357853, 1.617404703616985, -3.186012733446088, 5.629598195000046, 0.0, 1.0, 0.04507019231274476, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0055835408962206, -4.127597118865669, 18.353433894421833, -41.0378120175805, -0.31443470118113853, 5.215501942120774, -18.80590889704093, 19.099315016873643, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.852706459485663, -5.717874483424523, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.05575955418803233, 208.92352600701068},
+            // IMRPhenomX_Intermediate_Amp_22_vA (LALSimIMRPhenomX_intermediate.c)
             {1.4873184918202145, 1974.6112656679577, 27563.641024162127, -19837.908020966777, 0.0, 1.0, 143.29004876335128, 458.4097306093354, 0.0, 0.0, 0.0, 0.0, 27.952730865904343, -365.55631765202895, 0.0, 1612.2681322644232, 3.2646808851249016, -260.3494489873286, 3011.446602208493, -6962.675551371755, -19.38970173389662, 0.0, 0.0, 1486.4658089990298, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.647425554323242, -10.540154508599963, 0.0, 1.0, 0.0, 0.0, -0.016404056649860943, -296.473359655246, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Amp_22_gamma2 (LALSimIMRPhenomX_ringdown.c)
             {0.8312293675316895, 7.480371544268765, -18.256121237800397, 0.0, 0.0, 1.0, 10.915453595496611, -30.578409433912874, 0.0, 0.0, 0.0, 0.0, 0.5869408584532747, -0.1467158405070222, 0.25295441250444334, 0.0, 0.031852563636196894, -2.8489481072076472, 4.6849496672664594, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.8775263105069953, -3.41755361841226, 0.0, 1.0, 0.0, -0.00548054788508203, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Amp_22_gamma3 (LALSimIMRPhenomX_ringdown.c)
             {1.3666000000000007, -4.091333144596439, 2.109081209912545, -4.222259944408823, 0.0, 1.0, -2.7440263888207594, 0.0, 0.0, 0.0, 0.0, 0.0, 0.07179105336478316, -0.8752427297525086, 2.331724812782498, 0.0, -0.05633734476062242, 0.4168560229353532, -0.6330998412809531, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0},
+            // IMRPhenomX_Ringdown_Amp_22_v1 (LALSimIMRPhenomX_ringdown.c)
             {0.03689164742964719, 25.417967754401182, 162.52904393600332, 0.0, 0.0, 1.0, 61.19874463331437, -29.628854485544874, 0.0, 0.0, 0.0, 0.0, -0.14352506969368556, -4.805034453745424, 27.675454081988036, -48.31945248941757, 0.026356911108320547, 1.11147906765112, -2.398327419614959, -3.751501972663298, 0.19967405175523437, 6.176053843938542, -47.99096500250743, 81.9290740950083, -0.05292913111731128, -0.2874540719094058, -5.104257870393138, 30.491948143930266, -0.18147275151697131, -8.990840289951514, 72.08174136362386, -132.77982622925845, -1.4160870461211452, 1.0, 0.0, 0.0, 0.0, 0.0, -0.04426571511345366, 0.0, 0.0, 0.0}};
     const double *c = t[row];
     return Amp_Nospin_CV(c, eta) + Amp_Eqspin_CV(c + 8, eta, S) + Amp_Uneqspin_CV(c + 36, eta, S, chia);
 }
 
 // get_inspiral_phase: the statements from eta2 to phi8L
+// LAL: IMRPhenomXGetPhaseCoefficients (the TaylorF2 coefficients phi0 .. phi8L), LALSimIMRPhenomX_internals.c
 GWSL_HD void xas_tf2(double eta, double chi1, double chi2, double *out) {
     double eta2 = 0.0, eta3 = 0.0, delta = 0.0, mm1 = 0.0, mm2 = 0.0, chi_eff = 0.0, S = 0.0, chia = 0.0, chi1L2L = 0.0, chi1L2 = 0.0, chi1L3 = 0.0, chi2L2 = 0.0;
     double chi2L3 = 0.0, phi0 = 0.0, phi1 = 0.0, phi2 = 0.0, phi3 = 0.0, phi4 = 0.0, phi5 = 0.0, phi5L = 0.0, phi6L = 0.0, phi6 = 0.0, phi7 = 0.0, phi8 = 0.0;
@@ -217,6 +244,7 @@ GWSL_HD void xas_tf2(double eta, double chi1, double chi2, double *out) {
 }
 
 // get_inspiral_Amp: the statements from A2 to A6
+// LAL: IMRPhenomXGetAmplitudeCoefficients (the PN amplitude A2 .. A6), LALSimIMRPhenomX_internals.c
 GWSL_HD void xas_amp_pn(double eta, double eta2, double delta, double chi1, double chi2, double *out) {
     double A2 = 0.0, A3 = 0.0, A4 = 0.0, A5 = 0.0, A6 = 0.0;
     A2 = (((-969.0 + (1804.0 * eta)) / 672.0) * 2.1450293971110255);
@@ -232,6 +260,7 @@ GWSL_HD void xas_amp_pn(double eta, double eta2, double delta, double chi1, doub
 }
 
 // get_intermediate_Amp: the statements from F12 to delta4
+// LAL: IMRPhenomX_Intermediate_Amp_22_delta0 .. delta4, LALSimIMRPhenomX_intermediate.c
 GWSL_HD void xas_amp_delta(double FMs1, double FMs2, double FMs4, double d1, double d4, double V1, double V2, double V4, double *out) {
     double F12 = 0.0, F13 = 0.0, F14 = 0.0, F15 = 0.0, F22 = 0.0, F23 = 0.0, F24 = 0.0, F42 = 0.0, F43 = 0.0, F44 = 0.0, F45 = 0.0, F1mF2 = 0.0;
     double F1mF4 = 0.0, F2mF4 = 0.0, F1mF22 = 0.0, F2mF42 = 0.0, F1mF43 = 0.0, delta0 = 0.0, delta1 = 0.0, delta2 = 0.0, delta3 = 0.0, delta4 = 0.0;
@@ -271,6 +300,7 @@ GWSL_HD void pseudo_pn(const double *v, double *c) {
 }
 
 // evaluate_QNMfit_fring21: Ringdown frequency for (2,1) mode as a function of final spin.
+// LAL: evaluate_QNMfit_fring21, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fring21(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -283,6 +313,7 @@ GWSL_HD double evaluate_QNMfit_fring21(double a) {
 }
 
 // evaluate_QNMfit_fdamp21: Damping frequency for (2,1) mode as a function of final spin.
+// LAL: evaluate_QNMfit_fdamp21, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fdamp21(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -295,6 +326,7 @@ GWSL_HD double evaluate_QNMfit_fdamp21(double a) {
 }
 
 // evaluate_QNMfit_fring33: Ringdown frequency for (3,3) mode.
+// LAL: evaluate_QNMfit_fring33, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fring33(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, x6 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -308,6 +340,7 @@ GWSL_HD double evaluate_QNMfit_fring33(double a) {
 }
 
 // evaluate_QNMfit_fdamp33: Damping frequency for (3,3) mode.
+// LAL: evaluate_QNMfit_fdamp33, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fdamp33(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -320,6 +353,7 @@ GWSL_HD double evaluate_QNMfit_fdamp33(double a) {
 }
 
 // evaluate_QNMfit_fring32: Ringdown frequency for (3,2) mode.
+// LAL: evaluate_QNMfit_fring32, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fring32(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, x6 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -333,6 +367,7 @@ GWSL_HD double evaluate_QNMfit_fring32(double a) {
 }
 
 // evaluate_QNMfit_fdamp32: Damping frequency for (3,2) mode.
+// LAL: evaluate_QNMfit_fdamp32, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fdamp32(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -344,6 +379,7 @@ GWSL_HD double evaluate_QNMfit_fdamp32(double a) {
 }
 
 // evaluate_QNMfit_fring44: Ringdown frequency for (4,4) mode.
+// LAL: evaluate_QNMfit_fring44, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fring44(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, x6 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -357,6 +393,7 @@ GWSL_HD double evaluate_QNMfit_fring44(double a) {
 }
 
 // evaluate_QNMfit_fdamp44: Damping frequency for (4,4) mode.
+// LAL: evaluate_QNMfit_fdamp44, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD double evaluate_QNMfit_fdamp44(double a) {
     double x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, x6 = 0.0, num = 0.0, den = 0.0;
     x2 = (a * a);
@@ -370,6 +407,7 @@ GWSL_HD double evaluate_QNMfit_fdamp44(double a) {
 }
 
 // XLALSimIMRPhenomXLinb: Linear-in-frequency coefficient of the 22 phase (group delay offset).
+// LAL: XLALSimIMRPhenomXLinb, LALSimIMRPhenomXUtilities.c
 GWSL_HD double XLALSimIMRPhenomXLinb(double eta, double STotR, double dchi, double delta) {
     double eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, noSpin = 0.0, eqSpin = 0.0, uneqSpin = 0.0;
     eta2 = (eta * eta);
@@ -388,6 +426,7 @@ GWSL_HD double XLALSimIMRPhenomXLinb(double eta, double STotR, double dchi, doub
 }
 
 // XLALSimIMRPhenomXPsi4ToStrain: Psi4-to-strain conversion factor for the time-shift.
+// LAL: XLALSimIMRPhenomXPsi4ToStrain, LALSimIMRPhenomXUtilities.c
 GWSL_HD double XLALSimIMRPhenomXPsi4ToStrain(double eta, double STotR, double dchi) {
     double eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, S = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, noSpin = 0.0, eqSpin = 0.0, uneqSpin = 0.0;
     eta2 = (eta * eta);
@@ -404,6 +443,7 @@ GWSL_HD double XLALSimIMRPhenomXPsi4ToStrain(double eta, double STotR, double dc
 }
 
 // _xhm_insp_phase_LambdaPN: Leading-order PN phase correction for each mode's inspiral ansatz.
+// LAL: IMRPhenomXHM_Insp_Phase_LambdaPN, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double xhm_insp_phase_LambdaPN(int modeTag, double eta) {
     double output = 0.0;
     if (modeTag == 21) {
@@ -419,6 +459,7 @@ GWSL_HD double xhm_insp_phase_LambdaPN(int modeTag, double eta) {
 }
 
 // _xhm_rd_phase_alpha2_22fit: 22-mode ringdown phase alpha2 fit (rescaled to lm inside coefficient solver).
+// LAL: IMRPhenomXHM_RD_Phase_22_alpha2, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double xhm_rd_phase_alpha2_22fit(double eta, double STotR, double dchi, double delta) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, noSpin = 0.0, eqSpin = 0.0, uneqSpin = 0.0;
     S = STotR;
@@ -432,6 +473,7 @@ GWSL_HD double xhm_rd_phase_alpha2_22fit(double eta, double STotR, double dchi, 
 }
 
 // _xhm_rd_phase_alphaL_22fit: 22-mode ringdown phase alphaL fit (rescaled to lm inside coefficient solver).
+// LAL: IMRPhenomXHM_RD_Phase_22_alphaL, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double xhm_rd_phase_alphaL_22fit(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, S2 = 0.0, noSpin = 0.0, eqSpin = 0.0, uneqSpin = 0.0;
     S = STotR;
@@ -446,6 +488,7 @@ GWSL_HD double xhm_rd_phase_alphaL_22fit(double eta, double STotR, double dchi, 
 }
 
 // _xhm_rd_phase_32_spheroidal_time_shift: Time shift fit for 32-mode spheroidal phase (version 122019).
+// LAL: IMRPhenomXHM_RD_Phase_32_SpheroidalTimeShift, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double xhm_rd_phase_32_spheroidal_time_shift(double eta, double STotR, double dchi, double delta) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, noSpin = 0.0, eqSpin = 0.0, uneqSpin = 0.0;
     S = STotR;
@@ -463,6 +506,7 @@ GWSL_HD double xhm_rd_phase_32_spheroidal_time_shift(double eta, double STotR, d
 }
 
 // _xhm_rd_phase_32_spheroidal_phase_shift: Phase shift fit for 32-mode spheroidal phase (version 122019).
+// LAL: IMRPhenomXHM_RD_Phase_32_SpheroidalPhaseShift, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double xhm_rd_phase_32_spheroidal_phase_shift(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, eta7 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, noSpin = 0.0, eqSpin = 0.0;
     double uneqSpin = 0.0;
@@ -483,6 +527,7 @@ GWSL_HD double xhm_rd_phase_32_spheroidal_phase_shift(double eta, double STotR, 
 }
 
 // _xhm_qnm_mu_l3m2: the statements from x to im323
+// LAL: evaluate_QNMfit_re_l3m2lp2, _im_l3m2lp2, _re_l3m2lp3 and _im_l3m2lp3, LALSimIMRPhenomXHM_qnm.c
 GWSL_HD void xhm_qnm_mu_l3m2(double afinal, double *out) {
     double x = 0.0, x2 = 0.0, x3 = 0.0, x4 = 0.0, x5 = 0.0, re322 = 0.0, x6 = 0.0, im322 = 0.0, re323 = 0.0, im323 = 0.0;
     x = afinal;
@@ -502,6 +547,7 @@ GWSL_HD void xhm_qnm_mu_l3m2(double afinal, double *out) {
 }
 
 // _xhm_pn_amp_coeffs: the 7 complex PN coefficients of the inspiral amplitude, as (re, im) pairs
+// LAL: IMRPhenomXHM_GetPNAmplitudeCoefficients, LALSimIMRPhenomXHM_internals.c
 GWSL_HD void xhm_pn_amp_coeffs(int modeTag, double eta, double delta, double chi1L, double chi2L, double *out) {
     double chiA = 0.0, chiS = 0.0, eta2 = 0.0, eta3 = 0.0, p13 = 0.0, p23 = 0.0, p43 = 0.0, p53 = 0.0, p2 = 0.0, pnInit_re = 0.0, pnInit_im = 0.0, pnOneTh_re = 0.0;
     double pnOneTh_im = 0.0, pnTwoTh_re = 0.0, pnTwoTh_im = 0.0, pnThreeTh_re = 0.0, pnThreeTh_im = 0.0, pnFourTh_re = 0.0, pnFourTh_im = 0.0, pnFiveTh_re = 0.0, pnFiveTh_im = 0.0, pnSixTh_re = 0.0, pnSixTh_im = 0.0, r23 = 0.0;
@@ -601,6 +647,7 @@ GWSL_HD void xhm_pn_amp_coeffs(int modeTag, double eta, double delta, double chi
 }
 
 // _xhm_fAmpMatchIN: the statements from fcutEMR to fcut_emr
+// LAL: IMRPhenomXHM_Amplitude_fcutInsp, LALSimIMRPhenomXHM_internals.c
 GWSL_HD void xhm_fcut_emr(double emm, double eta, double chi1, double fMECO, double *out) {
     double fcutEMR = 0.0, eta_q20 = 0.0, transition_eta = 0.0, sharpness = 0.0, funcs = 0.0, fcut_emr = 0.0;
     fcutEMR = (((1.25 * emm) * (((0.011671068725758493 - (8.58396080377194e-05 * chi1)) + (0.000316707064291237 * ipow(chi1, 2))) * (0.8447212540381764 + (6.2873167352395125 * eta)))) / (1.2857082764038923 - (0.9977728883419751 * chi1)));
@@ -614,6 +661,7 @@ GWSL_HD void xhm_fcut_emr(double emm, double eta, double chi1, double fMECO, dou
 
 // One value of a collocation fit for one mode: the statements of the Ripple function that the value needs.
 // _xhm_inter_phase_colloc_pts: value 0 for modeInt = 0
+// LAL: IMRPhenomXHM_Inter_Phase_21_p1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_21_0(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p1_noSpin = 0.0, p1_eqSpin = 0.0, p1_uneqSpin = 0.0;
     double p1 = 0.0;
@@ -634,6 +682,7 @@ GWSL_HD double inter_phase_21_0(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 1 for modeInt = 0
+// LAL: IMRPhenomXHM_Inter_Phase_21_p2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_21_1(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p2_noSpin = 0.0, p2_eqSpin = 0.0, p2_uneqSpin = 0.0;
     double p2 = 0.0;
@@ -654,6 +703,7 @@ GWSL_HD double inter_phase_21_1(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 2 for modeInt = 0
+// LAL: IMRPhenomXHM_Inter_Phase_21_p3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_21_2(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p3_noSpin = 0.0, p3_eqSpin = 0.0, p3_uneqSpin = 0.0;
     double p3 = 0.0;
@@ -674,6 +724,7 @@ GWSL_HD double inter_phase_21_2(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 3 for modeInt = 0
+// LAL: IMRPhenomXHM_Inter_Phase_21_p4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_21_3(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p4_noSpin = 0.0, p4_eqSpin = 0.0, p4_uneqSpin = 0.0;
     double p4 = 0.0;
@@ -694,6 +745,7 @@ GWSL_HD double inter_phase_21_3(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 4 for modeInt = 0
+// LAL: IMRPhenomXHM_Inter_Phase_21_p5, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_21_4(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p5_noSpin = 0.0, p5_eqSpin = 0.0, p5_uneqSpin = 0.0, p5 = 0.0;
     S = STotR;
@@ -710,6 +762,7 @@ GWSL_HD double inter_phase_21_4(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 5 for modeInt = 0
+// LAL: IMRPhenomXHM_Inter_Phase_21_p6, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_21_5(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p6_noSpin = 0.0, p6_eqSpin = 0.0, p6_uneqSpin = 0.0, p6 = 0.0;
     S = STotR;
@@ -726,6 +779,7 @@ GWSL_HD double inter_phase_21_5(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_insp_amp_colloc_pts: value 0 for modeTag = 21
+// LAL: IMRPhenomXHM_Insp_Amp_21_iv1, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_21_0(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, sqroot = 0.0, iv1 = 0.0;
     S = chiPN;
@@ -743,6 +797,7 @@ GWSL_HD double insp_amp_21_0(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 1 for modeTag = 21
+// LAL: IMRPhenomXHM_Insp_Amp_21_iv2, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_21_1(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0, iv2 = 0.0;
     S = chiPN;
@@ -761,6 +816,7 @@ GWSL_HD double insp_amp_21_1(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 2 for modeTag = 21
+// LAL: IMRPhenomXHM_Insp_Amp_21_iv3, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_21_2(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, sqroot = 0.0, iv3 = 0.0;
     S = chiPN;
@@ -778,6 +834,7 @@ GWSL_HD double insp_amp_21_2(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_inter_amp_colloc_pts: value 0 for modeTag = 21
+// LAL: IMRPhenomXHM_Inter_Amp_21_int1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_21_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, int1 = 0.0;
     eta1 = eta;
@@ -794,6 +851,7 @@ GWSL_HD double inter_amp_21_0(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 1 for modeTag = 21
+// LAL: IMRPhenomXHM_Inter_Amp_21_int2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_21_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, int2 = 0.0;
     eta1 = eta;
@@ -809,6 +867,7 @@ GWSL_HD double inter_amp_21_1(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 2 for modeTag = 21
+// LAL: IMRPhenomXHM_Inter_Amp_21_int3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_21_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, int3 = 0.0;
     eta1 = eta;
@@ -824,6 +883,7 @@ GWSL_HD double inter_amp_21_2(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 3 for modeTag = 21
+// LAL: IMRPhenomXHM_Inter_Amp_21_int4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_21_3(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, int4 = 0.0;
     eta1 = eta;
@@ -839,6 +899,7 @@ GWSL_HD double inter_amp_21_3(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_rd_amp_colloc_pts: value 0 for modeTag = 21
+// LAL: IMRPhenomXHM_RD_Amp_21_rdcp1, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_21_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, rdcp1 = 0.0;
     eta1 = eta;
@@ -855,6 +916,7 @@ GWSL_HD double rd_amp_21_0(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_colloc_pts: value 1 for modeTag = 21
+// LAL: IMRPhenomXHM_RD_Amp_21_rdcp2, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_21_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, rdcp2 = 0.0;
     eta1 = eta;
@@ -870,6 +932,7 @@ GWSL_HD double rd_amp_21_1(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_colloc_pts: value 2 for modeTag = 21
+// LAL: IMRPhenomXHM_RD_Amp_21_rdcp3, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_21_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, rdcp3 = 0.0;
     eta1 = eta;
@@ -885,6 +948,7 @@ GWSL_HD double rd_amp_21_2(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 0 for modeInt = 1
+// LAL: IMRPhenomXHM_Inter_Phase_33_p1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_33_0(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, p1_noSpin = 0.0, p1_eqSpin = 0.0, p1_uneqSpin = 0.0, p1 = 0.0;
     S = STotR;
@@ -902,6 +966,7 @@ GWSL_HD double inter_phase_33_0(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 1 for modeInt = 1
+// LAL: IMRPhenomXHM_Inter_Phase_33_p2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_33_1(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, p2_noSpin = 0.0, p2_eqSpin = 0.0, p2_uneqSpin = 0.0, p2 = 0.0;
     S = STotR;
@@ -919,6 +984,7 @@ GWSL_HD double inter_phase_33_1(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 2 for modeInt = 1
+// LAL: IMRPhenomXHM_Inter_Phase_33_p3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_33_2(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, p3_noSpin = 0.0, p3_eqSpin = 0.0, p3_uneqSpin = 0.0, p3 = 0.0;
     S = STotR;
@@ -936,6 +1002,7 @@ GWSL_HD double inter_phase_33_2(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 3 for modeInt = 1
+// LAL: IMRPhenomXHM_Inter_Phase_33_p4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_33_3(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p4_noSpin = 0.0, p4_eqSpin = 0.0, p4_uneqSpin = 0.0, p4 = 0.0;
     S = STotR;
@@ -954,6 +1021,7 @@ GWSL_HD double inter_phase_33_3(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 4 for modeInt = 1
+// LAL: IMRPhenomXHM_Inter_Phase_33_p5, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_33_4(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p5_noSpin = 0.0, p5_eqSpin = 0.0, p5_uneqSpin = 0.0, p5 = 0.0;
     S = STotR;
@@ -972,6 +1040,7 @@ GWSL_HD double inter_phase_33_4(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 5 for modeInt = 1
+// LAL: IMRPhenomXHM_Inter_Phase_33_p6, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_33_5(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p6_noSpin = 0.0, p6_eqSpin = 0.0, p6_uneqSpin = 0.0, p6 = 0.0;
     S = STotR;
@@ -990,6 +1059,7 @@ GWSL_HD double inter_phase_33_5(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_insp_amp_colloc_pts: value 0 for modeTag = 33
+// LAL: IMRPhenomXHM_Insp_Amp_33_iv1, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_33_0(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, sqroot = 0.0, iv1 = 0.0;
     S = chiPN;
@@ -1007,6 +1077,7 @@ GWSL_HD double insp_amp_33_0(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 1 for modeTag = 33
+// LAL: IMRPhenomXHM_Insp_Amp_33_iv2, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_33_1(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, sqroot = 0.0, iv2 = 0.0;
     S = chiPN;
@@ -1024,6 +1095,7 @@ GWSL_HD double insp_amp_33_1(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 2 for modeTag = 33
+// LAL: IMRPhenomXHM_Insp_Amp_33_iv3, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_33_2(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, eta7 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0;
     double sqroot = 0.0, iv3 = 0.0;
@@ -1045,6 +1117,7 @@ GWSL_HD double insp_amp_33_2(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_inter_amp_colloc_pts: value 0 for modeTag = 33
+// LAL: IMRPhenomXHM_Inter_Amp_33_int1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_33_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, int1 = 0.0;
     eta1 = eta;
@@ -1060,6 +1133,7 @@ GWSL_HD double inter_amp_33_0(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 1 for modeTag = 33
+// LAL: IMRPhenomXHM_Inter_Amp_33_int2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_33_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, int2 = 0.0;
     eta1 = eta;
@@ -1075,6 +1149,7 @@ GWSL_HD double inter_amp_33_1(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 2 for modeTag = 33
+// LAL: IMRPhenomXHM_Inter_Amp_33_int3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_33_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, S1 = 0.0, S2 = 0.0, int3 = 0.0;
     eta1 = eta;
@@ -1090,6 +1165,7 @@ GWSL_HD double inter_amp_33_2(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 3 for modeTag = 33
+// LAL: IMRPhenomXHM_Inter_Amp_33_int4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_33_3(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, int4 = 0.0;
     eta1 = eta;
@@ -1106,6 +1182,7 @@ GWSL_HD double inter_amp_33_3(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_rd_amp_colloc_pts: value 0 for modeTag = 33
+// LAL: IMRPhenomXHM_RD_Amp_33_rdcp1, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_33_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, rdcp1 = 0.0;
     eta1 = eta;
@@ -1122,6 +1199,7 @@ GWSL_HD double rd_amp_33_0(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_colloc_pts: value 1 for modeTag = 33
+// LAL: IMRPhenomXHM_RD_Amp_33_rdcp2, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_33_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, rdcp2 = 0.0;
     eta1 = eta;
@@ -1138,6 +1216,7 @@ GWSL_HD double rd_amp_33_1(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_colloc_pts: value 2 for modeTag = 33
+// LAL: IMRPhenomXHM_RD_Amp_33_rdcp3, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_33_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, rdcp3 = 0.0;
     eta1 = eta;
@@ -1154,6 +1233,7 @@ GWSL_HD double rd_amp_33_2(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 0 for modeInt = 3
+// LAL: IMRPhenomXHM_Inter_Phase_44_p1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_44_0(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p1_noSpin = 0.0, p1_eqSpin = 0.0, p1_uneqSpin = 0.0, p1 = 0.0;
     S = STotR;
@@ -1172,6 +1252,7 @@ GWSL_HD double inter_phase_44_0(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 1 for modeInt = 3
+// LAL: IMRPhenomXHM_Inter_Phase_44_p2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_44_1(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p2_noSpin = 0.0, p2_eqSpin = 0.0, p2_uneqSpin = 0.0, p2 = 0.0;
     S = STotR;
@@ -1190,6 +1271,7 @@ GWSL_HD double inter_phase_44_1(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 2 for modeInt = 3
+// LAL: IMRPhenomXHM_Inter_Phase_44_p3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_44_2(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p3_noSpin = 0.0, p3_eqSpin = 0.0, p3_uneqSpin = 0.0, p3 = 0.0;
     S = STotR;
@@ -1208,6 +1290,7 @@ GWSL_HD double inter_phase_44_2(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 3 for modeInt = 3
+// LAL: IMRPhenomXHM_Inter_Phase_44_p4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_44_3(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p4_noSpin = 0.0, p4_eqSpin = 0.0, p4_uneqSpin = 0.0, p4 = 0.0;
     S = STotR;
@@ -1226,6 +1309,7 @@ GWSL_HD double inter_phase_44_3(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 4 for modeInt = 3
+// LAL: IMRPhenomXHM_Inter_Phase_44_p5, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_44_4(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, eta7 = 0.0, p5_noSpin = 0.0, p5_eqSpin = 0.0, p5_uneqSpin = 0.0;
     double p5 = 0.0;
@@ -1246,6 +1330,7 @@ GWSL_HD double inter_phase_44_4(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 5 for modeInt = 3
+// LAL: IMRPhenomXHM_Inter_Phase_44_p6, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_44_5(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, p6_noSpin = 0.0, p6_eqSpin = 0.0, p6_uneqSpin = 0.0, p6 = 0.0;
     S = STotR;
@@ -1264,6 +1349,7 @@ GWSL_HD double inter_phase_44_5(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_insp_amp_colloc_pts: value 0 for modeTag = 44
+// LAL: IMRPhenomXHM_Insp_Amp_44_iv1, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_44_0(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0;
     double iv1 = 0.0;
@@ -1284,6 +1370,7 @@ GWSL_HD double insp_amp_44_0(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 1 for modeTag = 44
+// LAL: IMRPhenomXHM_Insp_Amp_44_iv2, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_44_1(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, S2 = 0.0, S3 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0;
     double sqroot = 0.0, iv2 = 0.0;
@@ -1305,6 +1392,7 @@ GWSL_HD double insp_amp_44_1(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 2 for modeTag = 44
+// LAL: IMRPhenomXHM_Insp_Amp_44_iv3, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_44_2(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0;
     double iv3 = 0.0;
@@ -1325,6 +1413,7 @@ GWSL_HD double insp_amp_44_2(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_inter_amp_colloc_pts: value 0 for modeTag = 44
+// LAL: IMRPhenomXHM_Inter_Amp_44_int1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_44_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, int1 = 0.0;
     eta1 = eta;
@@ -1340,6 +1429,7 @@ GWSL_HD double inter_amp_44_0(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 1 for modeTag = 44
+// LAL: IMRPhenomXHM_Inter_Amp_44_int2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_44_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, int2 = 0.0;
     eta1 = eta;
@@ -1356,6 +1446,7 @@ GWSL_HD double inter_amp_44_1(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 2 for modeTag = 44
+// LAL: IMRPhenomXHM_Inter_Amp_44_int3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_44_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, int3 = 0.0;
     eta1 = eta;
@@ -1371,6 +1462,7 @@ GWSL_HD double inter_amp_44_2(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 3 for modeTag = 44
+// LAL: IMRPhenomXHM_Inter_Amp_44_int4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_44_3(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, int4 = 0.0;
     eta1 = eta;
@@ -1387,6 +1479,7 @@ GWSL_HD double inter_amp_44_3(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_rd_amp_colloc_pts: value 0 for modeTag = 44
+// LAL: IMRPhenomXHM_RD_Amp_44_rdcp1, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_44_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, rdcp1 = 0.0;
     eta1 = eta;
@@ -1404,6 +1497,7 @@ GWSL_HD double rd_amp_44_0(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_colloc_pts: value 1 for modeTag = 44
+// LAL: IMRPhenomXHM_RD_Amp_44_rdcp2, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_44_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, S2 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, rdcp2 = 0.0;
     eta1 = eta;
@@ -1420,6 +1514,7 @@ GWSL_HD double rd_amp_44_1(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_colloc_pts: value 2 for modeTag = 44
+// LAL: IMRPhenomXHM_RD_Amp_44_rdcp3, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_amp_44_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S1 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, rdcp3 = 0.0;
     eta1 = eta;
@@ -1435,6 +1530,7 @@ GWSL_HD double rd_amp_44_2(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 0 for modeInt = 2
+// LAL: IMRPhenomXHM_Inter_Phase_32_p1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_32_0(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p1_noSpin = 0.0, p1_eqSpin = 0.0, p1_uneqSpin = 0.0;
     double p1 = 0.0;
@@ -1455,6 +1551,7 @@ GWSL_HD double inter_phase_32_0(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 1 for modeInt = 2
+// LAL: IMRPhenomXHM_Inter_Phase_32_p2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_32_1(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p2_noSpin = 0.0, p2_eqSpin = 0.0, p2_uneqSpin = 0.0;
     double p2 = 0.0;
@@ -1475,6 +1572,7 @@ GWSL_HD double inter_phase_32_1(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 2 for modeInt = 2
+// LAL: IMRPhenomXHM_Inter_Phase_32_p3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_32_2(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p3_noSpin = 0.0, p3_eqSpin = 0.0, p3_uneqSpin = 0.0;
     double p3 = 0.0;
@@ -1495,6 +1593,7 @@ GWSL_HD double inter_phase_32_2(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 3 for modeInt = 2
+// LAL: IMRPhenomXHM_Inter_Phase_32_p4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_32_3(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p4_noSpin = 0.0, p4_eqSpin = 0.0, p4_uneqSpin = 0.0;
     double p4 = 0.0;
@@ -1515,6 +1614,7 @@ GWSL_HD double inter_phase_32_3(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 4 for modeInt = 2
+// LAL: IMRPhenomXHM_Inter_Phase_32_p5, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_32_4(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, eta7 = 0.0, p5_noSpin = 0.0, p5_eqSpin = 0.0;
     double p5_uneqSpin = 0.0, p5 = 0.0;
@@ -1536,6 +1636,7 @@ GWSL_HD double inter_phase_32_4(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_inter_phase_colloc_pts: value 5 for modeInt = 2
+// LAL: IMRPhenomXHM_Inter_Phase_32_p6, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_phase_32_5(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, eta7 = 0.0, p5_noSpin = 0.0, p5_eqSpin = 0.0;
     double p5_uneqSpin = 0.0, p5 = 0.0, p6 = 0.0;
@@ -1558,6 +1659,7 @@ GWSL_HD double inter_phase_32_5(double eta, double STotR, double dchi, double de
 }
 
 // _xhm_rd_phase_32_collocpts: value 0
+// LAL: IMRPhenomXHM_RD_Phase_32_p1, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_phase_32_0(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, S5 = 0.0, p1_noSpin = 0.0, p1_eqSpin = 0.0, p1_uneqSpin = 0.0;
     double p1 = 0.0;
@@ -1578,6 +1680,7 @@ GWSL_HD double rd_phase_32_0(double eta, double STotR, double dchi, double delta
 }
 
 // _xhm_rd_phase_32_collocpts: value 1
+// LAL: IMRPhenomXHM_RD_Phase_32_p2, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_phase_32_1(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p2_noSpin = 0.0, p2_eqSpin = 0.0, p2_uneqSpin = 0.0, p2 = 0.0;
     S = STotR;
@@ -1594,6 +1697,7 @@ GWSL_HD double rd_phase_32_1(double eta, double STotR, double dchi, double delta
 }
 
 // _xhm_rd_phase_32_collocpts: value 2
+// LAL: IMRPhenomXHM_RD_Phase_32_p3, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_phase_32_2(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p3_noSpin = 0.0, p3_eqSpin = 0.0, p3_uneqSpin = 0.0, p3 = 0.0;
     S = STotR;
@@ -1610,6 +1714,7 @@ GWSL_HD double rd_phase_32_2(double eta, double STotR, double dchi, double delta
 }
 
 // _xhm_rd_phase_32_collocpts: value 3
+// LAL: IMRPhenomXHM_RD_Phase_32_p4, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_phase_32_3(double eta, double STotR, double dchi, double delta, double chi1L, double chi2L) {
     double S = 0.0, eta2 = 0.0, eta3 = 0.0, S2 = 0.0, S3 = 0.0, S4 = 0.0, p4_noSpin = 0.0, p4_eqSpin = 0.0, p4_uneqSpin = 0.0, p4 = 0.0;
     S = STotR;
@@ -1626,6 +1731,7 @@ GWSL_HD double rd_phase_32_3(double eta, double STotR, double dchi, double delta
 }
 
 // _xhm_rd_amp_fit_coeffs: value 0 for modeTag = 32
+// LAL: IMRPhenomXHM_RD_Amp_32_alambda, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_fit_32_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, alambda = 0.0;
     eta1 = eta;
@@ -1643,6 +1749,7 @@ GWSL_HD double rd_fit_32_0(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_fit_coeffs: value 1 for modeTag = 32
+// LAL: IMRPhenomXHM_RD_Amp_32_lambda, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_fit_32_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, lambda_ = 0.0;
     eta1 = eta;
@@ -1658,6 +1765,7 @@ GWSL_HD double rd_fit_32_1(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_fit_coeffs: value 2 for modeTag = 32
+// LAL: IMRPhenomXHM_RD_Amp_32_sigma, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_fit_32_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, sigma = 0.0;
     eta1 = eta;
@@ -1673,6 +1781,7 @@ GWSL_HD double rd_fit_32_2(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_rdaux_pts: value 0
+// LAL: IMRPhenomXHM_RD_Amp_32_rdaux1, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_aux_32_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, rdaux1 = 0.0;
     eta1 = eta;
@@ -1689,6 +1798,7 @@ GWSL_HD double rd_aux_32_0(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_rd_amp_rdaux_pts: value 1
+// LAL: IMRPhenomXHM_RD_Amp_32_rdaux2, LALSimIMRPhenomXHM_ringdown.c
 GWSL_HD double rd_aux_32_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, eta7 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, rdaux2 = 0.0;
     eta1 = eta;
@@ -1706,6 +1816,7 @@ GWSL_HD double rd_aux_32_1(double eta, double STotR, double dchi_half, double de
 }
 
 // _xhm_insp_amp_colloc_pts: value 0 for modeTag = 32
+// LAL: IMRPhenomXHM_Insp_Amp_32_iv1, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_32_0(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0, iv1 = 0.0;
     S = chiPN;
@@ -1724,6 +1835,7 @@ GWSL_HD double insp_amp_32_0(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 1 for modeTag = 32
+// LAL: IMRPhenomXHM_Insp_Amp_32_iv2, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_32_1(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0, iv2 = 0.0;
     S = chiPN;
@@ -1742,6 +1854,7 @@ GWSL_HD double insp_amp_32_1(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_insp_amp_colloc_pts: value 2 for modeTag = 32
+// LAL: IMRPhenomXHM_Insp_Amp_32_iv3, LALSimIMRPhenomXHM_inspiral.c
 GWSL_HD double insp_amp_32_2(double eta, double chiPN, double dchi_half, double delta) {
     double S = 0.0, eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, S1 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0, iv3 = 0.0;
     S = chiPN;
@@ -1760,6 +1873,7 @@ GWSL_HD double insp_amp_32_2(double eta, double chiPN, double dchi_half, double 
 }
 
 // _xhm_inter_amp_colloc_pts: value 0 for modeTag = 32
+// LAL: IMRPhenomXHM_Inter_Amp_32_int1, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_32_0(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, sqroot = 0.0, S1 = 0.0, int1 = 0.0;
     eta1 = eta;
@@ -1776,6 +1890,7 @@ GWSL_HD double inter_amp_32_0(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 1 for modeTag = 32
+// LAL: IMRPhenomXHM_Inter_Amp_32_int2, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_32_1(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, int2 = 0.0;
     eta1 = eta;
@@ -1792,6 +1907,7 @@ GWSL_HD double inter_amp_32_1(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 2 for modeTag = 32
+// LAL: IMRPhenomXHM_Inter_Amp_32_int3, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_32_2(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, eta5 = 0.0, eta6 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, S2 = 0.0, int3 = 0.0;
     eta1 = eta;
@@ -1809,6 +1925,7 @@ GWSL_HD double inter_amp_32_2(double eta, double STotR, double dchi_half, double
 }
 
 // _xhm_inter_amp_colloc_pts: value 3 for modeTag = 32
+// LAL: IMRPhenomXHM_Inter_Amp_32_int4, LALSimIMRPhenomXHM_intermediate.c
 GWSL_HD double inter_amp_32_3(double eta, double STotR, double dchi_half, double delta, double chiPN) {
     double eta1 = 0.0, eta2 = 0.0, eta3 = 0.0, eta4 = 0.0, chidiff1 = 0.0, chidiff2 = 0.0, S1 = 0.0, int4 = 0.0;
     eta1 = eta;

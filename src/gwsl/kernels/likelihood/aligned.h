@@ -10,7 +10,8 @@
 //   4. the marginalisation over the phase and the calibration, from the moments.
 //
 // Steps 1 to 3 write to a workspace of each set of parameters, whose layout is given by Workspace. Everything follows
-// gwsl.relbin.float32_binned_likelihood, gwsl.coordinates.linear_free_shift and gwsl.calibration.marginal.
+// gwsl.model.relbin.float32_binned_likelihood, gwsl.model.coordinates.linear_free_shift and
+// gwsl.instrument.calibration.marginal.
 #pragma once
 
 #include "likelihood/marginal.h"

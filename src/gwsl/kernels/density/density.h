@@ -99,7 +99,7 @@ GWSL_HD bool precessing_point(const Chart& c, const PrecessingTables& t, const f
 }
 
 // The physical parameters of the precessing likelihood called from JAX (gwsl.kernels.CompiledPrecessingLikelihood), in
-// the order of gwsl.rungs.PRECESSING_PARAMETERS, with t_c before the linear-free shift
+// the order of gwsl.analysis.rungs.PRECESSING_PARAMETERS, with t_c before the linear-free shift
 constexpr int N_PRECESSING_PARAMETERS = 14;
 
 // The point of the precessing likelihood at the physical parameters x, as precessing_point makes it from a point of the

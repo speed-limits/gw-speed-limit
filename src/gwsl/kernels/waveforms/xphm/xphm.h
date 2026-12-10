@@ -1,19 +1,19 @@
 // IMRPhenomXPHM with the precession angles of the multiple-scale analysis (MSA, PrecVersion 223, LAL's default), as
-// gwsl.xphm computes it with ripple: the co-precessing (2, 1), (2, 2), (3, 2), (3, 3) and (4, 4) modes of IMRPhenomXHM
-// (modes.h), twisted up with the MSA angles (msa.h, twist.h).
+// gwsl.waveforms.xphm computes it with ripple: the co-precessing (2, 1), (2, 2), (3, 2), (3, 3) and (4, 4) modes of
+// IMRPhenomXHM (modes.h), twisted up with the MSA angles (msa.h, twist.h).
 //
 // xphm_setup computes everything that depends only on the source, once; xphm_pieces then gives the five modes and
 // their twist factors at one frequency, with no state, so that a CPU loop over the frequencies and the threads of a
-// GPU, one for each frequency, call it alike. The pieces are those of gwsl.xphm.mode_pieces: h_k, the co-precessing
-// mode (-1)^l h_lm at the distance of the source, divided by 2 and zero above the cut of the twist, and t_plus_k,
-// t_cross_k, its twist factors, such that h_+ = sum_k h_k t_plus_k and h_x = sum_k h_k t_cross_k, in the order
-// (2, 1), (2, 2), (3, 2), (3, 3), (4, 4). The modes with m' = 1, 2, 2, 3, 4 are multiplied by exp(i m' phi_ref) when
-// the reference phase changes, which the likelihood can use to marginalise over it.
+// GPU, one for each frequency, call it alike. The pieces are those of gwsl.waveforms.xphm.mode_pieces: h_k, the
+// co-precessing mode (-1)^l h_lm at the distance of the source, divided by 2 and zero above the cut of the twist, and
+// t_plus_k, t_cross_k, its twist factors, such that h_+ = sum_k h_k t_plus_k and h_x = sum_k h_k t_cross_k, in the
+// order (2, 1), (2, 2), (3, 2), (3, 3), (4, 4). The modes with m' = 1, 2, 2, 3, 4 are multiplied by exp(i m' phi_ref)
+// when the reference phase changes, which the likelihood can use to marginalise over it.
 //
 // The final spin of the remnant, which sets the ringdown, is PhenomXPFinalSpinMod 3 by default (that of LAL's
 // PrecVersion 223: the spins averaged over the precession cycle), or 2 (the in-plane spins at f_ref, which LAL keeps
-// where the SpinTaylor angles of PrecVersion 320 fall back to these angles; see gwsl.xphm_st). As in ripple, the final
-// spin of option 2 is not limited to 1 here.
+// where the SpinTaylor angles of PrecVersion 320 fall back to these angles; see gwsl.waveforms.xphm_st). As in ripple,
+// the final spin of option 2 is not limited to 1 here.
 //
 // Everything is in double precision. The phase of the inspiral is thousands of radians at the lowest frequencies and
 // must be found to a small fraction of a radian, and the MSA angles come from the roots of a cubic that are close
@@ -41,7 +41,8 @@ struct XPHM {
 // LAL's total mass in seconds: the masses to SI and back
 GWSL_HD double lal_m_sec(double m1, double m2) { return ((m1 * MSUN) / MSUN + (m2 * MSUN) / MSUN) * MTSUN; }
 
-// The cut of the twist in Mf (ripple's mf_twist_cutoff, as LAL rounds it)
+// The cut of the twist in Mf (ripple's mf_twist_cutoff, as LAL rounds it): fCutDef = 0.3, or 0.33 for chi_eff > 0.99,
+// of LAL's IMRPhenomXSetWaveformVariables (LALSimIMRPhenomX_internals.c)
 GWSL_HD double twist_cut(double eta, double chi1, double chi2, double m_sec) {
     const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0));
     const double chi_eff = 0.5 * (1.0 + delta) * chi1 + 0.5 * (1.0 - delta) * chi2;

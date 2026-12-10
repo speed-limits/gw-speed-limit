@@ -1,5 +1,5 @@
 // IMRPhenomXPHM-SpinTaylor (PrecVersion 320 with PhenomXPFinalSpinMod 2, the arguments of the LVK analyses of O4), as
-// gwsl.xphm_st computes it with ripple: the co-precessing modes of IMRPhenomXHM (modes.h) twisted up with the
+// gwsl.waveforms.xphm_st computes it with ripple: the co-precessing modes of IMRPhenomXHM (modes.h) twisted up with the
 // precession angles of the SpinTaylor equations (spintaylor.h), and, where those angles cannot be found, with the MSA
 // angles of PrecVersion 223 (msa.h), as LAL falls back to them.
 //
@@ -10,10 +10,10 @@
 // caller gives it larger slots, up to MAX_CAPACITY nodes a side (a solve has some 20 to 100 nodes a side).
 //
 // The final spin is that of the in-plane spins at f_ref, limited to 1 for the SpinTaylor angles as in ripple; where the
-// MSA angles are taken it is not limited, as in gwsl.xphm with final_spin_mod=2 (see xphm.h). Everything is in double
-// precision. The solve takes some 20 steps a side at its tolerance of 1e-6 (about 40 at 1e-8), so it costs little in
-// either precision, and single precision, with a rounding of 6e-8, would leave little room below that tolerance; the
-// modes need double precision for their phase (xphm.h).
+// MSA angles are taken it is not limited, as in gwsl.waveforms.xphm with final_spin_mod=2 (see xphm.h). Everything is
+// in double precision. The solve takes some 20 steps a side at its tolerance of 1e-6 (about 40 at 1e-8), so it costs
+// little in either precision, and single precision, with a rounding of 6e-8, would leave little room below that
+// tolerance; the modes need double precision for their phase (xphm.h).
 #pragma once
 
 #include <vector>

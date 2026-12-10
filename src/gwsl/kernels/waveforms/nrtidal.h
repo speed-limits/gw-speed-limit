@@ -9,7 +9,9 @@
 namespace gwsl {
 
 // The quadrupole and octupole parameters of a star from its tidal deformability (LALSimUniversalRelations, with its
-// own fit below lambda = 1)
+// own fit below lambda = 1): LAL's XLALSimUniversalRelationQuadMonVSlambda2Tidal and
+// XLALSimUniversalRelationSpinInducedOctupoleVSSpinInducedQuadrupole in LALSimUniversalRelations.c, as ripple's
+// get_quadparam_octparam (_get_quadparam_octparam_low and _high)
 template <class R>
 GWSL_HD R universal_relation(const R* c, R x) {
     return c[0] + c[1] * x + c[2] * x * x + c[3] * x * x * x + c[4] * x * x * x * x;
@@ -65,7 +67,8 @@ GWSL_HD NRTidalT<R> nrtidal_setup(R M_c, R q, R chi_1, R chi_2, R lambda_1, R la
     w.X1 = m1_s / M_s;
     w.X2 = m2_s / M_s;
     if (AMPLITUDE) {
-        // the merger frequency (eq. 11 of 1804.02235)
+        // the merger frequency (eq. 11 of 1804.02235; LAL's XLALSimNRTunedTidesMergerFrequency in LALSimNRTunedTides.c,
+        // ripple's _get_merger_frequency)
         R k = w.kappa;
         R Q_0 = R(0.3586) * math::pow(m1_s / m2_s, R(-0.5));
         R m_omega = Q_0 * (R(1.0) + R(3.35411203e-2) * k + R(4.31460284e-5) * k * k)
@@ -75,6 +78,8 @@ GWSL_HD NRTidalT<R> nrtidal_setup(R M_c, R q, R chi_1, R chi_2, R lambda_1, R la
                         * R(2.0) * math::sqrt(pi / R(5.0));
     }
     if (PHASE) {
+        // the 3.5PN spin-squared and spin-cubed terms (LAL's XLALSimInspiralGetHOSpinTerms in LALSimNRTunedTides.c,
+        // ripple's get_spin_phase_correction)
         R x1 = w.X1, x2 = w.X2, x1s = x1 * x1, x2s = x2 * x2;
         R c1s = chi_1 * chi_1, c2s = chi_2 * chi_2, dq_1 = quad_1 - R(1.0), dq_2 = quad_2 - R(1.0);
         R do_1 = oct_1 - R(1.0), do_2 = oct_2 - R(1.0);
@@ -89,6 +94,8 @@ GWSL_HD NRTidalT<R> nrtidal_setup(R M_c, R q, R chi_1, R chi_2, R lambda_1, R la
     return w;
 }
 
+// The taper from the merger frequency to 1.2 times it (LAL's PlanckTaper, applied as 1 - PlanckTaper in
+// XLALSimNRTunedTidesFDTidalPhaseFrequencySeries, LALSimNRTunedTides.c; ripple's get_planck_taper)
 template <class R>
 GWSL_HD R planck_taper(R f, R f_start) {
     R f_end = R(1.2) * f_start;
@@ -103,12 +110,14 @@ GWSL_HD void nrtidal_amplitude_phase(const NRTidalT<R>& w, R f, R* amplitude, R*
     phenomd_amplitude_phase(w.bbh, f, &a_bbh, &phase_bbh);
     R x = math::pow(R(PI_DOUBLE) * w.bbh.M_s * f, R(2.0) / R(3.0));
     R x_32 = math::pow(x, R(1.5)), x_52 = math::pow(x, R(2.5));
-    // the tidal amplitude (eq. 24 of 1905.06011)
+    // the tidal amplitude (eq. 24 of 1905.06011; LAL's SimNRTunedTidesFDTidalAmplitude in LALSimNRTunedTides.c,
+    // ripple's get_tidal_amplitude)
     R poly = (R(1.0) + R(4.157407407407407) * x + R(2519.111111111111) * math::pow(x, R(2.89)))
              / (R(1.0) + R(13477.8073677) * math::pow(x, R(4.0)));
     R a_tidal = R(-9.0) * w.kappa * math::pow(x, R(13.0) / R(4.0)) * poly * w.amplitude_0;
     *amplitude = planck_taper(f, w.f_merger) * (a_bbh + a_tidal);
-    // the tidal phase (eq. 17)
+    // the tidal phase (eq. 17; LAL's SimNRTunedTidesFDTidalPhase_v2 with the coefficients of
+    // XLALSimNRTunedTidesSetFDTidalPhase_v2_Coeffs in LALSimNRTunedTides.c, ripple's get_tidal_phase)
     R num = R(1.0) - R(12.615214237993088) * x + R(19.0537346970349) * x_32 - R(21.166863146081035) * x * x
             + R(90.55082156324926) * x_52 - R(60.25357801943598) * x * x * x;
     R den = R(1.0) - R(15.111207827736678) * x + R(22.195327350624694) * x_32 + R(8.064109635305156) * x * x;
@@ -121,7 +130,9 @@ GWSL_HD void nrtidal_amplitude_phase(const NRTidalT<R>& w, R f, R* amplitude, R*
 namespace gwsl {
 
 // The tidal terms of the fast forms on top of IMRPhenomD's amplitude and phase (a_bbh, phase_bbh): x = (pi M f)^(2/3)
-// = v^2 from the powers; the phase from the phase part of the set-up (w), the amplitude from the amplitude part (wa)
+// = v^2 from the powers; the phase from the phase part of the set-up (w), the amplitude from the amplitude part (wa).
+// The constants are those of nrtidal_amplitude_phase (LAL's SimNRTunedTidesFDTidalAmplitude and
+// SimNRTunedTidesFDTidalPhase_v2).
 GWSL_HD void nrtidal_terms(const NRTidal& w, const NRTidal& wa, const MassPowers& m, float f, float log_f, float f13,
                            float a_bbh, float phase_bbh, float* amplitude, float* phase) {
     const float v = m.pi_m13 * f13, log_v = (m.log_pi_m + log_f) / 3.0f;

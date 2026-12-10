@@ -1,6 +1,6 @@
 // The density of the samplers, ln(L pi V), at a point of the unit cube: the map from the cube to the sampling
-// coordinates and to the physical parameters, and the prior with the Jacobian of that map, as gwsl.coordinates
-// (SamplingCoordinates) and gwsl.prior (Prior, TidalPrior, PrecessingPrior) compute them.
+// coordinates and to the physical parameters, and the prior with the Jacobian of that map, as gwsl.model.coordinates
+// (SamplingCoordinates) and gwsl.model.prior (Prior, TidalPrior, PrecessingPrior) compute them.
 //
 // The coordinates of the cube are, in order,
 //   aligned spins, sampled sky:  M_c, ln q, chi_eff, cumchidiff, d_hat, iota, zenith, azimuth, psi, tau
@@ -25,7 +25,7 @@ constexpr double PI_D = 3.14159265358979323846;
 
 struct Chart {
     int tidal;       // 1: tidal prior with a fixed sky
-    int precessing;  // 1: the prior of a precessing waveform (gwsl.prior.PrecessingPrior)
+    int precessing;  // 1: the prior of a precessing waveform (gwsl.model.prior.PrecessingPrior)
     int n_dimensions;
     float lo[MAX_DIMENSIONS], width[MAX_DIMENSIONS];
     float log_volume;                   // of the box
@@ -245,7 +245,7 @@ constexpr int CHART_SIZE = 3 + 2 * MAX_DIMENSIONS + 13 + 9 + 3 + 3 + MAX_DETECTO
 
 namespace gwsl {
 
-// The image of a cube point across the plane of a mirror move (a row of gwsl.coordinates.mirror_planes: the unit
+// The image of a cube point across the plane of a mirror move (a row of gwsl.model.coordinates.mirror_planes: the unit
 // normal, and the shift of the polarisation angle or -1 to draw it from w): the image of the sky direction and of the
 // polarisation, and the inclination reflected about pi / 2 (with precession, theta_jn reflected and phi_jl turned by
 // pi), as SamplingCoordinates.mirror (sampled sky only). Returns the log of the Jacobian of the map in the cube, which
@@ -387,7 +387,8 @@ GWSL_HD bool precessing_time_inside(const Chart& c, const PrecessingChartPoint& 
 }
 
 // The inclination and the spins in LAL's frame at f_ref (L along z, the line of sight in the x-z plane), from the
-// spin angles at f_ref, as gwsl.prior.lal_frame_spins: |L| to second post-Newtonian order, and a reference phase of 0
+// spin angles at f_ref, as gwsl.model.prior.lal_frame_spins: |L| to second post-Newtonian order, and a reference phase
+// of 0
 GWSL_HD void lal_frame_spins(const PrecessingChartPoint& x, double f_ref, double m_1, double m_2, double* iota,
                              double* chi_1, double* chi_2) {
     struct V {

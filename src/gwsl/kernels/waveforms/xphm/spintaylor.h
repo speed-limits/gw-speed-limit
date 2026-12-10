@@ -3,8 +3,8 @@
 // reference frequency, and the angles alpha, cos(beta) and epsilon at any frequency from that solution.
 //
 // The physics follows LAL (XLALSimIMRPhenomX_InterpolateAlphaBeta_SpinTaylor and XLALSimInspiralSpinTaylorT4) as
-// ripple ports it (gwsl.ripple_st, IMRPhenomX/SpinTaylor_angles.py, SpinTaylor_PN.py); the way the equations are solved
-// is ours:
+// ripple ports it (gwsl.waveforms.ripple_st, IMRPhenomX/SpinTaylor_angles.py, SpinTaylor_PN.py); the way the equations
+// are solved is ours:
 //
 //   - The independent variable is u = omega^(-1/3) = 1 / v, omega = pi M f, rather than the time: every PN series is
 //     then a polynomial in u, and a precession phase is almost linear in u^3. The state is l = L / |L| (3), the spins
@@ -121,7 +121,11 @@ enum {
 };
 }  // namespace t4
 
-// The coefficients for the masses m1, m2 (only their ratio matters)
+// The coefficients for the masses m1, m2 (only their ratio matters): those that LAL's
+// XLALSimSpinTaylorEnergySpinDerivativeSetup (LALSimInspiralSpinTaylor.c, called by XLALSimInspiralSpinTaylorT4Setup)
+// takes from LALSimInspiralPNCoefficients.c, for phaseO 7 and spinO 6 without tides: XLALSimInspiralTaylorT4wdot_*
+// (W*), XLALSimInspiralPNEnergy_* (E*), XLALSimInspiralSpinDot_* (S*D*) and XLALSimInspiralL_2PN (L_1PN); ripple's
+// spintaylor_t4_coeffs
 GWSL_HD void t4_coefficients(double m1, double m2, double* c) {
     using namespace t4;
     constexpr double euler = 0.577215664901532860606512090082402431;
@@ -156,7 +160,7 @@ GWSL_HD void t4_coefficients(double m1, double m2, double* c) {
         c[S1D4_QM + j] = 1.5 * (1.0 - i);
         c[S1D5 + j] = 9.0 / 8.0 - m / 2.0 + 7.0 * m2s / 12.0 - 7.0 * m2s * m / 6.0 - m2s * m2s / 24.0;
         // the averages of the 3PN spin terms: sd6S2 + (sd6S2n + sd6S2v) / 2, -(sd6S2n + sd6S2v) / 2,
-        // -(sd6S1n + sd6S1v) / 2
+        // -(sd6S1n + sd6S1v) / 2 (LAL's XLALSimInspiralSpinDot_6PNS2CoeffAvg, _6PNS2OCoeffAvg and _6PNS1OCoeffAvg)
         const double s2 = -1.5 - m, s2n = 1.5 + 2.0 * m + m2s, s2v = 1.5 + m;
         const double s1n = 3.5 - 3.0 * i - 0.5 * m2s, s1v = 3.0 - 1.5 * m - 1.5 * i;
         const double qn = 3.0 * (0.5 * i + 1.0 - m - 0.5 * m2s), qv = 3.0 * (i - 1.0);
@@ -437,7 +441,9 @@ GWSL_HD void spintaylor_row(double m1, double m2, const double* chi1, const doub
     const double f_start = angles_start(eta, chi1[2], chi2[2], m_sec, f_min, delta_f);
     row->x_ref = 1.0 / (PI * m_sec * f_ref);
     row->x_start = 1.0 / (PI * m_sec * f_start);
-    // the step of LAL's grid of gamma, from the bound of the chirp time at f_ref (XLALSimInspiralChirpTimeBound)
+    // the step of LAL's grid of gamma, from the bound of the chirp time at f_ref (XLALSimInspiralChirpTimeBound in
+    // LALSimInspiral.c, called by get_deltaF_from_wfstruct in LALSimIMRPhenomX_precession.c; ripple's
+    // chirp_time_bound)
     {
         const double chi = fabs(fabs(chi1[2]) > fabs(chi2[2]) ? chi1[2] : chi2[2]);
         const double ms = total * MSUN * G_SI / (C_SI * C_SI * C_SI);

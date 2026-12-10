@@ -3,8 +3,8 @@
 //
 // The spins are given in LAL's frame at f_ref, in which the orbital angular momentum L is along z and the line of sight
 // is in the x-z plane. J is L, at the order of the precession version, plus the spins. We follow ripple's
-// compute_thetaJN_kappa_and_zeta (gwsl.ripple_st, IMRPhenomX/LALSimIMRPhenomX_precession.py) for PrecVersion 223 and
-// j_frame of SpinTaylor_angles.py for PrecVersion 320: the two differ only in the spin-orbit terms of L.
+// compute_thetaJN_kappa_and_zeta (gwsl.waveforms.ripple_st, IMRPhenomX/LALSimIMRPhenomX_precession.py) for PrecVersion
+// 223 and j_frame of SpinTaylor_angles.py for PrecVersion 320: the two differ only in the spin-orbit terms of L.
 #pragma once
 
 #include "waveforms/xphm/common.h"
@@ -33,6 +33,8 @@ struct JFrame {
 
 // The orbital angular momentum at f_ref is the 3PN series of PrecVersion 223 (msa = true) or of the SpinTaylor angles
 // of PrecVersion 320 (msa = false). m1 >= m2 [solar masses]; chi1, chi2: the spins in the L frame at f_ref.
+// L2 .. L6 are those of LAL's IMRPhenomXGetAndSetPrecessionVariables (LALSimIMRPhenomX_precession.c), the 223 and
+// SpinTaylor branches; ripple's flag_222_223_twoPN_non_spinning_orbitan_angular_momentum and spintaylor_L_coeffs.
 GWSL_HD JFrame j_frame(double m1, double m2, const double* chi1, const double* chi2, double phi_ref, double inclination,
                        double f_ref, bool msa) {
     const Vec3 c1 = {chi1[0], chi1[1], chi1[2]}, c2 = {chi2[0], chi2[1], chi2[2]};
@@ -73,6 +75,8 @@ GWSL_HD JFrame j_frame(double m1, double m2, const double* chi1, const double* c
 }
 
 // The harmonics -2Y_lm(theta, 0): y[0..4] for l = 2, y[5..11] for l = 3, y[12..20] for l = 4, each for m = -l..l
+// (LAL's XLALSpinWeightedSphericalHarmonic in lal/lib/utilities/SphericalHarmonics.c; ripple's compute_sminus2_l2,
+// compute_sminus2_l3 and compute_sminus2_l4)
 constexpr int N_HARMONICS = 21;
 constexpr int Y2 = 0, Y3 = 5, Y4 = 12;
 

@@ -104,7 +104,7 @@ inline void precessing_bins_cpu(const PrecessingTables& t, const PrecessingCpuTa
     }
     float* __restrict h = s.harmonics.data();
     std::fill(h, h + (size_t)N_HARMONICS * B, 0.0f);
-    // z_k = u0 A0 + u1 A1 (gwsl.relbin: no conjugate)
+    // z_k = u0 A0 + u1 A1 (gwsl.model.relbin: no conjugate)
     for (int k = 0; k < 5; k++) {
         const size_t o = ((size_t)d * 5 + k) * B;
         const float* __restrict u0r = uq + (size_t)(4 * k) * B, * __restrict u0i = u0r + B, * __restrict u1r = u0i + B, * __restrict u1i = u1r + B;
@@ -218,7 +218,7 @@ inline void precessing_sums_cpu(const PrecessingTables& t, const PrecessingCpuSc
 }
 
 // --------------------------------------------------------------------------------------------- step 4: the phases
-// The calibration term of detector d (gwsl.calibration.phase_terms) at eight phases, one per lane.
+// The calibration term of detector d (gwsl.instrument.calibration.phase_terms) at eight phases, one per lane.
 // cm[m], sm[m]: cos and sin of m phi (m = 1..4) in each lane.
 // The matrices are packed as lower triangles. A lane is 0 where the expansion is not valid.
 // The log-determinant is the log of the product of the pivots.

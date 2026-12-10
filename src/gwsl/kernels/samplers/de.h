@@ -1,10 +1,10 @@
-// The nested sampler with differential-evolution moves of gwsl.de, as a loop on the device: the moves (with the
-// random streams of core/random.h), shared by the CPU (cpu.cc) and the GPU.
+// The nested sampler with differential-evolution moves of gwsl.sampling.de, as a loop on the device: the moves (with
+// the random streams of core/random.h), shared by the CPU (cpu.cc) and the GPU.
 //
 // Each walker of an iteration has its own counter-based random stream, keyed by the seed, the iteration and the
-// walker, so a run does not depend on how the walkers are spread over threads. A move is gwsl.de's: a step along
-// the difference of two donors (the other half of the pairs of survivors), scaled by gamma_0 2^U(-3, 1), or by one
-// with probability 0.1, along each coordinate with probability 0.9 and at least one, plus a jitter of 1e-4 standard
+// walker, so a run does not depend on how the walkers are spread over threads. A move is gwsl.sampling.de's: a step
+// along the difference of two donors (the other half of the pairs of survivors), scaled by gamma_0 2^U(-3, 1), or by
+// one with probability 0.1, along each coordinate with probability 0.9 and at least one, plus a jitter of 1e-4 standard
 // normal; it is kept if it stays in the cube and above the likelihood constraint. A move that leaves the cube is not
 // evaluated.
 #pragma once

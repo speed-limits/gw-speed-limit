@@ -3,7 +3,7 @@
 //
 // msa_setup makes the constants of a source (IMRPhenomX_Initialize_MSA_System with expansion order 5, and the offsets
 // of the angles at f_ref), and msa_angles evaluates the angles (IMRPhenomX_Return_phi_zeta_costhetaL_MSA), as in
-// ripple's compute_msa_precession_setup and compute_evolved_spin_given_setup (gwsl.ripple_st, IMRPhenomX/
+// ripple's compute_msa_precession_setup and compute_evolved_spin_given_setup (gwsl.waveforms.ripple_st, IMRPhenomX/
 // initialize_MSA_system.py and LALSimIMRPhenomX_precession.py). We rewrite some of ripple's steps in forms that give
 // the same values with fewer transcendental functions or less loss of precision:
 //   - the roots of the cubic of the spin magnitude come from one sine and cosine, and the pair of roots that collide
@@ -82,7 +82,8 @@ GWSL_HD void msa_hoist(Msa* r) {
     r->d1 = omq * (S2 - q * S1);
     r->d2 = delta * delta * (dS * dS) * r->inv_eta;
     r->d3 = 2.0 * delta * Seff * dS;
-    // phi_z (IMRPhenomX_Return_phiz_MSA): each term collected by its powers of v
+    // phi_z (IMRPhenomX_Return_phiz_MSA): each term collected by its powers of v (LAL's IMRPhenomX_Return_phiz_MSA in
+    // LALSimIMRPhenomX_precession.c, as ripple's of the same name)
     const double inveta = r->inv_eta, eta2 = r->eta2, eta4 = r->eta4, c1 = r->c1;
     const double SAv = r->s_av, SAv2 = r->s_av2, invSAv = r->inv_s_av, invSAv2 = r->inv_s_av2;
     const double c12 = c1 * c1, inveta2 = inveta * inveta, inveta3 = inveta2 * inveta, inveta4 = inveta2 * inveta2;
@@ -375,7 +376,9 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
     r->s0_norm = sqrt(S0n2);
     r->s1_norm2 = S1n2;
     r->s2_norm2 = S2n2;
-    // the 3PN orbital angular momentum (LALSimInspiralFDPrecAngles_internals.c)
+    // the 3PN orbital angular momentum (LALSimInspiralFDPrecAngles_internals.c): L_csts_nonspin and L_csts_spinorbit
+    // of LAL's IMRPhenomX_Initialize_MSA_System (LALSimIMRPhenomX_precession.c) and InitializeSystem
+    // (LALSimInspiralFDPrecAngles_internals.c); ripple's compute_constants_L
     r->l_coef[0] = 1.5 + eta * (1.0 / 6.0);
     r->l_coef[1] = beta(-14.0 / 6.0, -1.5);
     r->l_coef[2] = 27.0 / 8.0 + eta * (-19.0 / 8.0) + eta * eta * (1.0 / 24.0);
@@ -403,7 +406,9 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
         averages->s2l = omq2 == 0.0 ? 0.0 : -q * (c1 * (1.0 + q) - eta * Seff) / (eta * omq2);
     }
 
-    // d omega / d t as an inverse polynomial: g0 .. g4 (appendix A of arXiv:1703.03967)
+    // d omega / d t as an inverse polynomial: g0 .. g4 (appendix A of arXiv:1703.03967), from domegadt_constants_NS,
+    // _SO and _SS of LAL's IMRPhenomX_Initialize_MSA_System (LALSimIMRPhenomX_precession.c); ripple's
+    // IMRPhenomX_Initialize_MSA_System
     double g0, g2, g3, g4;
     {
         const double a0 = eta * (96.0 / 5.0);
@@ -420,7 +425,8 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
         g3 = -(a3 / a02);
         g4 = -(a4 * a0 - a2 * a2) / a03;
     }
-    // psi1 and psi2 (appendix C); at equal masses delta psi1 has the limit 0
+    // psi1 and psi2 (appendix C); at equal masses delta psi1 has the limit 0 (LAL's IMRPhenomX_Initialize_MSA_System;
+    // ripple's IMRPhenomX_Initialize_MSA_System)
     const double delta2 = delta * delta, Seff2 = Seff * Seff;
     const double psi1 = delta2 > 0.0 ? 3.0 * (2.0 * eta2 * Seff - c1) / (eta * delta2) : 0.0;
     double psi2;
@@ -442,7 +448,8 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
     r->psi1 = psi1;
     r->psi2 = psi2;
 
-    // the coefficients of Omega_z and Omega_zeta (appendix D), expansion order 5: the last of each is zero
+    // the coefficients of Omega_z and Omega_zeta (appendix D), expansion order 5: the last of each is zero (aw .. gw of
+    // LAL's IMRPhenomX_Initialize_MSA_System, LALSimIMRPhenomX_precession.c; ripple's IMRPhenomX_Initialize_MSA_System)
     {
         const double Rm = Spl2 - Smi2, Rm2 = Rm * Rm, cp = Spl2 * eta2 - c12, cm = Smi2 * eta2 - c12;
         const double root = sqrt(fabs(cp * cm));

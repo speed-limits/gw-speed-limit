@@ -36,52 +36,71 @@ GWSL_HD void sin_cos(float x, float* s, float* c) {
 
 // ripple's PhenomD_coeff_table: the 19 phenomenological coefficients, each a polynomial in eta and chi_PN - 1
 GWSL_TABLE float COEFFICIENTS[19][11] = {
+    // rho1_fun (LALSimIMRPhenomD_internals.c)
     {3931.89794921875f, -17395.7578125f, 3132.37548828125f, 343965.875f, -1216256.625f, -70698.0078125f, 1383907.125f,
      -3966276.25f, -60017.5234375f, 803515.125f, -2091710.375f},
+    // rho2_fun (LALSimIMRPhenomD_internals.c)
     {-40105.4765625f, 112253.015625f, 23561.6953125f, -3476180.75f, 11375937.0f, 754313.125f, -13084760.0f, 36444584.0f,
      596226.625f, -7427790.0f, 18928978.0f},
+    // rho3_fun (LALSimIMRPhenomD_internals.c)
     {83208.3515625f, -191237.71875f, -210916.25f, 8717975.0f, -26914942.0f, -1988980.625f, 30888030.0f, -83908704.0f,
      -1453503.25f, 17063528.0f, -42748660.0f},
+    // AmpIntColFitCoeff (LALSimIMRPhenomD_internals.c)
     {0.8149838447570801f, 2.5747554302215576f, 1.1610198020935059f, -2.3627772331237793f, 6.77103853225708f,
      0.7570782899856567f, -2.725689649581909f, 7.114037990570068f, 0.1766934096813202f, -0.797869086265564f,
      2.116239070892334f},
+    // gamma1_fun (LALSimIMRPhenomD_internals.c)
     {0.006927402690052986f, 0.030204743146896362f, 0.006308024283498526f, -0.12074130773544312f, 0.26271599531173706f,
      0.0034151773434132338f, -0.10779338330030441f, 0.27098965644836426f, 0.0007374185952357948f,
      -0.027496211230754852f, 0.0733150765299797f},
+    // gamma2_fun (LALSimIMRPhenomD_internals.c)
     {1.010344386100769f, 0.0008993122028186917f, 0.2839491069316864f, -4.049753189086914f, 13.207828521728516f,
      0.10396278649568558f, -7.025059223175049f, 24.784893035888672f, 0.030932024121284485f, -2.6924023628234863f,
      9.609374046325684f},
+    // gamma3_fun (LALSimIMRPhenomD_internals.c)
     {1.3081616163253784f, -0.0055377297103405f, -0.0678291767835617f, -0.668983519077301f, 3.4031479358673096f,
      -0.05296577513217926f, -0.9923793077468872f, 4.820681095123291f, -0.0061341398395597935f, -0.3842925429344177f,
      1.7561753988265991f},
+    // sigma1Fit (LALSimIMRPhenomD_internals.c)
     {2096.552001953125f, 1463.749267578125f, 1312.54931640625f, 18307.330078125f, -43534.14453125f, -833.2889404296875f,
      32047.3203125f, -108609.453125f, 452.2513732910156f, 8353.439453125f, -44531.32421875f},
+    // sigma2Fit (LALSimIMRPhenomD_internals.c)
     {-10114.056640625f, -44631.01171875f, -6541.30859375f, -266959.21875f, 686328.3125f, 3405.63720703125f,
      -437507.71875f, 1631817.125f, -7462.6484375f, -114585.25f, 674402.5f},
+    // sigma3Fit (LALSimIMRPhenomD_internals.c)
     {22933.658203125f, 230960.015625f, 14961.083984375f, 1194018.125f, -3104224.0f, -3038.16650390625f, 1872032.25f,
      -7309145.0f, 42738.23046875f, 467502.03125f, -3064853.5f},
+    // sigma4Fit (LALSimIMRPhenomD_internals.c)
     {-14621.71484375f, -377812.84375f, -9608.6826171875f, -1710892.5f, 4332924.5f, -22366.68359375f, -2501971.75f,
      10274496.0f, -85360.3046875f, -570025.375f, 4396844.5f},
+    // beta1Fit (LALSimIMRPhenomD_internals.c)
     {97.89747619628906f, -42.65972900390625f, 153.4842071533203f, -1417.0621337890625f, 2752.861328125f,
      138.7406463623047f, -1433.658447265625f, 2857.741943359375f, 41.025108337402344f, -423.68072509765625f,
      850.3594360351562f},
+    // beta2Fit (LALSimIMRPhenomD_internals.c)
     {-3.2827019691467285f, -9.051384925842285f, -12.415450096130371f, 55.47164535522461f, -106.05110168457031f,
      -11.953044891357422f, 76.80704498291016f, -155.33172607421875f, -3.412926197052002f, 25.572378158569336f,
      -54.40803527832031f},
+    // beta3Fit (LALSimIMRPhenomD_internals.c)
     {-2.515643063816242e-05f, 1.9750257706618868e-05f, -1.8370670659351163e-05f, 2.1886316972086206e-05f,
      8.250240352936089e-05f, 7.157371328503359e-06f, -5.5780001275707036e-05f, 0.00019142082601319999f,
      5.447166131489212e-06f, -3.2206102332565933e-05f, 7.974016625666991e-05f},
+    // alpha1Fit (LALSimIMRPhenomD_internals.c)
     {43.315147399902344f, 638.6332397460938f, -32.857688903808594f, 2415.893798828125f, -5766.875f,
      -61.854591369628906f, 2953.9677734375f, -8986.291015625f, -21.571435928344727f, 981.2158203125f, -3239.56640625f},
+    // alpha2Fit (LALSimIMRPhenomD_internals.c)
     {-0.07020209729671478f, -0.16269798576831818f, -0.18725146353244781f, 1.1383136510849f, -2.8334195613861084f,
      -0.17137955129146576f, 1.719754934310913f, -4.539717197418213f, -0.0499834381043911f, 0.6062071919441223f,
      -1.6827696561813354f},
+    // alpha3Fit (LALSimIMRPhenomD_internals.c)
     {9.598807334899902f, -397.05438232421875f, 16.202125549316406f, -1574.8287353515625f, 3600.341064453125f,
      27.092430114746094f, -1786.4822998046875f, 5152.91943359375f, 11.17570972442627f, -577.7999267578125f,
      1808.730712890625f},
+    // alpha4Fit (LALSimIMRPhenomD_internals.c)
     {-0.0298948734998703f, 1.4022105932235718f, -0.07356049120426178f, 0.8337006568908691f, 0.22400082647800446f,
      -0.055202871561050415f, 0.5667186379432678f, 0.718693196773529f, -0.015507437288761139f, 0.15750323235988617f,
      0.21076816320419312f},
+    // alpha5Fit (LALSimIMRPhenomD_internals.c)
     {0.9974408149719238f, -0.007884449325501919f, -0.059046901762485504f, 1.3958712816238403f, -4.516631603240967f,
      -0.055853430181741714f, 1.7516579627990723f, -5.990209102630615f, -0.017945336177945137f, 0.5965097546577454f,
      -2.0608880519866943f},
@@ -101,7 +120,8 @@ struct Coefficients<double> {
 };
 
 // The quasi-normal-mode frequencies of the remnant, as tables on a uniform grid of the final spin (ripple's
-// QNMData_fRD and QNMData_fdamp), linearly interpolated.
+// QNMData_fRD and QNMData_fdamp), linearly interpolated. ripple makes them with a cubic spline through LAL's QNMData_a,
+// QNMData_fring and QNMData_fdamp (LALSimIMRPhenomD.h).
 struct QNMTables {
     const float* f_ringdown;
     const float* f_damping;
@@ -307,7 +327,9 @@ GWSL_HD PhenomDT<R> phenomd_setup(R M_c, R q, R chi_1, R chi_2, R f_ref, R df, c
                  + x * x * x * (t[8] + t[9] * eta + t[10] * eta2);
     }
 
-    // the TaylorF2 phase
+    // the TaylorF2 phase (ripple's get_inspiral_phase; LAL's init_phi_ins_prefactors in LALSimIMRPhenomD_internals.c,
+    // from XLALSimInspiralTaylorF2AlignedPhasing in LALSimInspiralTaylorF2.c, whose terms are those of
+    // XLALSimInspiralPNPhasing_F2 in LALSimInspiralPNCoefficients.c)
     R m1M = m1_s / M_s, m2M = m2_s / M_s;
     if (PHASE) {
         // the quadrupole-monopole terms (TaylorF2's 4PNQM2SO + 4PNQM2S at 2PN and 6PNQM2S at 3PN)
@@ -357,7 +379,7 @@ GWSL_HD PhenomDT<R> phenomd_setup(R M_c, R q, R chi_1, R chi_2, R f_ref, R df, c
                   * chi_2;
     }
 
-    // the inspiral amplitude
+    // the inspiral amplitude (ripple's get_inspiral_Amp; LAL's init_amp_ins_prefactors in LALSimIMRPhenomD_internals.c)
     R sp1 = R(1.0) + seta, c12 = chi_1 * chi_1, c22 = chi_2 * chi_2;
     if (AMPLITUDE) {
         R* A = w.A;
@@ -395,7 +417,9 @@ GWSL_HD PhenomDT<R> phenomd_setup(R M_c, R q, R chi_1, R chi_2, R f_ref, R df, c
                / R(6.0085960704e10);
     }
 
-    // the remnant: final spin, radiated energy and the quasi-normal modes
+    // the remnant: final spin, radiated energy and the quasi-normal modes (ripple's FinalSpin0815_s and
+    // EradRational0815_s; LAL's FinalSpin0815_s in LALSimIMRPhenomD_internals.c and EradRational0815_s in
+    // LALSimIMRPhenomInternalUtils.c)
     R S = (chi_1 * m1_s * m1_s + chi_2 * m2_s * m2_s) / (M_s * M_s), S2 = S * S, S3 = S2 * S;
     R a_f = eta
             * (R(3.4641016151377544) - R(4.399247300629289) * eta + R(9.397292189321194) * eta2
@@ -415,7 +439,9 @@ GWSL_HD PhenomDT<R> phenomd_setup(R M_c, R q, R chi_1, R chi_2, R f_ref, R df, c
     w.f_ringdown = qnm_interp(qnm.f_ringdown, qnm.n, a_f) / (R(1.0) - e_rad) / M_s;
     w.f_damping = qnm_interp(qnm.f_damping, qnm.n, a_f) / (R(1.0) - e_rad) / M_s;
 
-    // the transition frequencies
+    // the transition frequencies (ripple's get_transition_frequencies; LAL's PHI_fJoin_INS = 0.018 and AMP_fJoin_INS =
+    // 0.014 in LALSimIMRPhenomD.h, fMRDJoin = fRD / 2 in ComputeIMRPhenDPhaseConnectionCoefficients and fmaxCalc in
+    // LALSimIMRPhenomD_internals.c)
     R M_total = (m_1 + m_2) * R(4.925490947641267e-6);
     w.f1 = R(0.018) / M_total;
     w.f2 = R(0.5) * w.f_ringdown;

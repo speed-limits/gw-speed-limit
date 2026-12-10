@@ -1,10 +1,10 @@
 // The set-up of the co-precessing modes of IMRPhenomXPHM (modes.h): from the parameters of a source to the coefficients
 // of each mode in each of its regions of frequency, in double precision.
 //
-// We follow IMRPhenomXAS and IMRPhenomXHM of ripple (gwsl.ripple_st, IMRPhenomXAS.py, IMRPhenomXHM.py), with the final
-// spin of the remnant that the caller gives (it depends on the precession version, see xphm.h). The fit values of
-// fits.h go to one record (fit_record); the set-up then solves the conditions that join them: linear systems of 4 to 8
-// unknowns, and the continuity of each phase and amplitude and of their slopes between the regions.
+// We follow IMRPhenomXAS and IMRPhenomXHM of ripple (gwsl.waveforms.ripple_st, IMRPhenomXAS.py, IMRPhenomXHM.py), with
+// the final spin of the remnant that the caller gives (it depends on the precession version, see xphm.h). The fit
+// values of fits.h go to one record (fit_record); the set-up then solves the conditions that join them: linear systems
+// of 4 to 8 unknowns, and the continuity of each phase and amplitude and of their slopes between the regions.
 //
 // Where ripple takes a derivative with jax.grad, we write it out. Three things differ from ripple, none by more than
 // the rounding of the last digits:
@@ -25,7 +25,8 @@ namespace xphm {
 constexpr double ETA_EMR = 0.05;  // etaEMR of IMRPhenomXHM: below it, a mode takes its extreme-mass-ratio branch
 
 // ------------------------------------------------------------------------------------------------------ the remnant
-// The final spin of aligned spins (XLALSimIMRPhenomXFinalSpin2017, m1 >= m2)
+// The final spin of aligned spins (XLALSimIMRPhenomXFinalSpin2017, m1 >= m2): LAL's XLALSimIMRPhenomXFinalSpin2017 in
+// LALSimIMRPhenomXUtilities.c, as ripple's final_spin_2017
 GWSL_HD double final_spin_aligned(double eta, double chi1, double chi2) {
     const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0)), m1 = 0.5 * (1.0 + delta), m2 = 0.5 * (1.0 - delta);
     const double m1s = m1 * m1, m2s = m2 * m2, eta2 = eta * eta, eta3 = eta2 * eta;
@@ -42,7 +43,8 @@ GWSL_HD double final_spin_aligned(double eta, double chi1, double chi2) {
               + 2.3170397514509933 * dchi * delta * (1.0 - 3.2624649875884852 * eta) * eta3 * s);
 }
 
-// The radiated energy of aligned spins: the final mass is 1 minus this
+// The radiated energy of aligned spins: the final mass is 1 minus this (LAL's XLALSimIMRPhenomXErad2017 in
+// LALSimIMRPhenomXUtilities.c, as ripple's Erad in get_cutoff_fMs)
 GWSL_HD double radiated_energy(double eta, double chi1, double chi2) {
     const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0)), m1 = 0.5 * (1.0 + delta), m2 = 0.5 * (1.0 - delta);
     const double eta2 = eta * eta, eta3 = eta2 * eta, eta4 = eta3 * eta;
@@ -60,7 +62,9 @@ GWSL_HD double radiated_energy(double eta, double chi1, double chi2) {
 }
 
 // The ringdown and damping frequencies of the (2, 2) mode, and the damping frequency of the (2, 1) mode, for the final
-// spin a, in units of the final mass
+// spin a, in units of the final mass: LAL's evaluate_QNMfit_fring22 and evaluate_QNMfit_fdamp22
+// (LALSimIMRPhenomX_qnm.c) and evaluate_QNMfit_fdamp21 (LALSimIMRPhenomXHM_qnm.c), as ripple's functions of the same
+// names
 GWSL_HD double qnm_ring22(double a) {
     const double a2 = a * a, a3 = a2 * a, a4 = a3 * a, a5 = a4 * a, a6 = a5 * a, a7 = a6 * a;
     return (0.05947169566573468 - 0.14989771215394762 * a + 0.09535606290986028 * a2 + 0.02260924869042963 * a3
@@ -85,7 +89,8 @@ GWSL_HD double qnm_damp21(double a) {
               - 18.975287709794745 * a4);
 }
 
-// The frequency of the minimum energy circular orbit of IMRPhenomX, in Mf
+// The frequency of the minimum energy circular orbit of IMRPhenomX, in Mf (LAL's XLALSimIMRPhenomXfMECO in
+// LALSimIMRPhenomXUtilities.c, as ripple's fMECO in get_cutoff_fMs)
 GWSL_HD double meco_frequency(double eta, double chi1, double chi2) {
     const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0)), m1 = 0.5 * (1.0 + delta), m2 = 0.5 * (1.0 - delta);
     const double eta2 = eta * eta, eta3 = eta2 * eta, eta4 = eta3 * eta, dchi = chi1 - chi2;
@@ -263,7 +268,9 @@ GWSL_HD void xas_phase_setup(const Wf22& w, const double* F, XasPhase* p) {
     p->f_damp = fd;
     p->alpha0 = p->alpha1 = p->beta0 = p->beta1 = 0.0;
     for (int k = 0; k < 10; ++k) p->tf2[k] = F[fits::TF2 + k];
-    // the inspiral: the pseudo-PN coefficients from 4 collocation points
+    // the inspiral: the pseudo-PN coefficients from 4 collocation points between fPhaseInsMin = 0.0026 and
+    // fPhaseInsMax = 1.020 fMECO (LAL's IMRPhenomXGetPhaseCoefficients in LALSimIMRPhenomX_internals.c; ripple's
+    // get_inspiral_phase)
     {
         const double lo = 0.0026, width = 1.020 * w.f_meco - lo;
         constexpr double g[4] = {0.0, 1.0 / 4.0, 3.0 / 4.0, 1.0};
@@ -291,7 +298,9 @@ GWSL_HD void xas_phase_setup(const Wf22& w, const double* F, XasPhase* p) {
     p->l[0] = fits::PHI_N * t[4];
     p->l[1] = fits::PHI_N * t[6];
     p->l[2] = fits::PHI_N * t[9];
-    // the merger-ringdown: 5 collocation points
+    // the merger-ringdown: 5 collocation points from fIMmatch = 0.6 (fRING / 2 + fISCO) to fPhaseRDMax = fRING +
+    // 1.25 fDAMP (LAL's
+    // IMRPhenomXGetPhaseCoefficients; ripple's get_mergerringdown_raw_phase)
     const double f_im = 0.6 * (0.5 * f_rd + w.f_isco);
     double rd0, rd3;
     {
@@ -316,7 +325,9 @@ GWSL_HD void xas_phase_setup(const Wf22& w, const double* F, XasPhase* p) {
         for (int i = 0; i < 4; ++i) p->r[i] = v[i];
         p->cl = -(fits::DPHASE0 * v[4]);
     }
-    // the intermediate region: 5 collocation points between its two bounds
+    // the intermediate region: 5 collocation points between its two bounds fMECO - df and fIMmatch + df / 2, df = 0.03
+    // (fIMmatch - fMECO), and the value 0.75 (v2IMmRDv4 + RDv4) + 0.25 v2IM at the second (LAL's
+    // IMRPhenomXGetPhaseCoefficients; ripple's get_intermediate_raw_phase)
     const double df = (f_im - w.f_meco) * 0.03;
     p->f1 = w.f_meco - 1.0 * df;
     p->f2 = f_im + 0.5 * df;
@@ -359,7 +370,7 @@ struct Common {
     XasPhase p;
     double t0;       // the linear term of the phase (IMRPhenomX_TimeShift_22)
     double phi_ref;  // the constant that makes the phase of the (2, 2) mode pi / 4 at f_ref
-    double delta_t;  // -2 pi (500 + psi4tostrain)
+    double delta_t;  // -2 pi (500 + psi4tostrain), as in LAL's IMRPhenomX_TimeShift_22 (LALSimIMRPhenomX_internals.c)
 };
 
 GWSL_HD void common_setup(const Wf22& w, const double* F, Common* c) {
@@ -380,6 +391,7 @@ struct XasAmp {
 GWSL_HD void xas_amp_setup(const Wf22& w, const double* F, XasAmp* q) {
     const double f_rd = w.f_ring, fd = w.f_damp;
     const double* cv = F + fits::XAS_AMP;
+    // fAmpInsMax of LAL's IMRPhenomXGetAmplitudeCoefficients (LALSimIMRPhenomX_internals.c; ripple's get_inspiral_Amp)
     const double f1 = w.f_meco + 0.25 * (w.f_isco - w.f_meco), s = cbrt(f1), s6 = sqrt(s);
     q->f_in = f1;
     for (int k = 0; k < 5; ++k) q->pn[k] = F[fits::AMP_PN + k];
@@ -485,12 +497,14 @@ GWSL_HD void pn_abs(const double* pn, double f, double s, double* v, double* d) 
 GWSL_HD void ins_amp_setup(const Hm& h, const Wf22& w, const double* pn, const double* iv, InsAmp* a) {
     const double power = fits::emm_power(h.emm), dominant = w.amp_norm * power;
     a->pn_gf = power * fits::amp_prefactor(h.mode);
-    // the end of the inspiral amplitude (_xhm_fAmpMatchIN)
+    // the end of the inspiral amplitude (_xhm_fAmpMatchIN; LAL's IMRPhenomXHM_Amplitude_fcutInsp in
+    // LALSimIMRPhenomXHM_internals.c, whose extreme-mass-ratio branch is eta < 20 / 441, q > 20)
     double cut;
     fits::xhm_fcut_emr((double)h.emm, w.eta, w.chi1, h.f_meco, &cut);
     a->f_in = w.eta > 20.0 / 441.0 ? h.f_meco : cut;
     a->s_in = cbrt(a->f_in);
-    // the pseudo-PN coefficients from the fit values at f_in / 2, 3 f_in / 4, f_in
+    // the pseudo-PN coefficients from the fit values at f_in / 2, 3 f_in / 4, f_in (the collocation points of
+    // LALSimIMRPhenomXHM_inspiral.c; ripple's _xhm_insp_amp_colloc_pts)
     const double f[3] = {0.5 * a->f_in, 0.75 * a->f_in, a->f_in};
     const double s[3] = {fits::CBRT_HALF * a->s_in, fits::CBRT_34 * a->s_in, a->s_in};
     double v[3], c[3], value = 0.0, slope = 0.0;
@@ -598,6 +612,7 @@ GWSL_HD void hm_phase_setup(int j, const Wf22& w, const double* F, const Common&
     const int ell = h.ell, emm = h.emm;
     const double eta = w.eta, fr = h.f_ring, fd = h.f_damp, m2 = 0.5 * emm;
     double a[MAX_SYSTEM][MAX_SYSTEM], v[MAX_SYSTEM];
+    // fcut: LAL's GetfcutInsp (LALSimIMRPhenomXHM_internals.c)
     const double f_in = h.f_meco, f_im = fr - fd, fcut = (1.0 + 0.001 * (0.25 / eta - 1.0)) * m2 * w.f_meco;
     const double fq[6] = {fcut,
                           (sqrt(3.0) * (fcut - fr) + 2.0 * (fcut + fr)) / 4.0,
@@ -647,13 +662,16 @@ GWSL_HD void hm_phase_setup(int j, const Wf22& w, const double* F, const Common&
     const double c_insp = iv - (m2 * p.inv_eta * ins.v + lambda_pn * f_in) - c1_insp * f_in;
     inter(f_im, &iv, &id);
     const double c1_rd = id - dphi0_rd, c_rd = iv - phi0_rd - c1_rd * f_im;
-    // the constant that aligns the mode with the (2, 2) mode at f_align
+    // the constant that aligns the mode with the (2, 2) mode at f_align (falign of LAL's
+    // IMRPhenomXHM_GetPhaseCoefficients in LALSimIMRPhenomXHM_internals.c)
     const double f_align = eta > ETA_EMR ? 0.6 * m2 * w.f_meco : m2 * w.f_meco;
     const double phi22 = p.inv_eta * xas_ins(p, (1.0 / m2) * f_align).v;
     const double phi_al =
         m2 * p.inv_eta * xas_ins(p, 2.0 * f_align / emm).v + lambda_pn * f_align + c1_insp * f_align + c_insp;
     double dphi = m2 * phi22 + c.t0 * f_align - 3.0 * PI / 4.0 * (1.0 - m2) - phi_al;
-    if (h.tag == 21) {  // the sign of the PN amplitude at Mf = 0.008
+    // the sign of the PN amplitude at Mf = 0.008: LAL's IMRPhenomXHM_PN21AmpSign(0.008, ...) in
+    // IMRPhenomXHM_GetPhaseCoefficients (LALSimIMRPhenomXHM_internals.c)
+    if (h.tag == 21) {
         const double d = w.delta;
         const double sign = eta
                             * (fits::SIGN21_A * d + fits::SIGN21_B * (w.chi1 - w.chi2 + d * (w.chi1 + w.chi2))
@@ -897,6 +915,7 @@ GWSL_HD void m32_phase(const Wf22& w, const double* F, const Common& c, const Li
     const Hm h = hm_of(3, w, F);
     const double eta = w.eta, fr = h.f_ring, fd = h.f_damp, f_im = k.f_im;
     double a[MAX_SYSTEM][MAX_SYSTEM], v[MAX_SYSTEM];
+    // fcut: LAL's GetfcutInsp (LALSimIMRPhenomXHM_internals.c)
     const double f_match = h.f_meco, fcut = (1.0 + 0.001 * (0.25 / eta - 1.0)) * w.f_meco;
     const double fq[5] = {fcut, (sqrt(3.0) * (fcut - f_im) + 2.0 * (fcut + f_im)) / 4.0, (3.0 * fcut + f_im) / 4.0,
                           (fcut + f_im) / 2.0, f_im};
