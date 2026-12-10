@@ -13,16 +13,16 @@ K(f) = \left(1 + \delta A(f)\right) \frac{2 + i \delta\phi(f)}{2 - i \delta\phi(
 $$
 
 where $\delta A$ and $\delta\phi$ are cubic splines in $\log f$ through a set of nodes, whose values have independent
-Gaussian priors (`gwsl.calibration`). For GW150914, the dataset holds these priors as the LVK analysis used them: 10
-nodes per detector from 20 to 896 Hz (`gwsl.calibration.calibration_prior`). For GW170817, it holds only the envelopes
-released with GWTC-1, and the prior is built from them as bilby does (`gwsl.calibration.envelope_prior`), with 10
+Gaussian priors (`gwsl.instrument.calibration`). For GW150914, the dataset holds these priors as the LVK analysis used them: 10
+nodes per detector from 20 to 896 Hz (`gwsl.instrument.calibration.calibration_prior`). For GW170817, it holds only the envelopes
+released with GWTC-1, and the prior is built from them as bilby does (`gwsl.instrument.calibration.envelope_prior`), with 10
 nodes over the analysis band and the envelopes read as corrections of the template, as in the LALInference analyses
 of GWTC-1.
 
 ## The marginalisation
 
 Sampling the values at the nodes would add 20 parameters per detector. Instead, the likelihood is marginalised over
-them analytically in every call (`gwsl.calibration.marginal`), as follows:
+them analytically in every call (`gwsl.instrument.calibration.marginal`), as follows:
 
 1. the mean of the prior is applied exactly, by dividing the data by $K$ at the mean and the PSD by $|K|^2$ there;
 2. the fluctuations about the mean enter $\langle d | h \rangle$ to first order and $\langle h | h \rangle$ to second
@@ -44,7 +44,7 @@ the prior, with the exact $K(f)$, to 0.02.
 
 In the binned likelihood, the contribution of each bin to $\langle d | h \rangle$ and $\langle h | h \rangle$ is kept
 rather than summed, and the splines are evaluated at the centres of the bins. The exact likelihood of the refits is
-marginalised in the same way on every frequency (`gwsl.likelihood.calibrated_likelihood`).
+marginalised in the same way on every frequency (`gwsl.model.likelihood.calibrated_likelihood`).
 
 ```bash
 gwsl run GW150914 --rung 7 --seeds 1 2 3 --out results

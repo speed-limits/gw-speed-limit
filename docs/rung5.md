@@ -1,7 +1,7 @@
 # Rung 5: a nested sampler with differential-evolution moves
 
 The fifth rung replaces the nested slice sampler of the first four rungs by a nested sampler with
-differential-evolution moves, compiled as a single loop (`gwsl.de`), following NestDE. The likelihood, the sampling
+differential-evolution moves, compiled as a single loop (`gwsl.sampling.de`), following NestDE. The likelihood, the sampling
 coordinates, the stages and the refits are those of the fourth rung.
 
 The slice sampler replaces each deleted point by a chain of slice steps, each of which needs several likelihood calls
@@ -13,7 +13,7 @@ initial live points to the last iteration, is a single `jax.lax.while_loop`, wit
 ## The sampler
 
 The sampler works on the unit cube, which is mapped onto a box in the sampling coordinates of the fourth rung
-(`gwsl.coordinates.SamplingCoordinates.box`), with $\hat{d}$ up to 2000 (4000 for GW170817), i.e. a signal-to-noise
+(`gwsl.model.coordinates.SamplingCoordinates.box`), with $\hat{d}$ up to 2000 (4000 for GW170817), i.e. a signal-to-noise
 ratio of about 0.5. The prior density and the volume of the box are folded into the density that is sampled,
 $\ln(\mathcal{L} \pi V)$, so that the prior on the cube is uniform and nested sampling integrates $\mathcal{L} \pi$
 over the box. At every iteration, the points of lowest density are deleted and each is replaced by a copy of one of the
@@ -30,7 +30,7 @@ is larger than the fraction of points replaced per iteration, the estimate of th
 the volume itself, which biases the evidence high. The test of the sampler recovers the evidence of a Gaussian
 likelihood when half of the box lies outside the prior.
 
-The settings (`gwsl.rungs.DE`) are the following:
+The settings (`gwsl.analysis.rungs.DE`) are the following:
 
 | Waveform | Live points | Replaced per iteration | Moves per new point |
 |---|---|---|---|

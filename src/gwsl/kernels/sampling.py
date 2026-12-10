@@ -14,8 +14,8 @@ MAX_DIMENSIONS = 14
 
 def chart_array(coordinates, box):
     """The chart of the compiled density (``chart.h``): the box of the cube and the prior, as a flat array, for the
-    sampling coordinates of a waveform (a ``gwsl.coordinates.SamplingCoordinates``)."""
-    from ..prior import PrecessingPrior, TidalPrior
+    sampling coordinates of a waveform (a ``gwsl.model.coordinates.SamplingCoordinates``)."""
+    from ..model.prior import PrecessingPrior, TidalPrior
 
     prior = coordinates.prior
     tidal, precessing = isinstance(prior, TidalPrior), isinstance(prior, PrecessingPrior)
@@ -76,7 +76,7 @@ def _stage_call(key, u, logl, log_x0, chart, extra, arrays, target, attributes, 
 
 def density(likelihood, coordinates, box):
     """The density ln(L pi V) on the unit cube of a box of the sampling coordinates, as the samplers use it (see
-    ``gwsl.de.nested_run``), computed by the compiled kernel: a function of points (n, d). ``likelihood`` is a
+    ``gwsl.sampling.de.nested_run``), computed by the compiled kernel: a function of points (n, d). ``likelihood`` is a
     ``CompiledLikelihood`` or a ``CompiledPrecessingLikelihood``."""
     register()
     chart = jnp.asarray(chart_array(coordinates, box))
@@ -86,7 +86,7 @@ def density(likelihood, coordinates, box):
 
 
 def _make(likelihood, coordinates, box, extra, attributes, n_dead, kind):
-    """The stage and the density of a compiled sampler for ``gwsl.de.nested_run``: each the compiled function, its
+    """The stage and the density of a compiled sampler for ``gwsl.sampling.de.nested_run``: each the compiled function, its
     arguments after those of the sampler, and its static arguments."""
     register()
     chart = jnp.asarray(chart_array(coordinates, box))
@@ -101,11 +101,11 @@ def _make(likelihood, coordinates, box, extra, attributes, n_dead, kind):
 
 def de_nested_sampling(likelihood, coordinates, box, n_live=2048, n_delete=512, n_steps=112, seed=1, dlogz=0.1,
                        max_iter=1000, log=None, **_):
-    """The sampler of ``gwsl.de.de_nested_sampling`` (in single precision) with its whole loop compiled for the
+    """The sampler of ``gwsl.sampling.de.de_nested_sampling`` (in single precision) with its whole loop compiled for the
     device (``de.h``): one call of the kernel runs the stage, from the initial live points to the stopping rule, and
     returns the dead points. ``likelihood`` is a ``CompiledLikelihood`` or a ``CompiledPrecessingLikelihood``; the
-    other arguments are those of ``gwsl.de.de_nested_sampling``."""
-    from ..de import nested_run
+    other arguments are those of ``gwsl.sampling.de.de_nested_sampling``."""
+    from ..sampling.de import nested_run
 
     attributes = {"n_delete": np.int32(n_delete), "n_steps": np.int32(n_steps), "max_iter": np.int32(max_iter),
                   "dlogz": np.float32(dlogz)}
@@ -118,12 +118,12 @@ def de_nested_sampling(likelihood, coordinates, box, n_live=2048, n_delete=512, 
 def latent_nested_sampling(likelihood, coordinates, box, n_live=2048, n_delete=1024, head="M", block="IGGGG",
                            n_blocks=4, adapt=None, n_candidates=8, width=2.0, rscale=1.0, n_modes=4, mode_keys=None,
                            mirrors=True, seed=1, dlogz=0.1, max_iter=1000, log=None, **_):
-    """The sampler of ``gwsl.latent.latent_nested_sampling`` (in single precision) with its whole loop compiled
+    """The sampler of ``gwsl.sampling.latent.latent_nested_sampling`` (in single precision) with its whole loop compiled
     (``latent.h``): one call of the kernel runs the stage. The arguments are those of
-    ``gwsl.latent.latent_nested_sampling``; ``likelihood`` is a ``CompiledLikelihood`` or a
+    ``gwsl.sampling.latent.latent_nested_sampling``; ``likelihood`` is a ``CompiledLikelihood`` or a
     ``CompiledPrecessingLikelihood``."""
-    from ..coordinates import mirror_planes
-    from ..de import nested_run
+    from ..model.coordinates import mirror_planes
+    from ..sampling.de import nested_run
 
     keys = list(coordinates.sampled)
     mask = sum(1 << i for i, k in enumerate(keys) if mode_keys is None or k in mode_keys)

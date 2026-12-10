@@ -18,7 +18,7 @@ runs three seeds of the first rung and writes each to `results/<event>/<waveform
 `results/GW150914_095045/IMRPhenomD/rung1/rtx-4500-ada/seed1/`. The same can be done from Python:
 
 ```python
-from gwsl.run import analyse, save
+from gwsl.analysis.run import analyse, save
 
 result, info = analyse("GW150914", seed=1, rung="rung1")
 save(result, info, "results")
@@ -62,7 +62,7 @@ and from Python, an `Event` built in memory can be passed directly, which avoids
 The likelihood and the prior can also be built without running the sampler, e.g. to evaluate them at a few points:
 
 ```python
-from gwsl.run import setup
+from gwsl.analysis.run import setup
 
 event, log_likelihood, prior = setup("GW150914")
 ```

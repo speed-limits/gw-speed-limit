@@ -1,1 +1,1 @@
-::: gwsl.coordinates
+::: gwsl.model.coordinates

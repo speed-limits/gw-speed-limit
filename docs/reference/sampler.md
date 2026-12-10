@@ -1,3 +1,3 @@
-# gwsl.sampler
+# gwsl.sampling.nested
 
-::: gwsl.sampler
+::: gwsl.sampling.nested

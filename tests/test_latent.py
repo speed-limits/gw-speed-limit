@@ -2,7 +2,7 @@ import jax.numpy as jnp
 import numpy as np
 from test_de import UnitSquare
 
-from gwsl.latent import cube_to_ball, latent_nested_sampling
+from gwsl.sampling.latent import cube_to_ball, latent_nested_sampling
 
 
 class UnitCube:

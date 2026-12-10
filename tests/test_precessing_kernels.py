@@ -12,11 +12,13 @@ import pytest
 from test_calibrated import prior, with_signal
 from test_relbin import TRIGGER
 
-from gwsl import kernels, relbin, xphm_st
-from gwsl.coordinates import SamplingCoordinates, linear_free_shift, network_weights
-from gwsl.de import Chart
-from gwsl.detectors import detector, response, sidereal_time
-from gwsl.prior import Bounds, PrecessingPrior, component_masses, lal_frame_spins
+from gwsl import kernels
+from gwsl.instrument.detectors import detector, response, sidereal_time
+from gwsl.model import relbin
+from gwsl.model.coordinates import SamplingCoordinates, linear_free_shift, network_weights
+from gwsl.model.prior import Bounds, PrecessingPrior, component_masses, lal_frame_spins
+from gwsl.sampling.de import Chart
+from gwsl.waveforms import xphm_st
 
 pytestmark = pytest.mark.skipif(not kernels.available("cpu"), reason="the CPU kernel is not built")
 
@@ -59,10 +61,10 @@ def case(fd, waveform, calibration, shift, n_near=6, n_prior=30, seed=0, spintay
 
 def test_the_compiled_spintaylor_density_is_that_of_jax(monkeypatch):
     """The SpinTaylor angles of the kernel (spintaylor.h, for the summary data and for the points) against those of
-    gwsl.xphm_st in double precision, with LAL's grid of gamma; the rest of the JAX likelihood in single precision, as
+    gwsl.waveforms.xphm_st in double precision, with LAL's grid of gamma; the rest of the JAX likelihood in single precision, as
     the kernel's. The two integrate the precession equations in different ways and agree to the tolerance of the
     integration (test_xphm_kernel.py): almost every point to 1e-3, and to some 0.1 the few sources where the end of the
-    inspiral angles falls in a different place (LAL's rule on the steps of its integrator, which gwsl.xphm_st follows
+    inspiral angles falls in a different place (LAL's rule on the steps of its integrator, which gwsl.waveforms.xphm_st follows
     and the kernel by default does not)."""
     fd = with_signal()
     compiled, coordinates, box, u = case(fd, "IMRPhenomXPHM_SpinTaylor", None, shift=False)

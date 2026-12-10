@@ -1,1 +1,1 @@
-::: gwsl.calibration
+::: gwsl.instrument.calibration

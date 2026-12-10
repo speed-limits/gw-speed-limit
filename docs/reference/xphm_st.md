@@ -1,1 +1,1 @@
-::: gwsl.xphm_st
+::: gwsl.waveforms.xphm_st

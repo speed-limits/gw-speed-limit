@@ -68,6 +68,6 @@ meantime it fails rather than overwriting their card, and running it again inclu
 folder can also be made without publishing anything, with `gwsl cards results`.
 
 The cards are made by the code itself rather than by a separate script, since they need the waveform of each run to
-reconstruct the signal and they read the files that `gwsl.run.save` writes, so that both stay in step with the
+reconstruct the signal and they read the files that `gwsl.analysis.run.save` writes, so that both stay in step with the
 analysis. Each card records the version and commit of the code that made it. The cards need a few packages that the
 analysis does not, which are installed with `uv sync --extra cards`.

@@ -1,8 +1,8 @@
 import jax.numpy as jnp
 import numpy as np
 
-from gwsl.prior import PERIODIC, SAMPLED
-from gwsl.sampler import nested_sampling
+from gwsl.model.prior import PERIODIC, SAMPLED
+from gwsl.sampling.nested import nested_sampling
 
 BOX = {k: (0.0, 1.0) for k in SAMPLED} | {"azimuth": (0.0, 2 * np.pi), "psi": (0.0, np.pi)}
 

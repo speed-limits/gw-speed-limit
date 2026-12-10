@@ -1,3 +1,3 @@
-# gwsl.run
+# gwsl.analysis.run
 
-::: gwsl.run
+::: gwsl.analysis.run

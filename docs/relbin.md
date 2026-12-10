@@ -4,7 +4,7 @@ The likelihood of the first rung is evaluated on every frequency in the band, i.
 almost all of its cost is the waveform at those frequencies. Relative binning
 ([Zackay, Dai & Venumadhav 2018](https://arxiv.org/abs/1806.08792)) reduces this to a few tens of frequencies, by
 working with the ratio of the waveform to a fiducial waveform that is already close to the signal. This page
-describes the binned likelihood, implemented in `gwsl.relbin`; how the fiducial is found is described in
+describes the binned likelihood, implemented in `gwsl.model.relbin`; how the fiducial is found is described in
 [The search](search.md).
 
 ## The binned likelihood
@@ -41,7 +41,7 @@ previous one. The bins are therefore narrow at low frequencies, where the phase 
 frequencies. For GW150914 this gives 62 bins, so the waveform is needed at 63 frequencies instead of 3505:
 
 ```python
-from gwsl.relbin import binned_likelihood
+from gwsl.model.relbin import binned_likelihood
 
 log_likelihood = binned_likelihood(fd, event.detectors, s["trigger_time"], s["f_ref"], fiducial, t_detectors)
 ```
@@ -54,7 +54,7 @@ the bins are made narrower ($\epsilon = 0.3$ rad) and no bin is allowed to be wi
 2048 Hz over 128 s) this gives 564 bins instead of 259 201 frequencies. The fiducial then also holds the two tidal
 deformabilities, and the model is passed by name (`waveform="IMRPhenomD_NRTidalv2"`).
 
-The bins are built around the fiducial without its tides ($\Lambda_1 = \Lambda_2 = 0$, `gwsl.rungs.without_tides`). The
+The bins are built around the fiducial without its tides ($\Lambda_1 = \Lambda_2 = 0$, `gwsl.analysis.rungs.without_tides`). The
 tides end the waveform earlier the larger they are, so a fiducial with large tides can end below the frequencies at
 which points of the posterior with smaller tides still have signal. At the last edges of its band the ratio of the two
 waveforms is then enormous ($10^9$ and more), and the binned likelihood of those points is far below the exact one: in

@@ -1,1 +1,1 @@
-::: gwsl.search
+::: gwsl.analysis.search

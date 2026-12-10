@@ -53,25 +53,25 @@ nav:
   - Timings and estimates: timing.md
   - Running on other hardware: collaborators.md
   - Reference:
-      - gwsl.data: reference/data.md
-      - gwsl.detectors: reference/detectors.md
+      - gwsl.instrument.data: reference/data.md
+      - gwsl.instrument.detectors: reference/detectors.md
       - gwsl.waveforms: reference/waveforms.md
-      - gwsl.likelihood: reference/likelihood.md
-      - gwsl.prior: reference/prior.md
-      - gwsl.coordinates: reference/coordinates.md
-      - gwsl.sampler: reference/sampler.md
-      - gwsl.de: reference/de.md
-      - gwsl.latent: reference/latent.md
-      - gwsl.search: reference/search.md
-      - gwsl.relbin: reference/relbin.md
-      - gwsl.calibration: reference/calibration.md
+      - gwsl.model.likelihood: reference/likelihood.md
+      - gwsl.model.prior: reference/prior.md
+      - gwsl.model.coordinates: reference/coordinates.md
+      - gwsl.sampling.nested: reference/sampler.md
+      - gwsl.sampling.de: reference/de.md
+      - gwsl.sampling.latent: reference/latent.md
+      - gwsl.analysis.search: reference/search.md
+      - gwsl.model.relbin: reference/relbin.md
+      - gwsl.instrument.calibration: reference/calibration.md
       - gwsl.kernels: reference/kernels.md
-      - gwsl.rungs: reference/rungs.md
-      - gwsl.injections: reference/injections.md
-      - gwsl.pp: reference/pp.md
-      - gwsl.xphm: reference/xphm.md
-      - gwsl.xphm_st: reference/xphm_st.md
-      - gwsl.run: reference/run.md
-      - gwsl.estimate: reference/estimate.md
-      - gwsl.workflow, gwsl.compare and gwsl.release: reference/workflow.md
-      - gwsl.cards: reference/cards.md
+      - gwsl.analysis.rungs: reference/rungs.md
+      - gwsl.validation.injections: reference/injections.md
+      - gwsl.validation.pp: reference/pp.md
+      - gwsl.waveforms.xphm: reference/xphm.md
+      - gwsl.waveforms.xphm_st: reference/xphm_st.md
+      - gwsl.analysis.run: reference/run.md
+      - gwsl.analysis.estimate: reference/estimate.md
+      - gwsl.catalogue.workflow, gwsl.catalogue.compare and gwsl.catalogue.release: reference/workflow.md
+      - gwsl.catalogue.cards: reference/cards.md

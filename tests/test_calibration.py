@@ -3,7 +3,7 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.special import i0e, logsumexp
 
-from gwsl.calibration import calibration_prior, factor, marginal, spline_basis
+from gwsl.instrument.calibration import calibration_prior, factor, marginal, spline_basis
 
 NODES = np.geomspace(20.0, 512.0, 10)
 
@@ -62,7 +62,7 @@ def test_the_marginal_agrees_with_monte_carlo_over_the_prior():
 
 
 def test_the_marginal_at_each_phase_agrees_with_monte_carlo_over_the_prior():
-    from gwsl.calibration import phase_terms
+    from gwsl.instrument.calibration import phase_terms
 
     rng = np.random.default_rng(1)
     f = np.geomspace(20.0, 500.0, 300)
@@ -106,7 +106,7 @@ def _two_mode_signal(rng, snr, x_A, x_phi, sigma, phase=3):
 
 
 def test_the_conditional_posterior_of_the_nodes():
-    from gwsl.calibration import conditional_nodes, draw_nodes
+    from gwsl.instrument.calibration import conditional_nodes, draw_nodes
 
     jax.config.update("jax_enable_x64", True)
     rng = np.random.default_rng(2)

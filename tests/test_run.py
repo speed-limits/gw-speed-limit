@@ -2,8 +2,8 @@ import json
 
 import numpy as np
 
-from gwsl.run import _slug, folder, get_event, hardware, save
-from gwsl.sampler import Result
+from gwsl.analysis.run import _slug, folder, get_event, hardware, save
+from gwsl.sampling.nested import Result
 
 
 def test_save_writes_the_summary_and_samples_in_the_folder_of_the_run(tmp_path):

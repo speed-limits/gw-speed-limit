@@ -1,3 +1,3 @@
-# gwsl.data
+# gwsl.instrument.data
 
-::: gwsl.data
+::: gwsl.instrument.data

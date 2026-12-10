@@ -9,10 +9,10 @@ from test_prior import TRIGGER, prior
 from test_relbin import P, arrival_times
 
 from gwsl import kernels
-from gwsl.coordinates import SamplingCoordinates, linear_free_shift, network_weights
-from gwsl.de import Chart, de_nested_sampling
-from gwsl.detectors import sidereal_time
-from gwsl.prior import PUBLISHED, TidalPrior
+from gwsl.instrument.detectors import sidereal_time
+from gwsl.model.coordinates import SamplingCoordinates, linear_free_shift, network_weights
+from gwsl.model.prior import PUBLISHED, TidalPrior
+from gwsl.sampling.de import Chart, de_nested_sampling
 
 pytestmark = pytest.mark.skipif(not kernels.available("cpu"), reason="the CPU kernel is not built")
 
@@ -100,7 +100,7 @@ def test_a_compiled_stage_gives_the_evidence_of_the_jax_sampler(sampler):
 
 @pytest.mark.parametrize("tidal", [False, True])
 def test_the_exact_likelihood_of_the_refits_is_that_of_jax_in_double_precision(tidal):
-    from gwsl.likelihood import calibrated_likelihood
+    from gwsl.model.likelihood import calibrated_likelihood
 
     fd, about, f_ref, waveform = ((bns_data(), BNS, 40.0, "IMRPhenomD_NRTidalv2") if tidal
                                   else (with_signal(), P, 20.0, "IMRPhenomD"))

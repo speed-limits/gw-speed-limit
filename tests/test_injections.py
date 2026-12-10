@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 from scipy.signal.windows import tukey
 
-from gwsl.data import Event, frequency_domain
-from gwsl.injections import Simulator, design_psd, optimal_snr
+from gwsl.instrument.data import Event, frequency_domain
+from gwsl.validation.injections import Simulator, design_psd, optimal_snr
 
 SETTINGS = {"detectors": ["H1", "L1"], "trigger_time": 1126259462.391, "duration": 4.0, "post_trigger_duration": 2.0,
             "tukey_roll_off": 0.2, "sampling_frequency": 4096.0, "f_min": {"H1": 20.0, "L1": 20.0},

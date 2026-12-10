@@ -14,10 +14,10 @@ from pathlib import Path
 import numpy as np
 
 from gwsl import kernels
-from gwsl.calibration import event_calibration
-from gwsl.data import frequency_domain
-from gwsl.rungs import PRECESSING_PARAMETERS
-from gwsl.run import setup
+from gwsl.analysis.run import setup
+from gwsl.analysis.rungs import PRECESSING_PARAMETERS
+from gwsl.instrument.calibration import event_calibration
+from gwsl.instrument.data import frequency_domain
 
 N_DRAWS = 1000
 root = Path(sys.argv[1])

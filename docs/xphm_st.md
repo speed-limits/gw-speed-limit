@@ -8,14 +8,14 @@ the ladder for binary black holes, and the one we take to the catalogue.
 ## The code
 
 The waveform is that of ripple-phenom (a fork of ripple with the SpinTaylor angles in JAX), which we vendor in
-`gwsl.ripple_st`: the modules that the waveform imports, at commit 8645ea7 of the branch `spintaylor_xpnr`, with
+`gwsl.waveforms.ripple_st`: the modules that the waveform imports, at commit 8645ea7 of the branch `spintaylor_xpnr`, with
 mechanical changes and two corrections to the integration of the spins (see the README of the folder). In both,
 ripple-phenom returned NaN where LAL has a waveform: a stage of a Runge-Kutta step with a non-positive orbital frequency
 ended the integration, where LAL retries the step with a tenth of its length, and a forward integration with a single
 coarse sample gave a spline interval of zero width. It is vendored rather than installed because ripple-phenom
 needs Python 3.12 and installs under the same name as the ripple release that the other waveforms come from.
 
-`gwsl.xphm_st` uses it as the LVK analyses do, which differs from ripple-phenom's defaults in three ways:
+`gwsl.waveforms.xphm_st` uses it as the LVK analyses do, which differs from ripple-phenom's defaults in three ways:
 
 - The final spin. The LVK set `PhenomXPFinalSpinMod 2`, in which the precessing final spin is that of the initial
   in-plane spins, whereas ripple-phenom follows LAL's default (4), in which it is estimated again from the spins at the
@@ -29,7 +29,7 @@ needs Python 3.12 and installs under the same name as the ripple release that th
   LAL. Its further fallback, to the NNLO angles (PrecVersion 102) where the MSA system cannot be set up, is not
   reproduced.
 
-The integration of the spins uses buffers of a fixed size, which `gwsl.xphm_st.settings` sizes for the smallest total
+The integration of the spins uses buffers of a fixed size, which `gwsl.waveforms.xphm_st.settings` sizes for the smallest total
 mass and symmetric mass ratio of the prior, so that the waveform compiles once for the whole prior. For sampling, the
 gamma angle is integrated on LAL's grid below 50 Hz and on a grid whose cells grow as 1/64 of their frequency above it,
 which needs far fewer cells than LAL's uniform grid and gives the same waveforms (below).
@@ -54,7 +54,7 @@ and $h_\times$):
 | LAL with the MSA angles (PrecVersion 223) against PrecVersion 320 | $1.5 \times 10^{-2}$, $0.80$ | $1.9 \times 10^{-2}$, $1.5$ |
 
 The third line checks the conversion from the spin angles of the LVK analyses to LAL's frame
-(`gwsl.prior.lal_frame_spins`) and the way the reference phase enters the modes. The second shows that the coarser grid
+(`gwsl.model.prior.lal_frame_spins`) and the way the reference phase enters the modes. The second shows that the coarser grid
 of gamma changes nothing at this level.
 
 On the wider set, LAL fell back to the MSA angles at 3 of the 200 points (total masses of 310 to 574 solar masses), and
@@ -75,9 +75,9 @@ $$
 
 with $R_m$ the sum of the modes with $m' = m$, the log likelihood at any phase follows from the four inner products
 $\langle d | R_m \rangle$ and the sixteen $\langle R_m | R_{m'} \rangle$, and we marginalise over the phase by averaging
-the likelihood over 1024 phases spaced evenly over $[0, 2\pi)$ (`gwsl.likelihood.precessing_likelihood`). The prior is
+the likelihood over 1024 phases spaced evenly over $[0, 2\pi)$ (`gwsl.model.likelihood.precessing_likelihood`). The prior is
 that of the LVK analysis of the event, with the spins sampled as there, by their magnitudes, tilts and the azimuths
-$\phi_{12}$ and $\phi_{JL}$, and the orientation by $\theta_{JN}$ (`gwsl.prior.PrecessingPrior`).
+$\phi_{12}$ and $\phi_{JL}$, and the orientation by $\theta_{JN}$ (`gwsl.model.prior.PrecessingPrior`).
 
 ```bash
 gwsl run GW150914 --rung 1 --waveform IMRPhenomXPHM-SpinTaylor --seeds 1

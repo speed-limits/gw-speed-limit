@@ -23,7 +23,7 @@ settings of the sampler are those of the event, and the strain and the PSD are r
 
 The sum of the two is transformed to a time series with the length, sampling rate and start of the analysis segment,
 which then goes through the same windowing and Fourier transform as the strain of a real event
-(`gwsl.data.frequency_domain`). The simulated event is built in memory and passed to the analysis as it is, without
+(`gwsl.instrument.data.frequency_domain`). The simulated event is built in memory and passed to the analysis as it is, without
 writing any files.
 
 The analysis uses the design curve as the PSD, as it uses the PSD of a real event, without correcting it for the
@@ -45,8 +45,8 @@ make the set. Every draw is recorded with its parameters, its phase, and its opt
 so that the selection can be checked and any injection can be rebuilt exactly from its record:
 
 ```python
-from gwsl.injections import draw_set, rebuild
-from gwsl.run import get_event
+from gwsl.validation.injections import draw_set, rebuild
+from gwsl.analysis.run import get_event
 
 event, _ = get_event("GW150914")
 kept, draws = draw_set(event, 100)

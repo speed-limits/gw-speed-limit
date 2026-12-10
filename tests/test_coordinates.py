@@ -3,9 +3,9 @@ import jax.numpy as jnp
 import numpy as np
 from test_prior import TRIGGER, prior
 
-from gwsl.coordinates import SamplingCoordinates, linear_free_shift, network_response
-from gwsl.detectors import sidereal_time
-from gwsl.prior import PUBLISHED, PrecessingPrior, TidalPrior
+from gwsl.instrument.detectors import sidereal_time
+from gwsl.model.coordinates import SamplingCoordinates, linear_free_shift, network_response
+from gwsl.model.prior import PUBLISHED, PrecessingPrior, TidalPrior
 from gwsl.waveforms import AMPLITUDE_PHASE
 
 WEIGHTS = {"H1": 0.6, "L1": 0.4}
@@ -70,8 +70,8 @@ def test_the_network_response_sets_the_signal_to_noise_ratio_at_a_fixed_distance
 
 
 def test_a_mirror_move_is_its_own_inverse_and_keeps_the_strain_of_the_best_plane():
-    from gwsl.coordinates import mirror_planes
-    from gwsl.detectors import detector, response
+    from gwsl.instrument.detectors import detector, response
+    from gwsl.model.coordinates import mirror_planes
 
     coords = SamplingCoordinates(prior(), WEIGHTS, GMST)
     moves = mirror_planes(list(WEIGHTS), list(WEIGHTS.values()))

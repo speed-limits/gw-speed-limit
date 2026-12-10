@@ -1,8 +1,8 @@
 import numpy as np
 
-from gwsl.data import FrequencyData
-from gwsl.prior import Bounds
-from gwsl.search import matched_filter, search, template_bank
+from gwsl.analysis.search import matched_filter, search, template_bank
+from gwsl.instrument.data import FrequencyData
+from gwsl.model.prior import Bounds
 from gwsl.waveforms import phenomd
 
 
@@ -58,7 +58,7 @@ def test_the_single_precision_filter_finds_the_same_template_and_times_with_nois
 
 
 def test_the_chirp_mass_prior_from_the_search_spans_the_candidates():
-    from gwsl.rungs import search_mc_range
+    from gwsl.analysis.rungs import search_mc_range
 
     M_c = np.array([5.0, 10.0, 20.0, 40.0])
     rho2 = np.array([7.0, 9.5, 10.0, 6.0]) ** 2          # the candidates are within 2 of the loudest: 10 and 20
@@ -68,8 +68,8 @@ def test_the_chirp_mass_prior_from_the_search_spans_the_candidates():
 
 
 def test_the_coincident_search_matches_a_direct_computation_and_ignores_offsets_no_signal_could_have():
-    from gwsl.detectors import C, detector
-    from gwsl.search import COINCIDENT_SLACK
+    from gwsl.analysis.search import COINCIDENT_SLACK
+    from gwsl.instrument.detectors import C, detector
 
     rng = np.random.default_rng(5)
     df, f = 0.25, np.arange(80, 3585) * 0.25

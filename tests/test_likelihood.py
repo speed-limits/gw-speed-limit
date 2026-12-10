@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from scipy.special import i0
 
-from gwsl.likelihood import log_i0, phase_marginalised_likelihood
+from gwsl.model.likelihood import log_i0, phase_marginalised_likelihood
 
 POINTS = Path(__file__).parent / "data" / "gw150914_phenomd_lnl.json"
 
@@ -28,7 +28,7 @@ def test_phase_marginalisation_matches_numerical_integration():
 
 @pytest.mark.network
 def test_gw150914_reference_points():
-    from gwsl.data import frequency_domain, load_event
+    from gwsl.instrument.data import frequency_domain, load_event
 
     ref = json.loads(POINTS.read_text())
     event = load_event(ref["event"])

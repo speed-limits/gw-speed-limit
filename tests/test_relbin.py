@@ -1,10 +1,10 @@
 import jax.numpy as jnp
 import numpy as np
 
-from gwsl.data import FrequencyData
-from gwsl.detectors import detector, project, response, sidereal_time
-from gwsl.likelihood import phase_marginalised_likelihood, precessing_likelihood
-from gwsl.relbin import bin_edges, binned_likelihood, float32_binned_likelihood, precessing_binned_likelihood
+from gwsl.instrument.data import FrequencyData
+from gwsl.instrument.detectors import detector, project, response, sidereal_time
+from gwsl.model.likelihood import phase_marginalised_likelihood, precessing_likelihood
+from gwsl.model.relbin import bin_edges, binned_likelihood, float32_binned_likelihood, precessing_binned_likelihood
 from gwsl.waveforms import WAVEFORMS
 
 TRIGGER = 1126259462.391
@@ -91,7 +91,7 @@ def test_the_single_precision_binned_likelihood_agrees_with_the_double_precision
 
 
 def test_a_fiducial_without_tides_reaches_the_highest_frequency_of_a_binary_neutron_star():
-    from gwsl.rungs import without_tides
+    from gwsl.analysis.rungs import without_tides
 
     f = jnp.linspace(300.0, 2000.0, 3401)
     point = {"M_c": 1.188, "q": 0.3, "chi_1": 0.02, "chi_2": 0.0, "lambda_1": 2000.0, "lambda_2": 2000.0, "d_L": 40.0,

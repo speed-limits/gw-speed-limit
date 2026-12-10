@@ -1,1 +1,1 @@
-::: gwsl.injections
+::: gwsl.validation.injections

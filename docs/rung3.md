@@ -10,7 +10,7 @@ and stays in double precision.
 
 Single precision resolves about seven significant digits, which is enough for the likelihood as long as no quantity in
 it is large compared with the precision it needs. Three quantities are, and the likelihood
-(`gwsl.relbin.float32_binned_likelihood`) is written such that they only enter through differences, as follows:
+(`gwsl.model.relbin.float32_binned_likelihood`) is written such that they only enter through differences, as follows:
 
 - The phase of the waveform at the edges of the bins reaches thousands of radians at low frequency, whereas the
   likelihood needs it to a small fraction of a radian. Since relative binning only uses the ratio of the waveform to

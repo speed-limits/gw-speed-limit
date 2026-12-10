@@ -2,10 +2,10 @@ import jax.numpy as jnp
 import numpy as np
 from test_relbin import TRIGGER, P, arrival_times, synthetic_data
 
-from gwsl.data import FrequencyData
-from gwsl.detectors import detector, project, response, sidereal_time
-from gwsl.likelihood import calibrated_likelihood, phase_marginalised_likelihood
-from gwsl.relbin import float32_binned_likelihood
+from gwsl.instrument.data import FrequencyData
+from gwsl.instrument.detectors import detector, project, response, sidereal_time
+from gwsl.model.likelihood import calibrated_likelihood, phase_marginalised_likelihood
+from gwsl.model.relbin import float32_binned_likelihood
 from gwsl.waveforms import WAVEFORMS
 
 NODES = np.geomspace(20.0, 896.0, 10)
@@ -49,9 +49,9 @@ def test_the_binned_calibrated_likelihood_agrees_with_the_exact_one_near_a_signa
 
 
 def test_the_precessing_likelihoods_are_marginalised_over_the_calibration():
-    from gwsl.detectors import OMEGA_EARTH
-    from gwsl.likelihood import precessing_likelihood
-    from gwsl.relbin import _pieces, precessing_binned_likelihood
+    from gwsl.instrument.detectors import OMEGA_EARTH
+    from gwsl.model.likelihood import precessing_likelihood
+    from gwsl.model.relbin import _pieces, precessing_binned_likelihood
 
     fiducial = {"M_c": 30.0, "q": 0.8, "a_1": 0.4, "a_2": 0.2, "tilt_1": 1.0, "tilt_2": 2.0, "phi_12": 1.0, "phi_jl": 2.0,
                 "theta_jn": 2.5, "d_L": 400.0, "ra": 1.9, "dec": -1.2, "psi": 1.0, "t_c": 0.02}

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from gwsl.data import segment
+from gwsl.instrument.data import segment
 
 
 def test_segment_starts_at_or_before_the_requested_time():
@@ -19,7 +19,7 @@ def test_segment_outside_the_strain_is_an_error():
 
 
 def test_a_detector_whose_band_starts_higher_has_no_weight_below_it():
-    from gwsl.data import Event, frequency_domain
+    from gwsl.instrument.data import Event, frequency_domain
 
     rate, duration = 256.0, 4.0
     rng = np.random.default_rng(0)
@@ -36,7 +36,7 @@ def test_a_detector_whose_band_starts_higher_has_no_weight_below_it():
 
 
 def test_the_window_power_follows_the_release_and_makes_the_windowed_noise_white():
-    from gwsl.data import Event, frequency_domain, window_power
+    from gwsl.instrument.data import Event, frequency_domain, window_power
 
     rate, duration = 256.0, 4.0
     rng = np.random.default_rng(1)
@@ -66,7 +66,7 @@ def test_the_window_power_follows_the_release_and_makes_the_windowed_noise_white
 
 
 def test_the_config_gives_the_waveform_start_and_the_roll_off():
-    from gwsl.data import config_settings
+    from gwsl.instrument.data import config_settings
 
     settings = {"f_min": {"H1": 20.0, "L1": 20.0}, "tukey_roll_off": 0.4}
     out = config_settings(settings, {"minimum-frequency": "{ H1:20,L1:20, waveform: 10.0  }", "tukey_roll_off": "1.0"})
@@ -80,7 +80,7 @@ def test_the_config_gives_the_waveform_start_and_the_roll_off():
 def test_the_waveform_starts_at_the_band_without_a_waveform_minimum_frequency():
     from types import SimpleNamespace
 
-    from gwsl.data import waveform_f_min
+    from gwsl.instrument.data import waveform_f_min
 
     fd = SimpleNamespace(f=np.array([20.0, 20.125]))
     assert waveform_f_min(SimpleNamespace(settings={}), fd) == 20.0

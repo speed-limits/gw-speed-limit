@@ -2,7 +2,7 @@
 
 `gwsl catalogue` analyses every event of a class in the dataset (by default the binary black holes) in one process,
 compiling each function once for each group of events with the same shapes (`gwsl.catalogue`). The catalogue of
-IMRPhenomXPHM-SpinTaylor at rung 12 is made in four steps, each a command (`gwsl.workflow`).
+IMRPhenomXPHM-SpinTaylor at rung 12 is made in four steps, each a command (`gwsl.catalogue.workflow`).
 
 ## 1. Two seeds at the default settings
 
@@ -30,7 +30,7 @@ PSD is multiplied by the power of the window where the LVK analysis of the event
 lvk`, the default of `gwsl catalogue run`; see [the ladder](ladder.md#the-power-of-the-window)).
 
 `gwsl catalogue compare` compares each run with the LVK posterior of its event, both on the prior of our run
-(`gwsl.compare`): the largest Jensen-Shannon divergence over M_c, q, chi_eff, chi_p, d_L, theta_jn, ra and dec, before
+(`gwsl.catalogue.compare`): the largest Jensen-Shannon divergence over M_c, q, chi_eff, chi_p, d_L, theta_jn, ra and dec, before
 and after the reweighting to the exact likelihood, the ESS fraction of that reweighting, and ln Z under the exact
 likelihood taken to the LVK prior, against the LVK's ln BF (`dlnz`).
 
@@ -70,7 +70,7 @@ gwsl catalogue publish cat --repo-id speed-limits/catalogue --jobs 8
 ```
 
 This adds every run of the catalogue that is done and reweighted to the dataset, in the layout of the ladder's
-datasets (`gwsl.cards`):
+datasets (`gwsl.catalogue.cards`):
 
 ```
 <event>/<waveform>/<rung>/<hardware>/seed<N>[-<variant>]/{result.json,samples.npz,exact.npz,card.npz}
@@ -85,7 +85,7 @@ other rerun, e.g. `high-precision/seed1`. `--root` is the folder the catalogue w
 
 - **The cards** show the runs of every kind of hardware, each kind with its own line style, against the LVK
   posterior; a publish remakes the card of every setup it adds a run to. The calibration panel names the chosen run
-  with its hardware. With `"cards": "reference"` in `catalogue_release/release.json` (or `--reference-only`)
+  with its hardware. With `"cards": "reference"` in `catalogue/release_text/release.json` (or `--reference-only`)
   they show the runs on the reference hardware (`rtx-4500-ada`) only, and a card is remade only when the publish has
   a run of its setup on that hardware.
 - **`runs.csv`** has one row per run, on any hardware, with its largest JSD against the LVK and its flags
@@ -98,7 +98,7 @@ other rerun, e.g. `high-precision/seed1`. `--root` is the folder the catalogue w
 
 Only what is needed is downloaded: every `result.json` and `exact.npz` of the dataset, its tables, and the posteriors
 of the runs on the cards being remade or being compared across hardware. A run's posterior is its `card.npz`
-(`gwsl.posterior`: the rows of `samples.npz` that the exact reweighting keeps, in the physical parameters, about 0.5 MB
+(`gwsl.catalogue.posterior`: the rows of `samples.npz` that the exact reweighting keeps, in the physical parameters, about 0.5 MB
 rather than about 20 MB), which each run gets when it is published, or its `samples.npz` where it has none
 (`scripts/backfill_card_data.py` adds `card.npz` to the runs published before it existed). A card is the same from
 either. They go to the cache of `huggingface_hub`, so a
@@ -113,4 +113,4 @@ is left as it is. `--events` with `--out` remakes the setups of a few events int
 
 `--out <folder>` builds the new files there and commits nothing, to look at them first. The text of the README (the
 title, the paragraph about the runs and the notes) and the likely causes of flags shown on the cards are those of our
-catalogue (`gwsl/catalogue_release/`); `--title`, `--about`, `--notes` and `--causes` replace them for another catalogue.
+catalogue (`gwsl/catalogue/release_text/`); `--title`, `--about`, `--notes` and `--causes` replace them for another catalogue.

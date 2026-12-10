@@ -5,8 +5,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from gwsl.prior import lal_frame_spins
-from gwsl.xphm_st import mode_pieces, polarisations, settings
+from gwsl.model.prior import lal_frame_spins
+from gwsl.waveforms.xphm_st import mode_pieces, polarisations, settings
 
 LAL = json.loads((Path(__file__).parent / "data" / "xphm_st_lal.json").read_text())
 

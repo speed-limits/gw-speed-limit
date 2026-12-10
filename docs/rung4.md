@@ -6,7 +6,7 @@ parameters, in which the posterior has long and narrow ridges, e.g. along lines 
 the two masses, of constant effective spin in the plane of the two spins, and of constant signal-to-noise ratio in the
 distance and the inclination. A sampler that moves along straight lines, or along the differences between live points,
 then has to take many small steps. Following Roulet et al. (2022), we sample instead in coordinates in which these
-ridges are close to the axes (`gwsl.coordinates.SamplingCoordinates`), as follows:
+ridges are close to the axes (`gwsl.model.coordinates.SamplingCoordinates`), as follows:
 
 - the logarithm of the mass ratio, $\ln q$, as the posterior on $q$ is one-sided against $q = 1$;
 - the effective spin $\chi_\mathrm{eff} = (\chi_1 + q \chi_2) / (1 + q)$, which the data measure, and the position
@@ -30,7 +30,7 @@ waveform by a term that is close to linear in frequency, i.e. a shift in time. W
 $\tau = t - b / 2 \pi$, with $b$ the slope of the weighted least-squares fit
 $\Psi(f) - \Psi'(f) \approx a + b f$ over the bins of relative binning, where $\Psi$ is the phase of the waveform and
 $\Psi'$ that of the fiducial, weighted by the signal-to-noise ratio squared of the fiducial in each bin
-(`gwsl.coordinates.linear_free_shift`). At fixed $\tau$, a change of the masses and spins then only changes the phase
+(`gwsl.model.coordinates.linear_free_shift`). At fixed $\tau$, a change of the masses and spins then only changes the phase
 by its non-linear part. The shift depends only on the intrinsic parameters, so that the map from $t$ to $\tau$ has a
 Jacobian of one. It is clipped to $\pm 50$ ms, computed in single precision as the likelihood is, and refitted with the
 fiducial of each stage.

@@ -3,8 +3,8 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.integrate import quad
 
-from gwsl.detectors import sidereal_time
-from gwsl.prior import PUBLISHED, SAMPLED, Prior, TidalPrior, lvk_bounds
+from gwsl.instrument.detectors import sidereal_time
+from gwsl.model.prior import PUBLISHED, SAMPLED, Prior, TidalPrior, lvk_bounds
 
 TRIGGER = 1126259462.391
 # the LVK priors of GW150914 (lvk_metadata.json), as written by bilby
@@ -77,7 +77,7 @@ def test_the_tidal_prior_is_normalised_and_its_draws_are_inside_it():
 def test_o4_priors_keep_d_l_squared_over_the_lvk_range():
     """An O4 prior, with the module in the names, a distance uniform in the source frame and the time at a detector:
     the ranges are read, and the forms that the analysis does not take are recorded."""
-    from gwsl.prior import lvk_prior
+    from gwsl.model.prior import lvk_prior
 
     o4 = {k: "bilby.gw.prior." + v for k, v in PRIORS.items() if k != "geocent_time"}
     o4["luminosity_distance"] = ("bilby.gw.prior.UniformSourceFrame(minimum=100.0, maximum=4000.0, "
@@ -92,7 +92,7 @@ def test_o4_priors_keep_d_l_squared_over_the_lvk_range():
 
 
 def test_without_lvk_priors_the_defaults_are_used_and_recorded():
-    from gwsl.prior import DEFAULT_BOUNDS, lvk_prior
+    from gwsl.model.prior import DEFAULT_BOUNDS, lvk_prior
 
     b = lvk_bounds({}, TRIGGER)
     assert (b.M_c, b.q_min, b.d_L) == (DEFAULT_BOUNDS["M_c"], 0.05, (10.0, 10000.0))

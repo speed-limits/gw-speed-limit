@@ -1,1 +1,1 @@
-::: gwsl.de
+::: gwsl.sampling.de

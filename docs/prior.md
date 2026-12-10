@@ -4,7 +4,7 @@ The prior of each event is taken from the LVK analysis of that event, as it woul
 catalogue. In other words, the prior is never set by hand: the ranges of the masses, the spins, the distance and the
 time are read from `lvk_metadata.json` in the dataset, and the forms of the prior are those used by the LVK. This page
 describes the prior for IMRPhenomD, and the coordinates in which we sample, both of which are implemented in
-`gwsl.prior`.
+`gwsl.model.prior`.
 
 ## The prior of the LVK analyses
 
@@ -58,8 +58,8 @@ the Earth is within 0.1 s of the trigger.
 ## Using the prior
 
 ```python
-from gwsl.detectors import sidereal_time
-from gwsl.prior import Prior, lvk_bounds
+from gwsl.instrument.detectors import sidereal_time
+from gwsl.model.prior import Prior, lvk_bounds
 
 bounds = lvk_bounds(event.priors, s["trigger_time"])
 prior = Prior(bounds, event.detectors, sidereal_time(s["trigger_time"]))
@@ -71,13 +71,13 @@ prior.sample(np.random.default_rng(0), n)   # n draws from the prior
 ## Binary neutron stars at a known position
 
 For a binary neutron star whose host galaxy is known, as for GW170817 in NGC 4993, the sky position is fixed, and the
-sampled coordinates are the physical parameters themselves (`gwsl.prior.TidalPrior`): the chirp mass, mass ratio and
+sampled coordinates are the physical parameters themselves (`gwsl.model.prior.TidalPrior`): the chirp mass, mass ratio and
 spins as above, the two tidal deformabilities, uniform between 0 and $\Lambda_\mathrm{max}$, the distance, the
 inclination, the polarisation angle and the arrival time at the centre of the Earth. With the sky fixed, the arrival
 time at one detector is no better a coordinate than the arrival time at the centre of the Earth.
 
 The dataset does not hold the configuration of the GWTC-1 analysis of GW170817, so its prior is not read from the
-dataset but written in `gwsl.prior.PUBLISHED`, as published with that analysis
+dataset but written in `gwsl.model.prior.PUBLISHED`, as published with that analysis
 ([GWTC-1](https://arxiv.org/abs/1811.12907)): masses uniform in the components, with $\mathcal{M}$ between 1.18 and
 1.22 solar masses and $q \geq 0.125$; spin magnitudes up to 0.05 with isotropic directions (the low-spin prior), of
 which only the components along the orbital angular momentum enter; deformabilities up to 5000; a distance

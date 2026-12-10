@@ -1,3 +1,3 @@
-# gwsl.likelihood
+# gwsl.model.likelihood
 
-::: gwsl.likelihood
+::: gwsl.model.likelihood

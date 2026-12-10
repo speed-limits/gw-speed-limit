@@ -1,3 +1,3 @@
-# gwsl.prior
+# gwsl.model.prior
 
-::: gwsl.prior
+::: gwsl.model.prior

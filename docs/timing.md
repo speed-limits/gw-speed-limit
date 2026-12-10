@@ -29,7 +29,7 @@ gwsl estimate GW150914_095045/IMRPhenomD/rung8/rtx-4500-ada/seed1/result.json --
 The time of a stage of sampling is its number of iterations times the time of an iteration. The number of iterations
 is set by the algorithm and the posterior, not by the device (the runs of the ladder on the CPU and the GPU agree to
 about one per cent), while the time of an iteration is set by the device. So the run is made with its stages cut
-short (`gwsl.estimate`):
+short (`gwsl.analysis.estimate`):
 
 - the parts around the sampler (the search, the summary data and refits, the aligned-spin analysis of IMRPhenomXPHM
   apart from its stages) are run in full;

@@ -1,8 +1,8 @@
 """The rules of the workflow of a catalogue: escalation, the chosen run, the flags, and the JSD."""
 import numpy as np
 
-from gwsl import workflow
-from gwsl.compare import js_divergence
+from gwsl.catalogue import workflow
+from gwsl.catalogue.compare import js_divergence
 
 
 def test_escalation_rule():

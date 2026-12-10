@@ -1,11 +1,11 @@
-# gwsl.workflow
+# gwsl.catalogue.workflow
 
-::: gwsl.workflow
+::: gwsl.catalogue.workflow
 
-# gwsl.compare
+# gwsl.catalogue.compare
 
-::: gwsl.compare
+::: gwsl.catalogue.compare
 
-# gwsl.release
+# gwsl.catalogue.release
 
-::: gwsl.release
+::: gwsl.catalogue.release

@@ -1,8 +1,8 @@
-"""The compiled IMRPhenomXPHM (src/gwsl/kernels/waveforms/xphm) against the JAX waveforms of gwsl.xphm and
-gwsl.xphm_st, in double precision.
+"""The compiled IMRPhenomXPHM (src/gwsl/kernels/waveforms/xphm) against the JAX waveforms of gwsl.waveforms.xphm and
+gwsl.waveforms.xphm_st, in double precision.
 
 The headers are compiled for the CPU with the entry of ``xphm_kernel.cc`` and called with ctypes. The pieces of
-``gwsl.xphm.mode_pieces`` (the co-precessing modes h and their twist factors t_plus and t_cross) are compared at 200
+``gwsl.waveforms.xphm.mode_pieces`` (the co-precessing modes h and their twist factors t_plus and t_cross) are compared at 200
 random sources of a GW150914-like prior on 60 frequencies from 20 to 1024 Hz. The errors are relative to the largest
 value of each source over the frequencies: for the polarisations h_+ = sum h t_plus and h_x = sum h t_cross, and for
 each mode's contribution h t_plus and h t_cross.
@@ -16,7 +16,7 @@ rounding of double precision, except at isolated frequencies of a few sources wh
 corrections loses precision (see msa.h): there ripple's angles jump by up to some 1e-7 rad between frequencies a part
 in 1e9 apart, while the kernel's change smoothly.
 
-With the SpinTaylor angles (``gwsl.xphm_st.mode_pieces``, with LAL's grid of gamma) the two integrate the same
+With the SpinTaylor angles (``gwsl.waveforms.xphm_st.mode_pieces``, with LAL's grid of gamma) the two integrate the same
 equations in different ways (spintaylor.h), and agree to the error of those integrations, a part in 1e6 typically.
 LAL keeps its time samples up to the end of the step of its integrator in which the energy test fails, past the root
 of the test; with its high-precision option (lal_end) the kernel finds that last sample with LAL's own integration of
@@ -32,7 +32,7 @@ kernel's, and makes the larger differences:
 
 Heavy sources take the MSA angles where LAL's SpinTaylor angles cannot be found. The kernel decides this as LAL
 does (checked against LAL's own choice, tests/data/xphm_st_lal_routes.json) for all but a few sources at the
-boundary, where LAL's rule depends on the steps of its integrator; gwsl.xphm_st's rule (fewer than four samples) keeps
+boundary, where LAL's rule depends on the steps of its integrator; gwsl.waveforms.xphm_st's rule (fewer than four samples) keeps
 the SpinTaylor angles for some 10% of these sources where LAL takes the MSA angles.
 
 Run with ``pytest -s`` to see the tables.
@@ -50,8 +50,8 @@ import pytest
 jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 
-from gwsl import xphm, xphm_st
-from gwsl.ripple_st.waveforms.cbc.IMRPhenomX import initialize_MSA_system
+from gwsl.waveforms import xphm, xphm_st
+from gwsl.waveforms.ripple_st.waveforms.cbc.IMRPhenomX import initialize_MSA_system
 
 HEADERS = Path(__file__).parents[1] / "src" / "gwsl" / "kernels"
 N_SOURCES = 200
@@ -64,7 +64,7 @@ MODES = ["(2,1)", "(2,2)", "(3,2)", "(3,3)", "(4,4)"]
 def jax_on_the_cpu():
     """The JAX waveforms on the CPU, whatever JAX's default device: the kernel here is compiled for the CPU, and the
     comparison is of the two in double precision on the same processor (on a GPU, XLA's double-precision functions
-    differ, and the MSA angles of gwsl.xphm move by much more than the tolerances below)."""
+    differ, and the MSA angles of gwsl.waveforms.xphm move by much more than the tolerances below)."""
     with jax.default_device(jax.devices("cpu")[0]):
         yield
 
@@ -115,7 +115,7 @@ def exact_ellint_f(phi, k):
 
 
 def jax_pieces(p, final_spin_mod=3, exact_ellint=False, monkeypatch=None):
-    """h, t_plus, t_cross of gwsl.xphm.mode_pieces, each (n, 5, n_f), and ok."""
+    """h, t_plus, t_cross of gwsl.waveforms.xphm.mode_pieces, each (n, 5, n_f), and ok."""
     if exact_ellint:
         monkeypatch.setattr(initialize_MSA_system, "ellint_F", exact_ellint_f)
     f = jnp.asarray(FREQUENCIES)
@@ -164,7 +164,7 @@ def test_the_pieces_are_those_of_the_jax_waveform(kernel, points, final_spin_mod
     *theirs, ok = jax_pieces(points, final_spin_mod)
     assert ok.all() and all(np.isfinite(x).all() for x in ours)
     e = errors(ours, theirs)
-    table(f"against gwsl.xphm.mode_pieces, PhenomXPFinalSpinMod {final_spin_mod}, {N_SOURCES} sources", e)
+    table(f"against gwsl.waveforms.xphm.mode_pieces, PhenomXPFinalSpinMod {final_spin_mod}, {N_SOURCES} sources", e)
     assert max(e["h_+"], e["h_x"]) < 1e-6                              # ripple's elliptic integral
     assert np.all(e["h"][[0, 1, 3, 4]] < 1e-10) and e["h"][2] < 1e-8    # ripple's slope of the (3, 2) ringdown
 
@@ -175,7 +175,7 @@ def test_with_the_exact_elliptic_integral_the_twist_agrees_to_double_precision(k
     ours = kernel_pieces(kernel, points, final_spin_mod)
     *theirs, _ = jax_pieces(points, final_spin_mod, exact_ellint=True, monkeypatch=monkeypatch)
     e = errors(ours, theirs)
-    table(f"against gwsl.xphm.mode_pieces with the exact elliptic integral, PhenomXPFinalSpinMod {final_spin_mod}", e)
+    table(f"against gwsl.waveforms.xphm.mode_pieces with the exact elliptic integral, PhenomXPFinalSpinMod {final_spin_mod}", e)
     assert max(e["median h_+"], e["median h_x"]) < 1e-10
     assert max(e["h_+"], e["h_x"]) < 1e-7          # ripple's MSA corrections at isolated frequencies
 
@@ -210,7 +210,7 @@ def kernel_st_pieces(lib, p, tol=TOL, frequencies=FREQUENCIES, data=(F_MIN, DELT
 
 
 def jax_st_pieces(p):
-    """h, t_plus, t_cross of gwsl.xphm_st.mode_pieces with LAL's grid of gamma, ok, and whether it took the MSA angles."""
+    """h, t_plus, t_cross of gwsl.waveforms.xphm_st.mode_pieces with LAL's grid of gamma, ok, and whether it took the MSA angles."""
     m_total, eta = p[:, 0] + p[:, 1], p[:, 0] * p[:, 1] / (p[:, 0] + p[:, 1]) ** 2
     s = xphm_st.settings(F_MIN, F_REF, DELTA_F, F_MAX, 0.999 * m_total.min(), 0.999 * eta.min(), fast=False)
     f = jnp.asarray(FREQUENCIES)
@@ -241,7 +241,7 @@ def test_the_spintaylor_pieces_are_those_of_the_jax_waveform(kernel):
     h, t_plus, t_cross, ok, fallback = jax_st_pieces(p)
     assert ok.all() and (route == 0).all() and not fallback.any()
     e = errors(ours, (h, t_plus, t_cross))
-    table(f"against gwsl.xphm_st.mode_pieces (LAL's grid of gamma), {N_SOURCES} sources, tolerance {TOL:g}", e)
+    table(f"against gwsl.waveforms.xphm_st.mode_pieces (LAL's grid of gamma), {N_SOURCES} sources, tolerance {TOL:g}", e)
     err = per_source(ours, (h, t_plus, t_cross))
     # below LAL's last samples, which set the end of the inspiral angles
     below = FREQUENCIES[None, :] < 0.95 * ends[:, :1]

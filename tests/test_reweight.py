@@ -1,10 +1,10 @@
-"""The exact reweighting of a run (gwsl.reweight), with a stand-in for the exact likelihood."""
+"""The exact reweighting of a run (gwsl.analysis.reweight), with a stand-in for the exact likelihood."""
 import json
 
 import numpy as np
 
-from gwsl.reweight import reweight
-from gwsl.rungs import PRECESSING_PARAMETERS
+from gwsl.analysis.reweight import reweight
+from gwsl.analysis.rungs import PRECESSING_PARAMETERS
 
 
 def _run(tmp_path, n=2000):

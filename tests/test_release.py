@@ -7,11 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gwsl import cards, release
-from gwsl.cards import PARAMETERS
-from gwsl.compare import SAMPLE_KEYS
-from gwsl.run import save
-from gwsl.sampler import Result
+from gwsl.analysis.run import save
+from gwsl.catalogue import cards, release
+from gwsl.catalogue.cards import PARAMETERS
+from gwsl.catalogue.compare import SAMPLE_KEYS
+from gwsl.sampling.nested import Result
 
 EVENT = "GW150914_095045"
 SETUP = f"{EVENT}/IMRPhenomD/rung1"

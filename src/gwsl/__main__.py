@@ -6,12 +6,12 @@
     gwsl publish results --repo-id <namespace>/<name>   add the runs to a dataset on Hugging Face, remaking their cards
     gwsl pp GW150914 --n 100 --out results              draw a set of injections, analyse them and score the P-P test
     gwsl catalogue --class BBH --out results            analyse every event of a class in one process (resumable)
-    gwsl catalogue compare|escalate|summarise ...       the workflow of a catalogue (see gwsl.workflow)
-    gwsl catalogue publish cat --repo-id <namespace>/<name>   add a catalogue's runs to a dataset (see gwsl.release)
+    gwsl catalogue compare|escalate|summarise ...       the workflow of a catalogue (see gwsl.catalogue.workflow)
+    gwsl catalogue publish cat --repo-id <namespace>/<name>   add a catalogue's runs to a dataset (see gwsl.catalogue.release)
     gwsl catalogue remake --repo-id <namespace>/<name>        make every card of a catalogue's dataset again
     gwsl catalogue --preset default --waveform IMRPhenomXPHM-SpinTaylor --out results     the catalogue's settings
     gwsl reweight results                               reweight the runs of a catalogue to the exact likelihood (CPU)
-    gwsl estimate <run>/result.json                     estimate the time of the same run on this device (see gwsl.estimate)
+    gwsl estimate <run>/result.json                     estimate the time of the same run on this device (see gwsl.analysis.estimate)
 """
 import argparse
 import json
@@ -19,9 +19,9 @@ import shlex
 import sys
 from pathlib import Path
 
-from .data import REVISION, WINDOW_POWERS, command_window_power, set_window_power
-from .run import Stream, analyse, save
-from .rungs import RUNGS, TOP
+from .analysis.run import Stream, analyse, save
+from .analysis.rungs import RUNGS, TOP
+from .instrument.data import REVISION, WINDOW_POWERS, command_window_power, set_window_power
 
 WAVEFORMS = ["IMRPhenomD", "IMRPhenomD_NRTidalv2", "IMRPhenomXPHM", "IMRPhenomXPHM-SpinTaylor"]
 HIGH_PRECISION = ("IMRPhenomXPHM-SpinTaylor: the end of the inspiral angles from LAL's own integration of the end "
@@ -48,7 +48,7 @@ def main(argv=None):
     run.add_argument("--n-steps", type=int, help="differential-evolution moves per new point (from rung 5 on)")
     run.add_argument("--high-precision", action="store_true", help=HIGH_PRECISION)
     ladder = commands.add_parser("ladder", help="run the standard ladder of each waveform model in order, skipping the "
-                                 "runs already saved (see gwsl.ladder)")
+                                 "runs already saved (see gwsl.analysis.ladder)")
     ladder.add_argument("--waveform", nargs="+", choices=WAVEFORMS, help="only these waveform models (default all)")
     ladder.add_argument("--rungs", nargs="+", type=int, help="only these rungs (default the standard set)")
     ladder.add_argument("--seeds", nargs="+", type=int, default=[1, 2, 3], help="random seeds (default 1 2 3)")
@@ -67,7 +67,7 @@ def main(argv=None):
     cards.add_argument("--about", help="a Markdown file with the paragraph that says what the runs are")
     cards.add_argument("--notes", help="a Markdown file of notes for the end of the folder's README")
     cards.add_argument("--annotations", help="a JSON file of what a comparison made elsewhere says of the runs: "
-                       "columns for runs.csv and warnings for the cards (see gwsl.cards.build)")
+                       "columns for runs.csv and warnings for the cards (see gwsl.catalogue.cards.build)")
     publish = commands.add_parser("publish", help="add the runs in a folder to a dataset on Hugging Face and remake their cards")
     publish.add_argument("root", nargs="?", default="results", help="the folder of results (default ./results)")
     publish.add_argument("--repo-id", required=True, help="the Hugging Face dataset, e.g. speed-limits/gw-speed-limit-ladder")
@@ -82,7 +82,7 @@ def main(argv=None):
     pp.add_argument("--only", nargs="+", type=int, help="analyse only these injections of the set (e.g. 0 1 2)")
     pp.add_argument("--score-only", action="store_true", help="only score the injections analysed so far")
     catalogue_parser = commands.add_parser("catalogue", help="a catalogue: run every event of a class, compare the "
-                                           "runs with the LVK, escalate, summarise (see gwsl.workflow)")
+                                           "runs with the LVK, escalate, summarise (see gwsl.catalogue.workflow)")
     actions = catalogue_parser.add_subparsers(dest="action", required=True)
     catalogue = actions.add_parser("run", help="analyse every event of a class of the dataset in one process, "
                                    "skipping those already saved (see gwsl.catalogue); the default action")
@@ -109,11 +109,11 @@ def main(argv=None):
                            "that of the rung)")
     catalogue.add_argument("--high-precision", action="store_true", help=HIGH_PRECISION)
     catalogue.add_argument("--epsilon", type=float, help="the phase tolerance of the bins of a precessing waveform "
-                           "(default: that of the rung, see gwsl.rungs.PRECESSING)")
+                           "(default: that of the rung, see gwsl.analysis.rungs.PRECESSING)")
     catalogue.add_argument("--out", default="results", help="folder for the results (default ./results)")
     catalogue.add_argument("--revision", default=REVISION, help=f"revision of the dataset (default {REVISION})")
     compare = actions.add_parser("compare", help="compare the runs of a catalogue folder (reweighted) with the LVK "
-                                 "posteriors -> <folder>/comparison.json (see gwsl.compare)")
+                                 "posteriors -> <folder>/comparison.json (see gwsl.catalogue.compare)")
     compare.add_argument("folder", help="the folder of the catalogue (with catalogue.json and exact.json)")
     compare.add_argument("--events", nargs="+", help="only these events")
     compare.add_argument("--root", default=".", help="the folder the catalogue was run from (the paths of its runs "
@@ -123,7 +123,7 @@ def main(argv=None):
                        ("summarise", ("the summary of a catalogue: the seed pair, the escalation, the chosen runs and "
                                       "their flags -> <out>/summary_rows.json, escalation_rows.json, decisions.json, "
                                       "summary.md"))):
-        action = actions.add_parser(name, help=text + " (see gwsl.workflow)")
+        action = actions.add_parser(name, help=text + " (see gwsl.catalogue.workflow)")
         action.add_argument("folder", nargs="?", default=".", help="the root of the catalogue, with seed1, seed2 and "
                             "escalated/seed1, escalated/seed2 (default .)")
         action.add_argument("--seed1", help="the folder of seed 1 (default <folder>/seed1)")
@@ -134,7 +134,7 @@ def main(argv=None):
         action.add_argument("--out", help="the folder for the summary (default <folder>)")
         action.add_argument("--title", default="Catalogue", help="the title of summary.md")
     release = actions.add_parser("publish", help="add the runs of a catalogue folder to a dataset on Hugging Face, "
-                                 "remaking the cards, READMEs, runs.csv and hardware.csv (see gwsl.release)")
+                                 "remaking the cards, READMEs, runs.csv and hardware.csv (see gwsl.catalogue.release)")
     release.add_argument("folder", help="the folder of the catalogue (seed<N>, escalated/seed<N>, <variant>/seed<N>, "
                          "each run, reweighted and compared)")
     release.add_argument("--repo-id", help="the Hugging Face dataset, e.g. speed-limits/catalogue")
@@ -157,7 +157,7 @@ def main(argv=None):
                          "hardware only (default: those of every hardware, as our catalogue's settings have it)")
     remake = actions.add_parser("remake", help="make every card and README of a catalogue's dataset on Hugging Face "
                                 "again from the dataset as it is, leaving its runs, runs.csv and hardware.csv as they "
-                                "are (see gwsl.release.remake)")
+                                "are (see gwsl.catalogue.release.remake)")
     remake.add_argument("--repo-id", required=True, help="the Hugging Face dataset, e.g. speed-limits/catalogue")
     remake.add_argument("--out", help="build the files in this folder and commit nothing")
     remake.add_argument("--events", nargs="+", help="only the setups of these events, to check a remake (needs --out)")
@@ -168,7 +168,7 @@ def main(argv=None):
     remake.add_argument("--reference-only", action="store_true", help="the cards show the runs on the reference "
                         "hardware only (default: those of every hardware, as our catalogue's settings have it)")
     reweight = commands.add_parser("reweight", help="reweight the runs of a catalogue folder to the exact likelihood, "
-                                   "on the CPU, skipping those already done (see gwsl.reweight)")
+                                   "on the CPU, skipping those already done (see gwsl.analysis.reweight)")
     reweight.add_argument("folder", help="the folder of the catalogue (with catalogue.json)")
     reweight.add_argument("--events", nargs="+", help="only these events (full or short names)")
     reweight.add_argument("--n-draws", type=int, default=5000, help="equal-weight draws of each posterior (default 5000)")
@@ -176,10 +176,10 @@ def main(argv=None):
     for command, default in ((run, "none"), (ladder, "none"), (pp, "none"), (catalogue, "lvk")):
         command.add_argument("--window-power", choices=WINDOW_POWERS, help="multiply the PSD by the power of the "
                              "window: lvk (as the LVK analysis of the event), all or none (default: GWSL_WINDOW_POWER "
-                             f"if set, else {default}; see gwsl.data.window_power)")
+                             f"if set, else {default}; see gwsl.instrument.data.window_power)")
         command.set_defaults(window_default=default)
     estimate = commands.add_parser("estimate", help="(experimental) estimate the time of a run on this device from a short run and "
-                                   "the numbers of iterations of the same run made elsewhere (see gwsl.estimate)")
+                                   "the numbers of iterations of the same run made elsewhere (see gwsl.analysis.estimate)")
     estimate.add_argument("reference", help="the result.json of the run made elsewhere")
     estimate.add_argument("--iterations", type=int, default=20, help="the iterations of each stage that are run "
                           "(default 20)")
@@ -194,7 +194,7 @@ def main(argv=None):
         argv.insert(1, "run")                                       # gwsl catalogue [options] is gwsl catalogue run
     args = parser.parse_args(argv)
     if args.command == "ladder":
-        from .ladder import main as ladder_main
+        from .analysis.ladder import main as ladder_main
 
         ladder_main(args, argv)
         return
@@ -204,7 +204,7 @@ def main(argv=None):
         _estimate(args)
         return
     if args.command == "reweight":
-        from .reweight import reweight_catalogue
+        from .analysis.reweight import reweight_catalogue
 
         out = reweight_catalogue(args.folder, args.events, args.n_draws, log=lambda m: print(m, flush=True),
                                  spintaylor_end="lal" if args.high_precision else None)
@@ -238,7 +238,7 @@ def main(argv=None):
         _pp(args)
         return
     if args.command in ("cards", "publish"):
-        from . import cards as c
+        from .catalogue import cards as c
 
         log = lambda m: print(m, flush=True)
         if args.command == "cards":
@@ -272,8 +272,8 @@ def main(argv=None):
 
 
 def _estimate(args):
-    """gwsl estimate (see gwsl.estimate)."""
-    from .estimate import estimate, rescale
+    """gwsl estimate (see gwsl.analysis.estimate)."""
+    from .analysis.estimate import estimate, rescale
 
     out = estimate(args.reference, args.iterations, args.warm_up, args.revision, log=lambda m: print(m, flush=True))
     out["counts"] = {path: rescale(out, path) for path in args.counts}
@@ -285,8 +285,8 @@ def _estimate(args):
 
 
 def _pp(args):
-    from . import pp
-    from .run import folder, get_event, hardware, waveform_of
+    from .analysis.run import folder, get_event, hardware, waveform_of
+    from .validation import pp
 
     log = lambda m: print(m, flush=True)
     event, _ = get_event(args.event)
@@ -303,12 +303,12 @@ def _pp(args):
 
 
 def _workflow(args):
-    """gwsl catalogue compare|escalate|summarise (see gwsl.workflow)."""
-    from . import workflow
+    """gwsl catalogue compare|escalate|summarise (see gwsl.catalogue.workflow)."""
+    from .catalogue import workflow
 
     log = lambda m: print(m, flush=True)
     if args.action == "publish":
-        from .release import publish
+        from .catalogue.release import publish
 
         text = {"title": args.title, "reference_hardware": args.reference_hardware,
                 "about": args.about and Path(args.about).read_text(), "notes": args.notes and Path(args.notes).read_text(),
@@ -321,7 +321,7 @@ def _workflow(args):
         print(result if not args.out else f"{len(result)} files in {args.out}", flush=True)
         return
     if args.action == "remake":
-        from .release import remake
+        from .catalogue.release import remake
 
         if args.events and not args.out:
             raise SystemExit("gwsl catalogue remake: --events needs --out (a remake of some events is a check)")
@@ -330,7 +330,7 @@ def _workflow(args):
         print(result if not args.out else f"{len(result)} files in {args.out}", flush=True)
         return
     if args.action == "compare":
-        from .compare import compare_catalogue
+        from .catalogue.compare import compare_catalogue
 
         rows = compare_catalogue(args.folder, args.root, args.events, args.jobs, log=log)
         print(f"{len(rows)} runs, {sum('error' in r for r in rows.values())} errors -> "

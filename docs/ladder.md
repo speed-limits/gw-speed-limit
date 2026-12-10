@@ -63,14 +63,14 @@ gwsl ladder --waveform IMRPhenomD --rungs 8 9 10 11 12 --out results
 Each run is the same as that of `gwsl run <event> --rung <n> --waveform <w> --seeds <s>`, saved in the same folder
 (`<out>/<event>/<waveform>/<rung>/<hardware>/seed<s>`). A run already saved there for this hardware is skipped, so the
 ladder can be stopped and started again, and a rung that is not built for a waveform yet is reported as skipped. At the
-end it prints the time and ln Z of each run. The set is the table `STANDARD` in `gwsl.ladder`. The first rungs of
+end it prints the time and ln Z of each run. The set is the table `STANDARD` in `gwsl.analysis.ladder`. The first rungs of
 IMRPhenomXPHM take hours per seed; on our RTX 4500 Ada the whole set takes about two days.
 
 ## The power of the window
 
 The LVK analyses of GWTC-1 to GWTC-3 multiplied the PSD by the power of the Tukey window of the segment,
 $\overline{w^2}$ (0.875 for the 4 s of GW150914), as bilby did before version 2.3, and those of GWTC-4 and later do
-not (`gwsl.data.window_power`). The ladder is run without the factor and the catalogue with it where the LVK analysis
+not (`gwsl.instrument.data.window_power`). The ladder is run without the factor and the catalogue with it where the LVK analysis
 of the event had it, so each command has its own default:
 
 | command | default |
@@ -79,7 +79,7 @@ of the event had it, so each command has its own default:
 | `gwsl catalogue run` | `lvk`: as the LVK analysis of each event |
 
 `--window-power {lvk,all,none}` overrides the default, as does the environment variable `GWSL_WINDOW_POWER` if it is
-set (the option wins over the variable). From Python the rule is `lvk` unless `gwsl.data.set_window_power` changes it.
+set (the option wins over the variable). From Python the rule is `lvk` unless `gwsl.instrument.data.set_window_power` changes it.
 The two differ by about 40 in ln Z for GW150914 (about 261 without the factor, 303 with it), so runs to be compared with
 the published ladder should keep the default. Each run records the rule, whether the factor was applied and why, as
 `analysis.window_power` in its `result.json`, and the cards and the reweighting read the PSD of a run again with the

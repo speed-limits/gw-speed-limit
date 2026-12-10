@@ -1,6 +1,6 @@
 import numpy as np
 
-from gwsl.detectors import detector, response, sidereal_time
+from gwsl.instrument.detectors import detector, response, sidereal_time
 
 GPS = 1126259462.391
 RA, DEC, PSI = 1.375, -1.2108, 2.659

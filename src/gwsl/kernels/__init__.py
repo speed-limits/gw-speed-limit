@@ -1,7 +1,7 @@
 """The binned likelihood, the density of the samplers and their stages as compiled kernels for the CPU and the GPU.
 
-The likelihood of the seventh rung (``gwsl.relbin.float32_binned_likelihood`` with the calibration marginal of
-``gwsl.calibration``, and the linear-free time shift of ``gwsl.coordinates``) is written in C++
+The likelihood of the seventh rung (``gwsl.model.relbin.float32_binned_likelihood`` with the calibration marginal of
+``gwsl.instrument.calibration``, and the linear-free time shift of ``gwsl.model.coordinates``) is written in C++
 (``waveforms/phenomd.h``, ``likelihood/aligned.h``) and called from JAX as an XLA custom call, with one handler for the
 CPU (``cpu.cc``, the points spread over threads with OpenMP) and one for the GPU (``gpu/aligned.cu``, a warp of 32
 threads for each point). It follows the JAX likelihood term by term, in single precision.

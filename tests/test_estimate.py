@@ -5,11 +5,11 @@ import numpy as np
 import pytest
 from test_de import UnitSquare
 
-from gwsl.de import de_nested_sampling
-from gwsl.detectors import detector, response, sidereal_time
-from gwsl.estimate import _sky, rescale, stage_plan, stage_time, time_stage
-from gwsl.prior import Bounds, Prior
-from gwsl.sampler import IterationLimit, Result, nested_sampling
+from gwsl.analysis.estimate import _sky, rescale, stage_plan, stage_time, time_stage
+from gwsl.instrument.detectors import detector, response, sidereal_time
+from gwsl.model.prior import Bounds, Prior
+from gwsl.sampling.de import de_nested_sampling
+from gwsl.sampling.nested import IterationLimit, Result, nested_sampling
 
 
 def _gaussian(p):

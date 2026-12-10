@@ -4,9 +4,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..calibration import SHIFT_MAX as CALIBRATION_SHIFT_MAX
-from ..coordinates import SHIFT_MAX
-from ..relbin import EPSILON, single_precision_tables
+from ..instrument.calibration import SHIFT_MAX as CALIBRATION_SHIFT_MAX
+from ..model.coordinates import SHIFT_MAX
+from ..model.relbin import EPSILON, single_precision_tables
 from .library import register
 
 WAVEFORMS = {"IMRPhenomD": 0, "IMRPhenomD_NRTidalv2": 1}    # the waveform attribute of the kernel
@@ -66,7 +66,7 @@ class CompiledLikelihood(_CompiledKernel):
     """The binned likelihood of a fiducial as a compiled kernel (see ``binned_likelihood``).
 
     Called with a dictionary of physical parameters (scalars, or arrays under ``jax.vmap``), it returns the log
-    likelihood, like the functions of ``gwsl.relbin``. ``with_shift`` takes the parameters with the arrival time
+    likelihood, like the functions of ``gwsl.model.relbin``. ``with_shift`` takes the parameters with the arrival time
     before the linear-free shift, and returns the log likelihood at the shifted time together with the shift.
     """
 
@@ -98,7 +98,7 @@ class CompiledLikelihood(_CompiledKernel):
 
 def binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, t_detectors, epsilon=EPSILON, df_max=None,
                       waveform="IMRPhenomD", calibration=None):
-    """The likelihood of ``gwsl.relbin.float32_binned_likelihood`` (with the same arguments) as a compiled kernel, on
+    """The likelihood of ``gwsl.model.relbin.float32_binned_likelihood`` (with the same arguments) as a compiled kernel, on
     the platform on which JAX runs it, for the waveforms of ``WAVEFORMS``."""
     if waveform not in WAVEFORMS:
         raise NotImplementedError(f"no compiled likelihood for {waveform}")

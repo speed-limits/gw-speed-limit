@@ -32,9 +32,9 @@ ratios of 1, 0.5 and 0.25 (those above the smallest mass ratio of the prior) and
 and 0.5. For GW150914 this gives 612 templates, and the search is computed for all of them at once:
 
 ```python
-from gwsl.data import frequency_domain
-from gwsl.run import setup
-from gwsl.search import search
+from gwsl.instrument.data import frequency_domain
+from gwsl.analysis.run import setup
+from gwsl.analysis.search import search
 
 event, log_likelihood, prior = setup("GW150914")
 fd = frequency_domain(event)

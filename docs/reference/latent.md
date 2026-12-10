@@ -1,1 +1,1 @@
-::: gwsl.latent
+::: gwsl.sampling.latent

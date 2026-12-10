@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gwsl.xphm import polarisations
+from gwsl.waveforms.xphm import polarisations
 
 LAL = json.loads((Path(__file__).parent / "data" / "xphm_lal.json").read_text())
 

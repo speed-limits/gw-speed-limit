@@ -7,7 +7,7 @@ parameters, the prior and the likelihood) and the loop of the sampler, so that a
 samplers of the ladder are compiled, the differential-evolution sampler of the fifth rung and the latent sampler of
 the eleventh, on the CPU and on the GPU. The aligned-spin waveforms run the differential-evolution sampler, and
 IMRPhenomXPHM (with the MSA or the SpinTaylor angles) the latent sampler with the settings of the catalogue
-(`gwsl.rungs.CATALOGUE`, the default preset of [the catalogue](catalogue.md)): 4096 live points and 1024 replaced per
+(`gwsl.analysis.rungs.CATALOGUE`, the default preset of [the catalogue](catalogue.md)): 4096 live points and 1024 replaced per
 iteration, bins of a phase tolerance of 0.05, no pilot stage, and two fixed blocks of an independence move and eleven
 latent slice moves, with eight candidates a move and four modes found in $\phi_{JL}$ and $\cos \theta_{JN}$. These are
 the settings of the tenth rung of IMRPhenomXPHM, so that for it the twelfth rung is the tenth compiled.
@@ -41,7 +41,7 @@ What runs where:
 ## The density
 
 `chart.h` maps a point of the unit cube to the physical parameters and computes the prior and the Jacobian of the
-map, as `gwsl.coordinates.SamplingCoordinates` does; `density.h` adds the likelihood of the eighth rung with its
+map, as `gwsl.model.coordinates.SamplingCoordinates` does; `density.h` adds the likelihood of the eighth rung with its
 linear-free shift. The density agrees with the JAX density of the sampler loop: the same support, and values to the
 rounding of single precision.
 
@@ -116,10 +116,10 @@ The tests compare the compiled density with the JAX density for both aligned-spi
 marginal, the exact likelihood of the refits with the JAX likelihood in double precision, and the evidence of a
 compiled stage of each sampler with that of the JAX sampler on a simulated signal. For IMRPhenomXPHM, they compare the
 compiled density of the CPU with the JAX density, with the MSA angles (and the calibration marginal) and with the
-SpinTaylor angles (which `gwsl.xphm_st` integrates differently: almost every point agrees to 1e-3), and the density of
+SpinTaylor angles (which `gwsl.waveforms.xphm_st` integrates differently: almost every point agrees to 1e-3), and the density of
 the GPU with that of the CPU for both (the bulk of the points to 1e-4, a few to some 0.02, where the two forms round
-differently in single precision). The waveforms of IMRPhenomXPHM themselves are compared with `gwsl.xphm` and
-`gwsl.xphm_st` in double precision (`tests/test_xphm_kernel.py`).
+differently in single precision). The waveforms of IMRPhenomXPHM themselves are compared with `gwsl.waveforms.xphm` and
+`gwsl.waveforms.xphm_st` in double precision (`tests/test_xphm_kernel.py`).
 
 ```bash
 gwsl run GW150914 --rung 12 --seeds 1 2 3 --out results

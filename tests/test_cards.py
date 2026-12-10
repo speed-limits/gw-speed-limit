@@ -3,9 +3,9 @@ from pathlib import Path
 
 import numpy as np
 
-from gwsl.cards import PARAMETERS, _differences, build, find_reference, jsd
-from gwsl.run import save
-from gwsl.sampler import Result
+from gwsl.analysis.run import save
+from gwsl.catalogue.cards import PARAMETERS, _differences, build, find_reference, jsd
+from gwsl.sampling.nested import Result
 
 
 def write_run(root, seed, chip, label, rng, rung="rung1"):
@@ -70,7 +70,7 @@ def test_publishing_adds_new_runs_to_those_on_the_hub_and_remakes_their_cards(tm
 
     import huggingface_hub
 
-    from gwsl.cards import publish
+    from gwsl.catalogue.cards import publish
 
     rng = np.random.default_rng(2)
     remote, local = tmp_path / "remote", tmp_path / "local"
@@ -108,7 +108,7 @@ def test_publishing_adds_new_runs_to_those_on_the_hub_and_remakes_their_cards(tm
 def test_publishing_injections_alone_adds_them_as_they_are_without_cards(tmp_path, monkeypatch):
     import huggingface_hub
 
-    from gwsl.cards import injection_files, publish
+    from gwsl.catalogue.cards import injection_files, publish
 
     hw = tmp_path / "GW150914_095045" / "IMRPhenomD" / "rung12" / "rtx-4500-ada"
     for i in range(2):
@@ -188,7 +188,7 @@ def test_a_record_without_the_window_power_or_the_lvk_prior_is_the_same_analysis
 
 
 def test_a_spintaylor_run_without_its_end_of_the_inspiral_recorded_took_the_default():
-    from gwsl.cards import _differences
+    from gwsl.catalogue.cards import _differences
 
     info = {"waveform": "IMRPhenomXPHM-SpinTaylor", "data": {}, "analysis": {},
             "settings": {"seed": 1, "n_live": 4096, "spintaylor_end": "root"}}

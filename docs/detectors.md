@@ -4,7 +4,7 @@ A gravitational wave is described by two polarisations, $h_+$ and $h_\times$, de
 from which the wave arrives. A detector does not measure these directly, but rather a single combination of them,
 which depends on where the source sits on the sky relative to the arms of the detector, and arrives at a slightly
 different time at each site. This page describes how we compute this response, which is implemented in
-`gwsl.detectors`.
+`gwsl.instrument.detectors`.
 
 ## The geometry of a detector
 
@@ -22,7 +22,7 @@ and V1. In particular, the vertex is placed on the WGS-84 ellipsoid rather than 
 a small tilt with respect to the local horizontal, which is of order $10^{-4}$ rad for the LIGO detectors.
 
 ```python
-from gwsl.detectors import detector
+from gwsl.instrument.detectors import detector
 
 h1 = detector("H1")
 h1.tensor    # 3 x 3 response tensor
@@ -50,7 +50,7 @@ rotates, the sky position has to be converted from equatorial coordinates to Ear
 the Greenwich mean sidereal time at the arrival of the signal:
 
 ```python
-from gwsl.detectors import response, sidereal_time
+from gwsl.instrument.detectors import response, sidereal_time
 
 gmst = sidereal_time(1126259462.391)
 f_plus, f_cross, dt = response(h1, ra, dec, psi, gmst)

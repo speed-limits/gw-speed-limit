@@ -2,7 +2,7 @@
 
 The sampler of the fifth rung moves each new point through 112 differential-evolution steps, each a single proposal
 and a call of the likelihood for all walkers. The tenth rung replaces it with a nested sampler whose moves are larger
-and propose several candidates at once (`gwsl.latent`), such that a call of the likelihood evaluates eight
+and propose several candidates at once (`gwsl.sampling.latent`), such that a call of the likelihood evaluates eight
 candidates of each walker and a new point needs about twenty calls. Everything else is that of the ninth rung.
 
 ## The moves
@@ -22,7 +22,7 @@ position.
   walker. The eight candidates are the first eight points of the shrinkage, each as if all before it had been rejected,
   and the walker takes the first above the constraint.
 - The mirror move proposes the image of the walker across a plane of the detector network
-  (`gwsl.coordinates.mirror_planes`): the image of its sky direction and polarisation, with the inclination reflected,
+  (`gwsl.model.coordinates.mirror_planes`): the image of its sky direction and polarisation, with the inclination reflected,
   which the network can hardly tell from the walker. It moves between the modes of the sky, which the other moves do
   not cross. With a fixed sky, as for GW170817, there is no mirror move.
 

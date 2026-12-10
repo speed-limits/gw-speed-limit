@@ -6,8 +6,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..calibration import SHIFT_MAX as CALIBRATION_SHIFT_MAX
-from ..coordinates import SHIFT_MAX
+from ..instrument.calibration import SHIFT_MAX as CALIBRATION_SHIFT_MAX
+from ..model.coordinates import SHIFT_MAX
 from .aligned import _CompiledKernel, _edge_weights
 from .library import available, library, register
 
@@ -18,14 +18,14 @@ PRECESSING_TARGET = "gwsl_precessing_likelihood"
 
 
 class CompiledPrecessingLikelihood(_CompiledKernel):
-    """The likelihood of ``gwsl.relbin.precessing_binned_likelihood`` (with ``single=True``) as a compiled kernel
+    """The likelihood of ``gwsl.model.relbin.precessing_binned_likelihood`` (with ``single=True``) as a compiled kernel
     (``precessing.h``). The density and the stages of the compiled samplers (``density``, ``de_nested_sampling`` and
     ``latent_nested_sampling``) take it in place of a ``CompiledLikelihood``; with the angles of the multiple-scale
-    analysis, it is also called from JAX, as the binned likelihood of the samplers of ``gwsl.de`` and ``gwsl.latent``
+    analysis, it is also called from JAX, as the binned likelihood of the samplers of ``gwsl.sampling.de`` and ``gwsl.sampling.latent``
     (the eighth rung).
 
     Called with a dictionary of physical parameters (scalars, or arrays under ``jax.vmap``), it returns the log
-    likelihood, like the functions of ``gwsl.relbin``; ``with_shift`` takes the parameters with the arrival time before
+    likelihood, like the functions of ``gwsl.model.relbin``; ``with_shift`` takes the parameters with the arrival time before
     the linear-free shift, and returns the log likelihood at the shifted time together with the shift, as
     ``CompiledLikelihood.with_shift``. The parameters go to the kernel in double precision, as the waveform takes them,
     so the call is traced with JAX's 64-bit types on (as the density of the seventh rung is, with ``double_density``).
@@ -58,7 +58,7 @@ def _spline_tables(f_edges, f_nodes, basis):
     the place of each bin in its interval of the spline, the first bin of each interval (and the end of the last), and
     K1, KK such that the spline is S_bj = sum_m phi_bm K1[i][m][j] and S_bj S_bk = sum_(m <= m') phi_bm phi_bm'
     KK[i][mm'][jk] (pairs j <= k), checked against the basis of the JAX likelihood."""
-    from ..calibration import _node_matrix, within_nodes
+    from ..instrument.calibration import _node_matrix, within_nodes
 
     n = len(f_nodes)
     centres = within_nodes(0.5 * (f_edges[1:] + f_edges[:-1]), f_nodes)
@@ -77,7 +77,7 @@ def _spline_tables(f_edges, f_nodes, basis):
     kk = np.array([[[k1[i, f, j] * k1[i, g, k] + (f != g) * k1[i, g, j] * k1[i, f, k] for j, k in nodes]
                     for f, g in products] for i in range(n - 1)])
     if not np.allclose(np.einsum("bm,bmj->bj", phi, k1[interval]), basis, rtol=0, atol=1e-6):
-        raise ValueError("the calibration basis is not the spline of gwsl.calibration at the centres of the bins")
+        raise ValueError("the calibration basis is not the spline of gwsl.instrument.calibration at the centres of the bins")
     return phi, np.searchsorted(interval, np.arange(n)), k1, kk
 
 
@@ -92,14 +92,14 @@ SPINTAYLOR_END = {"root": 0, "lal": 1}
 
 def precessing_binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, waveform="IMRPhenomXPHM",
                                  calibration=None, f_min=None, spintaylor_end="root", **relbin):
-    """The likelihood of ``gwsl.relbin.precessing_binned_likelihood`` with ``single=True`` (and the same arguments, in
+    """The likelihood of ``gwsl.model.relbin.precessing_binned_likelihood`` with ``single=True`` (and the same arguments, in
     ``relbin``) as a compiled kernel, with the precession angles of the multiple-scale analysis (``IMRPhenomXPHM``) or of
     the SpinTaylor equations (``IMRPhenomXPHM_SpinTaylor``, with the lowest frequency ``f_min`` of the data, by default
     that of ``fd``, and the end of the inspiral angles of ``spintaylor_end``, see ``SPINTAYLOR_END``). The summary data
     are those of the JAX likelihood."""
     from ripplegw.waveforms.cbc.IMRPhenomD.IMRPhenomD_QNMdata import QNMData_fdamp, QNMData_fRD
 
-    from ..relbin import precessing_binned_likelihood as jax_likelihood
+    from ..model.relbin import precessing_binned_likelihood as jax_likelihood
 
     if waveform not in ANGLES:
         raise NotImplementedError(f"no compiled likelihood for {waveform}")
@@ -154,14 +154,14 @@ def spintaylor_waveform_modes(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERA
     """Returns a function that evaluates the IMRPhenomXPHM-SpinTaylor waveform of one source with the CPU kernel.
 
     The returned function takes the physical parameters ``p`` (a dictionary), the frequencies ``f`` and ``f_ref``.
-    It returns ``h``, ``t_plus`` and ``t_cross``, each of shape (5 modes, len(f)), as ``gwsl.xphm.mode_pieces`` does.
-    Pass it as the ``pieces`` argument of ``gwsl.relbin.precessing_binned_likelihood`` to build the summary data of a
+    It returns ``h``, ``t_plus`` and ``t_cross``, each of shape (5 modes, len(f)), as ``gwsl.waveforms.xphm.mode_pieces`` does.
+    Pass it as the ``pieces`` argument of ``gwsl.model.relbin.precessing_binned_likelihood`` to build the summary data of a
     SpinTaylor fiducial.
 
     ``f_min``, ``delta_f`` and ``f_top`` are those of the data. ``end`` chooses where the inspiral angles end
     (``SPINTAYLOR_END``). Where LAL falls back to the MSA angles, so does the kernel (``xphm_st.h``).
     """
-    from ..prior import component_masses, lal_frame_spins
+    from ..model.prior import component_masses, lal_frame_spins
 
     batch = spintaylor_waveform_modes_batch(f_min, delta_f, f_top, tolerance, end)
 

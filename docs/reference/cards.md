@@ -1,1 +1,1 @@
-::: gwsl.cards
+::: gwsl.catalogue.cards

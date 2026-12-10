@@ -4,8 +4,10 @@ import numpy as np
 import pytest
 
 from gwsl import __main__ as cli
-from gwsl import catalogue, data, ladder, run
-from gwsl.sampler import Result
+from gwsl import catalogue
+from gwsl.analysis import ladder, run
+from gwsl.instrument import data
+from gwsl.sampling.nested import Result
 
 
 class Stop(Exception):

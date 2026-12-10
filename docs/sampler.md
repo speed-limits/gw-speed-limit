@@ -8,7 +8,7 @@ uses the nested slice sampler of BlackJAX ([Yallup, Kroupa & Handley 2026](https
 e.g., [Prathaban et al. 2025](https://arxiv.org/abs/2509.04336) and [Yallup et al. 2025](https://arxiv.org/abs/2509.24949)
 for its use in gravitational-wave inference) as a simple and well-tested starting point, and later rungs replace this
 step with faster alternatives, each of which is checked against it. This page describes the version used in the first
-rung, which is implemented in `gwsl.sampler`.
+rung, which is implemented in `gwsl.sampling.nested`.
 
 ## Nested sampling
 
@@ -38,7 +38,7 @@ efficient on a GPU.
 ## Running the sampler
 
 ```python
-from gwsl.sampler import nested_sampling
+from gwsl.sampling.nested import nested_sampling
 
 result = nested_sampling(log_likelihood, prior, n_live=2000, n_delete=200, n_inner_per_dim=10, seed=1)
 result.log_evidence, result.log_evidence_error    # ln Z (the log Bayes factor against noise) and its error

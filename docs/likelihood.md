@@ -3,7 +3,7 @@
 With the data in the frequency domain (see [The data](data.md)), the response of each detector (see
 [The detector response](detectors.md)) and the waveform (see [The waveform](waveforms.md)), we can now write down the
 likelihood. This page describes the likelihood of the first rung, which is evaluated on every frequency in the
-analysis band, without any compression, and is implemented in `gwsl.likelihood`.
+analysis band, without any compression, and is implemented in `gwsl.model.likelihood`.
 
 ## The Gaussian noise likelihood
 
@@ -53,8 +53,8 @@ detectors, the trigger time and the reference frequency (the last three from the
 function of the parameters:
 
 ```python
-from gwsl.data import frequency_domain, load_event
-from gwsl.likelihood import phase_marginalised_likelihood
+from gwsl.instrument.data import frequency_domain, load_event
+from gwsl.model.likelihood import phase_marginalised_likelihood
 
 event = load_event("GW150914")
 s = event.settings

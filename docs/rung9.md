@@ -9,9 +9,9 @@ stage samples:
   $\rho^2$ unchanged; each template is divided by its largest amplitude, which does not change $\rho^2$ either. The
   filter returns the index of the arrival time, which is looked up in double precision.
 - The stages before the last only pick the fiducial of the next, so they run with 1024 live points, 512 replaced in
-  each iteration and 28 moves each (`gwsl.rungs.PILOT`), rather than the settings of the last stage.
+  each iteration and 28 moves each (`gwsl.analysis.rungs.PILOT`), rather than the settings of the last stage.
 - The next fiducial is the best of the 8 points of largest binned likelihood by the exact likelihood, rather than of
-  64 (`gwsl.rungs.N_REFIT_TOP`).
+  64 (`gwsl.analysis.rungs.N_REFIT_TOP`).
 
 ## Check
 

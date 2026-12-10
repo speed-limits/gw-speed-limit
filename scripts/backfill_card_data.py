@@ -1,4 +1,4 @@
-"""Add ``card.npz`` (``gwsl.posterior``) to the runs of a dataset on Hugging Face that were published before it existed,
+"""Add ``card.npz`` (``gwsl.catalogue.posterior``) to the runs of a dataset on Hugging Face that were published before it existed,
 so that their cards can be remade without downloading ``samples.npz``.
 
 Every run with ``exact.npz`` and no ``card.npz`` is done, a batch of runs at a time: their ``samples.npz`` and
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, HfApi, snapshot_download
 
-from gwsl.posterior import CARD_DATA, write
+from gwsl.catalogue.posterior import CARD_DATA, write
 
 
 def todo(api, repo_id, revision):

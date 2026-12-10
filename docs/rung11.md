@@ -6,7 +6,7 @@ iteration, the median jump of the new points, in the metric of the survivors, is
 the distance of each live point to its nearest neighbour. The logarithm of their ratio is smoothed over iterations
 (with a weight of 0.2 for the last), and the budget of blocks is divided by 1.25 while the points move further than
 their neighbours are apart and multiplied by 1.25 otherwise; each iteration runs the budget rounded up, starting from
-four (`gwsl.rungs.ADAPT`, `gwsl.latent.latent_nested_sampling`).
+four (`gwsl.analysis.rungs.ADAPT`, `gwsl.sampling.latent.latent_nested_sampling`).
 
 ## Check
 

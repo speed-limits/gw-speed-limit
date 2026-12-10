@@ -1,3 +1,3 @@
-# gwsl.detectors
+# gwsl.instrument.detectors
 
-::: gwsl.detectors
+::: gwsl.instrument.detectors

@@ -6,7 +6,7 @@ already in single precision from the third rung, so that, for IMRPhenomD and IMR
 within a run is now in single precision, apart from the summary data and the refits of the fiducial between stages.
 
 As for the likelihood (see [Rung 3](rung3.md)), the loop is traced with JAX's 64-bit types switched off
-(`gwsl.de.de_nested_sampling` with `dtype=float32`). Otherwise its integers, i.e. the indices of the points and the
+(`gwsl.sampling.de.de_nested_sampling` with `dtype=float32`). Otherwise its integers, i.e. the indices of the points and the
 random draws, would be 64-bit, and any double-precision constant in the functions it calls, such as the prior and the
 map from the sampling coordinates, would promote the loop back to double precision. The points are converted back to
 double precision for the refits and the posterior, and the evidence is summed in double precision from the densities

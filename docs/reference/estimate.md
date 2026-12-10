@@ -1,1 +1,1 @@
-::: gwsl.estimate
+::: gwsl.analysis.estimate

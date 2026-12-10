@@ -1,7 +1,7 @@
 import jax.numpy as jnp
 import numpy as np
 
-from gwsl.de import de_nested_sampling
+from gwsl.sampling.de import de_nested_sampling
 
 
 class UnitSquare:

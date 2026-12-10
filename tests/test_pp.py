@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 
-from gwsl.pp import PARAMETERS, SCORED, credible_level, score
+from gwsl.validation.pp import PARAMETERS, SCORED, credible_level, score
 
 
 def fake_set(root, n, width, rng, waveform=None):

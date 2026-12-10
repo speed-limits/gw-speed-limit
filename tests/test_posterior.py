@@ -1,8 +1,8 @@
 import numpy as np
 
-from gwsl import posterior
-from gwsl.cards import load_samples
-from gwsl.compare import exact_draws
+from gwsl.catalogue import posterior
+from gwsl.catalogue.cards import load_samples
+from gwsl.catalogue.compare import exact_draws
 
 
 def write_samples(run, rng, n=2000, exact=True):

@@ -6,9 +6,9 @@ from test_calibrated import prior, with_signal
 from test_relbin import TRIGGER, P, arrival_times
 
 from gwsl import kernels
-from gwsl.data import FrequencyData
-from gwsl.detectors import detector, project, response, sidereal_time
-from gwsl.relbin import binned_likelihood, float32_binned_likelihood
+from gwsl.instrument.data import FrequencyData
+from gwsl.instrument.detectors import detector, project, response, sidereal_time
+from gwsl.model.relbin import binned_likelihood, float32_binned_likelihood
 from gwsl.waveforms import WAVEFORMS
 
 pytestmark = pytest.mark.skipif(not kernels.available("cpu"), reason="the CPU kernel is not built")
@@ -85,7 +85,7 @@ def test_the_kernel_marginalises_over_the_calibration_as_the_single_precision_li
 
 
 def test_the_kernel_gives_the_linear_free_shift_of_the_coordinates():
-    from gwsl.coordinates import linear_free_shift
+    from gwsl.model.coordinates import linear_free_shift
 
     fd = with_signal()
     likelihood = kernels.binned_likelihood(fd, ["H1", "L1"], TRIGGER, 20.0, P, arrival_times(P, fd))
@@ -101,15 +101,15 @@ def test_the_kernel_gives_the_linear_free_shift_of_the_coordinates():
 @pytest.mark.parametrize("shift", [False, True])
 def test_the_compiled_precessing_density_is_that_of_the_sampler_loop(shift):
     """The density of IMRPhenomXPHM with the calibration marginal at each phase (rung 7), compiled against JAX (the
-    density of gwsl.de.nested_run, in double precision with the single-precision likelihood) near a signal and over the
+    density of gwsl.sampling.de.nested_run, in double precision with the single-precision likelihood) near a signal and over the
     prior. Without the linear-free shift the two agree to 1e-3. Both compute the shift in single precision, whose
     rounding (some 1e-6 s) moves ln L by up to a few tenths at points near this loud signal but off its peak in time,
     so that with the shift only the bulk of the points agree as closely (the shift itself is that of the aligned
     kernel, checked above)."""
-    from gwsl.coordinates import SamplingCoordinates, linear_free_shift, network_weights
-    from gwsl.de import Chart
-    from gwsl.prior import Bounds, PrecessingPrior
-    from gwsl.relbin import precessing_binned_likelihood
+    from gwsl.model.coordinates import SamplingCoordinates, linear_free_shift, network_weights
+    from gwsl.model.prior import Bounds, PrecessingPrior
+    from gwsl.model.relbin import precessing_binned_likelihood
+    from gwsl.sampling.de import Chart
 
     fd = with_signal()
     fiducial = {"M_c": 30.0, "q": 0.8, "a_1": 0.4, "a_2": 0.2, "tilt_1": 1.4, "tilt_2": 2.0, "phi_12": 1.0,
@@ -180,8 +180,8 @@ def test_the_precessing_kernel_called_from_jax_is_the_single_precision_likelihoo
     """The likelihood of IMRPhenomXPHM with the calibration marginal at each phase (rung 7) as the kernel called from
     JAX (rung 8), at physical points about a signal: the same as the JAX likelihood to single-precision rounding, and
     its linear-free shift that of the coordinates."""
-    from gwsl.coordinates import linear_free_shift
-    from gwsl.relbin import precessing_binned_likelihood
+    from gwsl.model.coordinates import linear_free_shift
+    from gwsl.model.relbin import precessing_binned_likelihood
 
     fd = with_signal()
     cal = prior(0.05, mu=0.01)

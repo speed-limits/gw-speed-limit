@@ -59,7 +59,7 @@ sampler itself, which is somewhat larger than the quoted errors suggest.
 For a binary neutron star the second rung is the first: the likelihood on all 259 201 frequencies of the 128 s segment
 of GW170817 (23 to 2048 Hz) is too slow to sample, so the ladder of IMRPhenomD_NRTidalv2 starts here. The analysis is
 that of the GWTC-1 low-spin analysis, with the sky fixed at NGC 4993 (see [The prior](prior.md)), and the steps are
-those above, with settings for a long, quiet signal (`gwsl.rungs.SETTINGS`):
+those above, with settings for a long, quiet signal (`gwsl.analysis.rungs.SETTINGS`):
 
 - the search filters the data up to 1024 Hz with a single line of IMRPhenomD templates ($q = 0.9$, $\chi = 0$, steps
   of $10^{-4}$ in $\ln \mathcal{M}$, 334 templates over the prior), 32 templates at a time to fit in memory;
