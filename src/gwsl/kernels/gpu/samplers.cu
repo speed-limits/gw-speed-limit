@@ -333,6 +333,23 @@ static ffi::Error precessing_latent_stage_cuda(cudaStream_t stream, ffi::Scratch
     return error;
 }
 
+// The stage with the density of SEOBNRv5PHM (seobnr.cu)
+static ffi::Error seobnr_latent_stage_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, GWSL_STAGE_ARGUMENTS,
+                                           Floats mirrors, GWSL_SEOBNR_ARGUMENTS, GWSL_LATENT_SETTINGS) {
+    unsigned long long* tally = nullptr;
+    ffi::Error tables = ffi::Error::Success();
+    auto make = [&](const Chart& c, int d, int max_rows, auto take) -> BatchDensity {
+        BatchDensity density;
+        if (c.precessing)
+            tables = seobnr_stage_density(stream, c, GWSL_SEOBNR_NAMES, d, max_rows, take, &density, &tally);
+        return density;
+    };
+    ffi::Error error = latent_stage_with(stream, scratch, GWSL_STAGE_NAMES, mirrors, GWSL_LATENT_SETTING_NAMES, make);
+    if (tables.failure()) return tables;
+    if (tally) report_seobnr_rows(stream, tally);
+    return error;
+}
+
 }  // namespace gwsl
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_de_stage_cuda, gwsl::de_stage_cuda,
@@ -345,3 +362,7 @@ XLA_FFI_DEFINE_HANDLER_SYMBOL(
 XLA_FFI_DEFINE_HANDLER_SYMBOL(
     gwsl_precessing_latent_stage_cuda, gwsl::precessing_latent_stage_cuda,
     GWSL_BIND_LATENT(GWSL_BIND_PRECESSING(GWSL_BIND_STAGE(GWSL_BIND_CUDA).Arg<gwsl::Floats>())));  // mirrors
+
+XLA_FFI_DEFINE_HANDLER_SYMBOL(
+    gwsl_seobnr_latent_stage_cuda, gwsl::seobnr_latent_stage_cuda,
+    GWSL_BIND_LATENT(GWSL_BIND_SEOBNR(GWSL_BIND_STAGE(GWSL_BIND_CUDA).Arg<gwsl::Floats>())));  // mirrors

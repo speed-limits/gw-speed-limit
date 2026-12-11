@@ -7,7 +7,7 @@
 # The libraries go next to src/gwsl/kernels/__init__.py, where gwsl.kernels looks for them, or into out_dir (then set
 # GWSL_KERNEL_DIR to it). PYTHON is the Python of the environment whose jaxlib the kernels are built against; CXX and
 # NVCC are the compilers, and CUDA_ARCH the architecture of the GPU. nvcc should be that of the CUDA runtime that JAX
-# uses (12.9 here).
+# uses (12.9 here). The kernels of SEOBNRv5PHM have their own flags (no -use_fast_math).
 set -euo pipefail
 kernels=$(cd "$(dirname "$0")/../src/gwsl/kernels" && pwd)
 out=${1:-$kernels}
@@ -21,8 +21,13 @@ arch=${CUDA_ARCH:-sm_89}
 "$cxx" -O3 -march=native -fopenmp -fno-math-errno -fno-trapping-math -w -shared -fPIC -I"$jaxlib" -I"$kernels" \
     "$kernels/cpu.cc" -o "$out/libgwsl_cpu.so" &
 if command -v "$nvcc" > /dev/null; then
-    "$nvcc" -O3 -arch="$arch" -use_fast_math -std=c++17 -diag-suppress 940,2473 -shared -Xcompiler -fPIC,-w,-fopenmp \
-        -lgomp -I"$jaxlib" -I"$kernels" "$kernels"/gpu/{aligned,precessing,samplers}.cu -o "$out/libgwsl_cuda.so" &
+    (
+        "$nvcc" -O3 -arch="$arch" --expt-relaxed-constexpr -std=c++17 -diag-suppress 940,2473 -Xcompiler -fPIC,-w \
+            -I"$jaxlib" -I"$kernels" -c "$kernels/gpu/seobnr.cu" -o "$out/seobnr.o"
+        "$nvcc" -O3 -arch="$arch" -use_fast_math -std=c++17 -diag-suppress 940,2473 -shared -Xcompiler -fPIC,-w,-fopenmp \
+            -lgomp -I"$jaxlib" -I"$kernels" "$out/seobnr.o" "$kernels"/gpu/{aligned,precessing,samplers}.cu \
+            -o "$out/libgwsl_cuda.so"
+    ) &
 else
     echo "nvcc not found: the GPU library is not built" >&2
 fi

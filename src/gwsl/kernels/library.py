@@ -18,7 +18,12 @@ HANDLERS = {"cpu": {"gwsl_likelihood": "gwsl_likelihood_cpu", "gwsl_density": "g
                      "gwsl_density": "gwsl_density_cuda", "gwsl_latent_stage": "gwsl_latent_stage_cuda",
                      "gwsl_precessing_likelihood": "gwsl_precessing_likelihood_cuda",
                      "gwsl_precessing_density": "gwsl_precessing_density_cuda",
-                     "gwsl_precessing_latent_stage": "gwsl_precessing_latent_stage_cuda"}}
+                     "gwsl_precessing_latent_stage": "gwsl_precessing_latent_stage_cuda",
+                     # SEOBNRv5PHM: on the GPU only
+                     "gwsl_seobnr_density": "gwsl_seobnr_density_cuda",
+                     "gwsl_seobnr_likelihood": "gwsl_seobnr_likelihood_cuda",
+                     "gwsl_seobnr_latent_stage": "gwsl_seobnr_latent_stage_cuda",
+                     "gwsl_seobnr_posterior": "gwsl_seobnr_posterior_cuda"}}
 _registered = set()
 
 

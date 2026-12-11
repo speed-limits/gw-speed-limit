@@ -80,5 +80,13 @@ if(NOT GWSL_CUDA STREQUAL OFF)
         target_compile_options(gwsl_cuda PRIVATE -O3 -use_fast_math -diag-suppress=940,2473 -Xcompiler=-w,-fopenmp)
         target_link_libraries(gwsl_cuda PRIVATE gomp)
         install(TARGETS gwsl_cuda LIBRARY DESTINATION ${GWSL_INSTALL_DIR})
+
+        # SEOBNRv5PHM has its own flags: no -use_fast_math, as the waveform was validated without it
+        add_library(gwsl_seobnr OBJECT ${KERNELS}/gpu/seobnr.cu)
+        target_include_directories(gwsl_seobnr PRIVATE ${XLA_FFI_INCLUDE} ${KERNELS})
+        set_target_properties(gwsl_seobnr PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF
+                              POSITION_INDEPENDENT_CODE ON)
+        target_compile_options(gwsl_seobnr PRIVATE -O3 --expt-relaxed-constexpr -diag-suppress=940,2473 -Xcompiler=-w)
+        target_sources(gwsl_cuda PRIVATE $<TARGET_OBJECTS:gwsl_seobnr>)
     endif()
 endif()

@@ -98,4 +98,14 @@ BatchDensity precessing_stage_density(cudaStream_t stream, const Chart& c, const
 // How often a solve of the SpinTaylor angles filled the slots of a row, to the standard error
 void report_resolves(cudaStream_t stream, const unsigned long long* tally);
 
+// The density of SEOBNRv5PHM for the rows of a latent stage (seobnr.cu), from the tables of the call, with the
+// memory of a chunk of rows from take; *density is empty if it could not take its memory. *tally: the counts of the
+// rows inside the prior and of those without a waveform (report_seobnr_rows).
+ffi::Error seobnr_stage_density(cudaStream_t stream, const Chart& c, const Words& doubles, const Floats& floats,
+                                int n_bins, int first_bin, int rows, int d, int max_rows, const Take& take,
+                                BatchDensity* density, unsigned long long** tally);
+
+// How many rows inside the prior had no waveform, to the standard error (none: nothing)
+void report_seobnr_rows(cudaStream_t stream, const unsigned long long* tally);
+
 }  // namespace gwsl
