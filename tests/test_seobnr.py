@@ -1,22 +1,24 @@
-"""SEOBNRv5PHM: the conditioning of its kernels against LAL's (on any machine), and the kernels on a GPU that has
-them: the likelihood in chunks, the density, the option of the antisymmetric modes, and a short run."""
-import jax
-import jax.numpy as jnp
+"""Check the SEOBNRv5PHM filter against LAL and run the likelihood and sampler on CUDA."""
+
+import ctypes as ct
+import json
+
 import numpy as np
 import pytest
 from scipy.signal import lfilter
-from test_relbin import TRIGGER, P
+from test_seobnr_tables import event
 
-from gwsl import kernels
-from gwsl.coordinates import SamplingCoordinates, network_weights
-from gwsl.data import FrequencyData
-from gwsl.detectors import detector, project, response, sidereal_time
-from gwsl.kernels import seobnr
-from gwsl.prior import Bounds, PrecessingPrior, component_masses, lal_frame_spins
-from gwsl.waveforms import WAVEFORMS
+from gwsl.calibration import event_calibration
+from gwsl.coordinates import _antenna
+from gwsl.data import frequency_domain
+from gwsl.detectors import C, detector
+from gwsl.kernels import available, library
+from gwsl.kernels.cuda_aligned import Aligned
+from gwsl.kernels.seobnr import EOB, cuda_stage
+from gwsl.kernels.seobnr_tables import DETECTORS, edge_filter, event_tables, highpass_sections, prepare, prepare_arrays
+from gwsl.prior import component_masses
 
-F_REF, F_MIN = 20.0, 13.33
-NODES = np.geomspace(20.0, 448.0, 10)
+F_MIN = 13.33
 # LAL's sections for a waveform from 13.33 Hz sampled at 1024 Hz (lal.CreateREAL8IIRFilter)
 LAL_SECTIONS = [
     [0.9878156790666854, -1.9756313581333709, 0.9878156790666854, -1.0, 1.9739239759618281, -0.977338740304915],
@@ -26,33 +28,8 @@ LAL_SECTIONS = [
 ]
 
 
-def synthetic_data():
-    """Eight seconds of noise in two detectors between 20 and 448 Hz, with an IMRPhenomD signal 6 s after the start."""
-    rng = np.random.default_rng(0)
-    df = 0.125
-    f = np.arange(160, 3585) * df
-    psd = 1e-46 * (1 + (50 / f) ** 4 + (f / 300) ** 2)
-    data = {det: np.sqrt(psd / (4 * df)) * (rng.normal(size=len(f)) + 1j * rng.normal(size=len(f))) for det in ("H1", "L1")}
-    t_start = TRIGGER - 6.0
-    h_plus, h_cross = WAVEFORMS["IMRPhenomD"](jnp.asarray(f), P, F_REF)
-    for det in ("H1", "L1"):
-        f_plus, f_cross, delay = response(detector(det), P["ra"], P["dec"], P["psi"], sidereal_time(TRIGGER))
-        data[det] = data[det] + np.asarray(project(jnp.asarray(f), h_plus, h_cross, f_plus, f_cross,
-                                                   TRIGGER - t_start + P["t_c"] + delay))
-    return FrequencyData(f, df, data, {"H1": psd, "L1": psd}, t_start)
-
-
-def calibration(sigma=0.05, mu=0.01):
-    return {det: {"f": NODES, "mu_A": np.full(10, mu), "sigma_A": np.full(10, sigma), "mu_phi": np.full(10, -mu),
-                  "sigma_phi": np.full(10, sigma)} for det in ("H1", "L1")}
-
-
-def likelihood(fd, **options):
-    return kernels.seobnr_likelihood(fd, ["H1", "L1"], TRIGGER, F_REF, calibration(), f_min=F_MIN, **options)
-
-
 def test_highpass_sections():
-    assert np.array_equal(seobnr.highpass_sections(F_MIN, 1 / 1024), np.array(LAL_SECTIONS))
+    assert np.array_equal(highpass_sections(F_MIN, 1 / 1024), np.array(LAL_SECTIONS))
 
 
 def conditioned_without_passes(h, last, n_total, n1, ns, ne, constants, powers, samples=8192):
@@ -140,7 +117,7 @@ def test_conditioning(f_min, length):
     last = length - 1
     k = np.arange(len(h))
     lal = h * np.where(k < n1, 0.5 - 0.5 * np.cos(k * np.pi / n1), 1.0)
-    for c in seobnr.highpass_sections(f_min, dt):
+    for c in highpass_sections(f_min, dt):
         lal = lfilter(c[:3], [1.0, -c[4], -c[5]], lal)
         lal = lfilter(c[:3], [1.0, -c[4], -c[5]], lal[::-1])[::-1]
     lal = lal[:last + 1]
@@ -148,7 +125,7 @@ def test_conditioning(f_min, length):
     lal[len(lal) - np.arange(1, ne)] *= 0.5 - 0.5 * np.cos(np.arange(1, ne) * np.pi / ne)
     segment = np.zeros(8192, complex)
     segment[8192 - len(lal):] = lal
-    response, constants, powers = seobnr.edge_filter(f_min, dt)
+    response, constants, powers = edge_filter(f_min, dt)
     ours = conditioned_without_passes(h, last, len(h), n1, ns, ne, constants, powers)
     frequency = np.fft.fftfreq(8192, dt)
     band = (np.abs(frequency) >= 20.0) & (np.abs(frequency) <= 448.0)
@@ -158,100 +135,122 @@ def test_conditioning(f_min, length):
     assert np.linalg.norm(ours - theirs) < (1e-7 if f_min < 15.0 else 2e-6) * np.linalg.norm(theirs)
 
 
-def gpu():
+@pytest.fixture(scope="module")
+def tables():
+    if not available("cuda_eob"):
+        pytest.skip("SEOBNR CUDA library not built")
     try:
-        return jax.devices("gpu")[0]
-    except RuntimeError:
-        return None
+        driver = ct.CDLL("libcuda.so.1")
+    except OSError:
+        pytest.skip("CUDA driver not installed")
+    count = ct.c_int()
+    if driver.cuInit(0) or driver.cuDeviceGetCount(ct.byref(count)) or not count.value:
+        pytest.skip("no CUDA device")
+    return prepare(event())
 
 
-on_gpu = pytest.mark.skipif(not seobnr.built() or gpu() is None, reason="no GPU, or no kernels of SEOBNRv5PHM in the GPU library")
+def points():
+    """Thirteen precessing binaries so the last chunk is shorter than the others."""
+    rows = np.tile([36., 34., .12, -.03, .05, .04, .16, -.13, 350., .94, 2., .1, 1., .002], (13, 1))
+    rows[:, 0] += np.linspace(-1, 1, len(rows))
+    rows[:, 6] += np.linspace(.2, -.2, len(rows))
+    rows[:, -1] += np.linspace(-.004, .004, len(rows))
+    return rows
 
 
-def chart():
-    """The sampling coordinates of a prior around the signal, and their box."""
-    fd = synthetic_data()
-    gmst = sidereal_time(TRIGGER)
-    prior = PrecessingPrior(Bounds((25.0, 35.0), 0.2, 0.99, (100.0, 2000.0), (-0.1, 0.1)), ["H1", "L1"], gmst)
-    coordinates = SamplingCoordinates(prior, network_weights(fd, ["H1", "L1"]), gmst)
-    box = coordinates.box(2000.0)
-    box["tau"] = tuple(float(x) for x in prior.box["t_det"])
-    return fd, coordinates, box
+def test_chunking(tables):
+    rows = points()
+    full = EOB.from_tables(tables)
+    split = EOB.from_tables(tables, rows=5)
+    expected = full.log_likelihood(rows)
+    assert np.isfinite(expected).all()
+    np.testing.assert_array_equal(split.log_likelihood(rows), expected)
+    np.testing.assert_array_equal(split.attachment(rows), full.attachment(rows))
+    # The draw at a fixed seed depends on the index in the full input.
+    scores, draws = split.score_and_draw(rows, seed=17)
+    np.testing.assert_array_equal(scores, expected)
+    np.testing.assert_array_equal(draws, full.score_and_draw(rows, seed=17)[1])
 
 
-def physical_rows(coordinates, c):
-    """The rows of ``CompiledSeobnrLikelihood.log_likelihood`` for points of the sampling coordinates."""
-    with jax.enable_x64(True):
-        p = jax.vmap(coordinates.to_physical)({k: jnp.asarray(v, jnp.float64) for k, v in c.items()})
-        iota, chi_1, chi_2 = jax.vmap(lambda q: lal_frame_spins(q, F_REF))(p)
-        m_1, m_2 = component_masses(p["M_c"], p["q"])
-        rows = jnp.concatenate([jnp.stack([m_1, m_2], 1), chi_1, chi_2,
-                                jnp.stack([p["d_L"], iota, p["ra"], p["dec"], p["psi"], p["t_c"]], 1)], 1)
-    return np.asarray(rows)
-
-
-def points(n, seed=2):
-    """Rows of the likelihood for draws from the prior around the signal."""
-    fd, coordinates, _ = chart()
-    return fd, physical_rows(coordinates, coordinates.sample(np.random.default_rng(seed), n))
-
-
-@on_gpu
-def test_chunking():
-    fd, rows = points(12)
-    assert np.array_equal(likelihood(fd, rows=5).log_likelihood(rows), likelihood(fd).log_likelihood(rows))
-
-
-@on_gpu
-def test_antisymmetric():
-    """The antisymmetric modes come from the spins in the plane of the orbit: leaving them out changes ln L of a
-    precessing binary, and not that of one whose spins are along the axis of the orbit."""
-    fd, rows = points(12)
+def test_antisymmetric(tables):
+    """The antisymmetric modes affect a binary with in-plane spins. They vanish for aligned spins."""
+    source = event()
+    doubles, floats, first = event_tables(frequency_domain(source), source.detectors, tables["trigger"],
+                                          tables["f_ref"], event_calibration(source), F_MIN, antisymmetric=False)
+    without = EOB.from_tables(dict(tables, doubles=doubles, floats=floats, first_bin=first))
+    both = EOB.from_tables(tables)
+    rows = points()
     aligned = rows.copy()
     aligned[:, [2, 3, 5, 6]] = 0.0
-    without, both = likelihood(fd, antisymmetric=False), likelihood(fd)
-    assert np.allclose(without.log_likelihood(aligned), both.log_likelihood(aligned), rtol=0, atol=1e-6)
+    np.testing.assert_allclose(without.log_likelihood(aligned), both.log_likelihood(aligned), rtol=0, atol=1e-6)
     assert np.max(np.abs(without.log_likelihood(rows) - both.log_likelihood(rows))) > 1e-3
 
 
-@on_gpu
-def test_density():
-    fd, coordinates, box = chart()
-    like = likelihood(fd)
-    rng = np.random.default_rng(1)
-    c = coordinates.sample(rng, 48)
-    keys = list(coordinates.sampled)
-    lo, width = np.array([box[k][0] for k in keys]), np.array([box[k][1] - box[k][0] for k in keys])
-    u = ((np.stack([c[k] for k in keys], 1) - lo) / width).astype(np.float32)
-    u = u[np.all((u > 0) & (u < 1), axis=1)]
-    x = lo + width * u.astype(float)                    # the points as the kernel reads them
-    c = {k: x[:, i] for i, k in enumerate(keys)}
-    with jax.enable_x64(True):
-        log_prior = np.asarray(jax.vmap(coordinates.log_prior)({k: jnp.asarray(v) for k, v in c.items()}))
-    expected = like.log_likelihood(physical_rows(coordinates, c)) + log_prior + np.sum(np.log(width))
-    ours = np.asarray(kernels.density(like, coordinates, box)(jnp.asarray(u)))
-    assert np.array_equal(np.isfinite(ours), np.isfinite(expected))
-    finite = np.isfinite(expected)
-    assert finite.sum() >= 20
-    # the chart of the kernel rounds differently from that of Python
-    d = np.abs(ours - expected)[finite]
-    assert np.median(d) < 0.02 and np.max(d) < 0.5
+def test_density(tables):
+    """Check the prior and its Jacobian before comparing the cube density with the physical likelihood."""
+    model = EOB.from_tables(tables)
+    chart = tables["chart_eob"]
+    u = np.random.default_rng(1).random((48, 14), dtype=np.float32)
+    u[:, 9] = 0.02 + 0.05 * u[:, 9]  # put most distances inside the prior
+    u[0, 9] = 0.0                     # include a rejected point
+    rows, lp, source = model.physical(chart, u)
+    x = chart[3:17] + chart[17:31] * u.astype(float)
+    mc, lnq, d_hat, zenith = x[:, [0, 1, 9, 10]].T
+    q, distance, tc = np.exp(lnq), source[:, 9], source[:, 13]
+    valid = (100 < distance) & (distance < 2000) & (np.abs(tc) < 0.1)
+    np.testing.assert_array_equal(np.isfinite(lp), valid)
+    np.testing.assert_allclose(rows[:, :2].T, component_masses(mc, q))
+    np.testing.assert_allclose(np.linalg.norm(rows[:, 2:8].reshape(-1, 2, 3), axis=2), x[:, 2:4])
+    # The three cosines cancel the sines for the two tilts and theta_jn. All four polar angles contribute 1/2.
+    log_prior = (np.log(mc) + 0.4 * np.log1p(q) - 0.2 * lnq + np.log(np.sin(zenith)) - 4 * np.log(2)
+                 + float(chart[31]) + float(chart[32]))
+    d = distance[valid]
+    log_prior = log_prior[valid] + 2 * np.log(d) + np.log(d / d_hat[valid])
+    np.testing.assert_allclose(lp[valid], log_prior, rtol=0, atol=1e-9)
+    expected = np.full(len(u), -np.inf)
+    expected[valid] = model.log_likelihood(rows[valid]) + log_prior
+    assert np.isfinite(expected).sum() >= 20
+    np.testing.assert_allclose(model.density(chart, u), expected, rtol=1e-6, atol=1e-4)
 
 
-@on_gpu
-def test_short_run():
-    fd, coordinates, box = chart()
-    like = likelihood(fd)
-    result = kernels.latent_nested_sampling(like, coordinates, box, n_live=512, n_delete=256, head="M", block="IGGG",
-                                            n_blocks=2, n_candidates=8, width=0.5, n_modes=4,
-                                            mode_keys=["phi_jl", "cos_theta_jn"], seed=1, log=None)
-    attachment = result.samples["t_c"].copy()
-    kernels.peak_times(like, coordinates, box, result, seed=1)
-    w = result.weights
-    assert np.isfinite(result.log_evidence) and result.log_evidence > 100.0       # a signal of SNR about 25
-    assert abs(np.sum(w * result.samples["M_c"]) - P["M_c"]) < 1.0
-    shift = result.samples["t_c"] - attachment
-    chosen = w >= seobnr.WEIGHT_MIN
-    assert np.all(np.abs(shift[chosen]) < 0.01)                    # the peak of the strain is next to the attachment
-    assert np.all((result.samples["phase"] >= 0.0) & (result.samples["phase"] < 2 * np.pi))
-    assert abs(np.sum(w * result.samples["t_c"]) - P["t_c"]) < 5e-3               # the peak is at the signal's
+def injection(tables, mc, tc):
+    """Add a PhenomD signal at 400 Mpc to simulated frequency-domain noise in each detector."""
+    aligned = Aligned(ct.CDLL(str(library("cuda_aligned"))), tables)
+    amplitude, phase = aligned.templates([mc, 0.8, 0.1, -0.2])
+    h = amplitude[0] * np.exp(1j * phase[0]) / 400.0
+    ci = np.cos(2.5)
+    phi, dec = 1.9 - aligned.gmst, -1.2
+    n = np.array([np.cos(dec) * np.cos(phi), np.cos(dec) * np.sin(phi), np.sin(dec)])
+    rng = np.random.default_rng(0)
+    f = aligned.f
+    arrays = {"f": f, "t_start": tables["fd"].t_start, "trigger": tables["trigger"], "f_ref": tables["f_ref"],
+              "f_wave": F_MIN, "priors": json.dumps(event().priors)}
+    psd = 1e-46 * (1 + (50 / f) ** 4 + (f / 300) ** 2)
+    for name in DETECTORS:
+        det = detector(name)
+        fp, fx, _ = _antenna(det.tensor, n[None], np.array([1.0]))
+        t = aligned.trigger + tc - n @ det.vertex / C
+        signal = (fp[0] * (1 + ci**2) / 2 - 1j * fx[0] * ci) * h * np.exp(-2j * np.pi * f * t)
+        noise = np.sqrt(psd / (4 * aligned.df)) * (rng.normal(size=len(f)) + 1j * rng.normal(size=len(f)))
+        arrays["d_" + name], arrays["psd_" + name] = signal + noise, psd
+    return prepare_arrays(arrays)
+
+
+@pytest.mark.skipif(not available("cuda_aligned"), reason="PhenomD CUDA library not built")
+def test_short_run(tables):
+    """Recover the chirp mass and peak time of a PhenomD injection in Gaussian noise."""
+    mc, tc = 30.0, 0.02
+    data = injection(tables, mc, tc)
+    model = EOB.from_tables(data)
+    chart = data["chart_eob"]
+    keys = ("M_c", "q", "a_1", "a_2", "tilt_1", "tilt_2", "phi_12", "phi_jl", "theta_jn",
+            "d_L", "ra", "dec", "psi", "t_c")
+    result, _, _ = cuda_stage(model, chart, data["mirrors"], keys, seed=1, n_live=512, n_delete=256, log=None)
+    assert np.isfinite(result.log_evidence) and result.log_evidence > 100.0
+    assert abs(result.weights @ result.samples["M_c"] - mc) < 1.0
+    selected = result.weights >= 1e-12
+    phase, shift = model.posterior(chart, result.cube[selected], seed=1)
+    assert np.all(np.abs(shift) < 0.01)
+    assert np.all((phase >= 0.0) & (phase < 2 * np.pi))
+    peak = result.samples["t_c"][selected] + shift
+    assert abs(np.average(peak, weights=result.weights[selected]) - tc) < 5e-3

@@ -98,6 +98,8 @@ def exact_precessing_likelihood(fd, detectors, trigger_time, f_ref, calibration,
     where the kernel has not been built or the calibration splines do not have the number of nodes of the kernel."""
     from ..likelihood import N_PHASE
 
+    if waveform == "SEOBNRv5PHM":  # This CPU kernel would use the SpinTaylor angles.
+        return None
     if not available("cpu") or any(len(calibration[d]["f"]) != EXACT_NODES for d in detectors):
         return None
     f_lo, f_top = float(fd.f[0] if f_min is None else f_min), float(fd.f[-1])     # f_min: where the waveform starts

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import jax
 
-LIBRARIES = {"cpu": "libgwsl_cpu.so", "CUDA": "libgwsl_cuda.so"}
+LIBRARIES = {"cpu": "libgwsl_cpu.so", "CUDA": "libgwsl_cuda.so",
+             "cuda_aligned": "libgwsl_cuda_aligned.so", "cuda_eob": "libgwsl_cuda_eob.so"}
 HANDLERS = {"cpu": {"gwsl_likelihood": "gwsl_likelihood_cpu", "gwsl_density": "gwsl_density_cpu",
                     "gwsl_de_stage": "gwsl_de_stage_cpu", "gwsl_latent_stage": "gwsl_latent_stage_cpu",
                     "gwsl_precessing_likelihood": "gwsl_precessing_likelihood_cpu",
@@ -18,12 +19,7 @@ HANDLERS = {"cpu": {"gwsl_likelihood": "gwsl_likelihood_cpu", "gwsl_density": "g
                      "gwsl_density": "gwsl_density_cuda", "gwsl_latent_stage": "gwsl_latent_stage_cuda",
                      "gwsl_precessing_likelihood": "gwsl_precessing_likelihood_cuda",
                      "gwsl_precessing_density": "gwsl_precessing_density_cuda",
-                     "gwsl_precessing_latent_stage": "gwsl_precessing_latent_stage_cuda",
-                     # SEOBNRv5PHM: on the GPU only
-                     "gwsl_seobnr_density": "gwsl_seobnr_density_cuda",
-                     "gwsl_seobnr_likelihood": "gwsl_seobnr_likelihood_cuda",
-                     "gwsl_seobnr_latent_stage": "gwsl_seobnr_latent_stage_cuda",
-                     "gwsl_seobnr_posterior": "gwsl_seobnr_posterior_cuda"}}
+                     "gwsl_precessing_latent_stage": "gwsl_precessing_latent_stage_cuda"}}
 _registered = set()
 
 

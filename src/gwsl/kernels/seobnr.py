@@ -1,315 +1,456 @@
-"""The likelihood of SEOBNRv5PHM as compiled kernels for the GPU (``likelihood/seobnr_gpu.cuh`` and
-``waveforms/seobnr/``).
+"""Synchronous NumPy interface to the SEOBNRv5PHM CUDA kernels."""
 
-SEOBNRv5PHM is a time-domain model, so its likelihood is not binned: for every point the kernels make the waveform
-(the dynamics, the merger and ringdown, and the samples of the strain), condition and transform it as the LVK analyses
-do (pySEOBNR 0.3.5 with LAL's conditioning), and sum over every frequency of the band. The likelihood is marginalised
-over the reference phase and, to first order, over the calibration (see ``seobnr_marginal_gpu.cuh``). The kernels are
-those of the density and of the latent stage of the compiled samplers (``gwsl.kernels.density`` and
-``latent_nested_sampling``), for the precessing chart of ``gwsl.coordinates`` without a linear-free shift: the time
-coordinate is the arrival time of the attachment of the merger and ringdown, which ``peak_times`` turns into that
-of the peak of the strain.
+import ctypes as ct
+import hashlib
+import time
+from dataclasses import dataclass
 
-The kernels are built for 8192 samples of the segment, two detectors and ten calibration nodes, on a GPU of SM 8.x
-(an A100, an L4). A batch goes through them in chunks of rows that fit the memory of the device.
-"""
-import ctypes
-from functools import partial
-
-import jax
-import jax.numpy as jnp
 import numpy as np
-from scipy.signal import lfilter
+from scipy.special import logsumexp
 
-from ..calibration import _node_matrix, calibrated, within_nodes
-from ..detectors import OMEGA_EARTH, detector, sidereal_time
-from .library import available, library, register
-from .sampling import _static, chart_array
+from ..sampler import Result as SamplerResult
+from .library import library
+from .precessing import PRECESSING_PARAMETERS
+from .sampling import CHART_SIZE, MAX_DIMENSIONS
 
-SAMPLES = 8192             # the samples of the segment (kSampCap)
-N_DETECTORS, N_NODES = 2, 10
-STRAIN_SCALE = 2.0 ** 70   # the factor of the strain in the single-precision sums (kStrainScale)
-POSTERIOR_ROWS = 4096      # the points of ``peak_times`` come in multiples of this (seobnr.cu)
-WEIGHT_MIN = 1e-12         # the points with a smaller posterior weight get no peak time of their own
-EDGE_FOLDS = 12.0          # the e-folds of a mode of the high-pass filter that its sums and its correction reach
-EDGE_CONSTANTS = 278       # the doubles of the filter in the header (kEdgeConstants)
+LOG_VOLUME = 3 + 2 * MAX_DIMENSIONS  # Offset in density/chart.h.
 
 
-def highpass_sections(f_min, dt, order=8, attenuation=0.99):
-    """The second-order sections of LAL's high-pass filter of the conditioning of a time-domain waveform
-    (``XLALHighPassREAL8TimeSeries(series, f_min, 0.99, 8)``): a Butterworth filter of order 8, designed in the
-    w-plane and mapped to the z-plane as LAL does (``XLALWToZCOMPLEX16ZPGFilter``, ``XLALCreateREAL8IIRFilter``).
-
-    Returns:
-        (4, 6): the direct coefficients (3) and the recursive coefficients (3) of each section.
-    """
-    wc = np.tan(np.pi * f_min * dt) * (1.0 / np.sqrt(attenuation) - 1.0) ** (0.5 / order)
-    sections = []
-    for i in range(order // 2):
-        theta = np.pi * (i + 0.5) / order
-        ar, ai = wc * np.cos(theta), wc * np.sin(theta)
-        factors = [-1j, -1j]                       # the two zeros at w = 0 go to z = 1
-        poles = []
-        for pr in (ar, -ar):                       # the pair of poles of the section
-            if abs(1.0 + ai) > abs(pr):
-                ratio = -pr / (1.0 + ai)
-                denominator = 1.0 + ai - ratio * pr
-                pole = complex((1.0 - ai + ratio * pr) / denominator, (pr - ratio * (1.0 - ai)) / denominator)
-            else:
-                ratio = -(1.0 + ai) / pr
-                denominator = -pr + ratio * (1.0 + ai)
-                pole = complex(((1.0 - ai) * ratio + pr) / denominator, (pr * ratio - 1.0 + ai) / denominator)
-            poles.append(pole)
-            factors.append(complex(ratio / denominator, 1.0 / denominator))
-        by_size = sorted(range(4), key=lambda k: abs(factors[k]))      # small with large, as LAL multiplies them
-        gain = (factors[by_size[0]] * factors[by_size[3]]) * (factors[by_size[1]] * factors[by_size[2]])
-        pole = next(p for p in poles if p.imag > 0)
-        sections.append([gain.real, -2.0 * gain.real, gain.real, -1.0, 2.0 * pole.real,
-                         -(pole.real * pole.real + pole.imag * pole.imag)])
-    return np.array(sections)
+class _Input(ct.Structure):
+    _fields_ = [
+        ("doubles", ct.c_void_p),
+        ("floats", ct.c_void_p),
+        ("nd", ct.c_int),
+        ("nf", ct.c_int),
+        ("n_bins", ct.c_int),
+        ("first_bin", ct.c_int),
+        ("rows", ct.c_int),
+        ("relative", ct.c_void_p),
+        ("length", ct.c_int),
+        ("count", ct.c_int),
+        ("edge_table", ct.c_void_p),
+        ("edge_size", ct.c_int),
+    ]
 
 
-def edge_filter(f_min, dt):
-    """LAL's high-pass filter in the form the kernels apply it in, without a pass over the series
-    (``condition_row_f`` of ``seobnr_marginal_gpu.cuh``).
-
-    On an endless line the forward and reverse passes of the four sections are a product with a real response in
-    frequency: k[0] = kappa0 and k[j] = sum_i alpha_i p_i^|j| over the eight poles of the sections. A series is
-    finite, and each pass loses what leaves it, which adds decaying modes p_i^n of the sections inside the series at
-    its two ends. Their sizes are linear in the sums of the series with the modes from that end: the two maps here,
-    which come from LAL's passes on single samples near an end.
-
-    Returns:
-        response: a function of the frequency [Hz]: the factor of the filter on an endless line.
-        constants: (EDGE_CONSTANTS,) doubles for the header: kappa0, the reach of the mode of each section
-            [samples], the pole of each section in the upper half plane (re, im), alpha of these poles, the map
-            (8, 8, 2) at the end and that at the start, and a pad. A pole of an odd index is the conjugate of the one
-            before it, and so are its alpha and its power.
-        powers: p^d of the upper pole of each section for d below its reach, one section after another (complex64).
-    """
-    sections = highpass_sections(f_min, dt)
-    transfer = lambda c, zinv: (c[0] + c[1] * zinv + c[2] * zinv ** 2) / (1.0 - c[4] * zinv - c[5] * zinv ** 2)
-    upper = np.array([complex(c[4] / 2, np.sqrt(-c[5] - c[4] ** 2 / 4)) for c in sections])
-    poles = np.stack([upper, upper.conj()], 1).ravel()
-    alpha = np.ones(8, complex)                           # the residue of each pole of the passes on an endless line
-    for i, pole in enumerate(poles):
-        for s, c in enumerate(sections):
-            if s == i // 2:                               # its own section, without the factor of this pole
-                alpha[i] *= (c[0] + c[1] / pole + c[2] / pole ** 2) / (1.0 - poles[i ^ 1] / pole) * transfer(c, pole)
-            else:
-                alpha[i] *= transfer(c, 1.0 / pole) * transfer(c, pole)
-    at_nyquist = np.prod([abs(transfer(c, -1.0)) ** 2 for c in sections])
-    kappa0 = float(np.real(at_nyquist + np.sum(2 * alpha * poles / (1 + poles))))
-    line = lambda j: np.where(j == 0, kappa0, np.real(np.sum(alpha * poles ** np.abs(j)[..., None], axis=-1)))
-
-    def passes(x):
-        for c in sections:
-            x = lfilter(c[:3], [1.0, -c[4], -c[5]], x)
-            x = lfilter(c[:3], [1.0, -c[4], -c[5]], x[::-1])[::-1]
-        return x
-
-    folds = -1.0 / np.log(np.abs(upper))                  # the samples of an e-fold of each section
-    reach = np.minimum(np.ceil(EDGE_FOLDS * folds), SAMPLES).astype(int)
-    # the passes on single samples at these places from an end: the modes that they leave there, against the sums
-    fit = int(30 * folds.max())
-    places = np.unique(np.round(folds.max() * np.array([0, .035, .08, .14, .2, .3, .41, .55, .71, .9, 1.1, 1.4, 1.7,
-                                                         2.2, 2.75, 3.4])).astype(int))
-    n = np.arange(2 * fit)
-    maps = []
-    for at_end in (True, False):
-        where = n[fit:] if at_end else n[:fit]
-        modes = poles[None, :] ** (n[-1] - where if at_end else where)[:, None]
-        sums, sizes = [], []
-        for place in places:
-            at = n[-1] - place if at_end else place
-            x = np.zeros(len(n))
-            x[at] = 1.0
-            sizes.append(np.linalg.lstsq(modes, (passes(x)[where] - line(where - at)).astype(complex), rcond=None)[0])
-            sums.append(poles ** place)
-        maps.append(np.linalg.lstsq(np.array(sums), np.array(sizes), rcond=None)[0].T)
-
-    def response(f):
-        zinv = np.exp(-2j * np.pi * np.asarray(f, float) * dt)
-        return np.prod([np.abs(transfer(c, zinv)) ** 2 for c in sections], axis=0)
-
-    pairs = lambda z: np.stack([z.real, z.imag], -1).ravel()
-    constants = np.concatenate([[kappa0], reach, pairs(upper), pairs(alpha[::2]), pairs(maps[0]), pairs(maps[1]), [0.0]])
-    powers = np.concatenate([upper[s] ** np.arange(reach[s]) for s in range(4)]).astype(np.complex64)
-    return response, constants, powers
+def _points(x, dtype):
+    x = np.ascontiguousarray(x, dtype=dtype)
+    if x.ndim != 2 or x.shape[1] != 14 or not len(x):
+        raise ValueError("expected a nonempty (n, 14) array")
+    return x
 
 
-def built():
-    """Whether there is a GPU library with the kernels of SEOBNRv5PHM."""
-    if not available("CUDA"):
-        return False
-    try:
-        return hasattr(ctypes.cdll.LoadLibrary(str(library("CUDA"))), "gwsl_seobnr_density_cuda")
-    except OSError:                                 # no CUDA runtime on this machine
-        return False
+def _chart(x):
+    x = np.ascontiguousarray(x, dtype=np.float32)
+    if x.shape != (CHART_SIZE,) or x[1] != 1 or x[2] != MAX_DIMENSIONS:
+        raise ValueError("expected 62 floats for the precessing chart")
+    return x
 
 
-def chunk_rows(n_bins, share=0.8):
-    """The rows of a batch that go through the kernels at once: as many as fit in ``share`` of the free memory of
-    the GPU. 0 means the whole batch, where there are no kernels or the memory is not known."""
-    if not built() or jax.default_backend() != "gpu":
-        return 0
-    stats = jax.devices()[0].memory_stats() or {}
-    if "bytes_limit" not in stats:
-        return 0
-    lib = ctypes.cdll.LoadLibrary(str(library("CUDA")))
-    lib.gwsl_seobnr_bytes.restype, lib.gwsl_seobnr_bytes.argtypes = ctypes.c_size_t, [ctypes.c_int, ctypes.c_int]
-    a_row = lib.gwsl_seobnr_bytes(2, n_bins) - lib.gwsl_seobnr_bytes(1, n_bins)
-    return max(1, int(share * (stats["bytes_limit"] - stats.get("bytes_in_use", 0)) // a_row))
+class EOB:
+    """CUDA SEOBNRv5PHM likelihood, projections and latent sampler of a two-detector event."""
 
+    def __init__(
+        self,
+        lib,
+        doubles,
+        floats,
+        n_bins,
+        first_bin,
+        rows=4096,
+        relative=(),
+        count=0,
+        edge_table=(),
+    ):
+        self.lib = lib
+        self.n_bins = int(n_bins)
+        self.first_bin = int(first_bin)
+        self.rows = int(rows)
+        if self.rows < 1:
+            raise ValueError("expected a positive number of CUDA workspace rows")
+        self.doubles = np.ascontiguousarray(doubles, dtype=np.float64)
+        self.floats = np.ascontiguousarray(floats, dtype=np.float32)
+        self.relative = np.ascontiguousarray(relative, dtype=np.float32)
+        self.edge_table = np.ascontiguousarray(edge_table, dtype=np.float32)
+        if self.edge_table.size or self.relative.size or count:
+            if not isinstance(count, (int, np.integer)) or not 4 <= count <= 428:
+                raise ValueError("expected 4 to 428 frequency bins")
+            n_edges = count + 1
+            if self.relative.size != 349 * count + 5330 + 24 * n_edges:
+                raise ValueError("invalid relative summary length")
+            pitch = (n_edges + 15) // 16 * 16
+            if (
+                self.edge_table.shape != (32 + 416 * 36 * pitch,)
+                or not np.isfinite(self.edge_table).all()
+                or (self.edge_table[8:17] <= 0).any()
+                or n_edges == pitch
+            ):
+                raise ValueError("invalid spectral projection")
+        self.args = _Input(
+            self.doubles.ctypes.data,
+            self.floats.ctypes.data,
+            self.doubles.size,
+            self.floats.size,
+            self.n_bins,
+            self.first_bin,
+            self.rows,
+            self.relative.ctypes.data,
+            self.relative.size,
+            int(count),
+            self.edge_table.ctypes.data,
+            self.edge_table.size,
+        )
 
-@partial(jax.jit, static_argnames=("attributes",))
-def _likelihood_call(points, arrays, attributes):
-    out = jax.ShapeDtypeStruct((points.shape[0],), jnp.float64)
-    return jax.ffi.ffi_call("gwsl_seobnr_likelihood", out)(points, *arrays, **dict(attributes))
+    @classmethod
+    def from_event(cls, event, prior):
+        """Prepare the full SEOBNR likelihood for an event and its precessing prior."""
+        from .seobnr_tables import prepare
 
+        return cls.from_tables(prepare(event, prior))
 
-class CompiledSeobnrLikelihood:
-    """The likelihood of SEOBNRv5PHM for the data of an event, as the compiled density and stages take it (see
-    ``seobnr_likelihood``).
+    @classmethod
+    def from_tables(cls, event, rows=4096):
+        """Open the full likelihood with the data and calibration tables of one event."""
+        path = library("cuda_eob")
+        if not path.is_file():
+            raise RuntimeError(f"SEOBNRv5PHM requires the CUDA library {path}. Build it with scripts/build_kernels.sh")
+        lib = ct.CDLL(str(path))
+        model = cls(lib, event["doubles"], event["floats"], event["n_bins"], event["first_bin"], rows)
+        model.tables = event
+        return model
 
-    Attributes:
-        stage_arrays, stage_attributes: the tables of the event, as arguments and attributes of the custom calls.
-        n_bins: the number of frequencies of the band.
-    """
+    def _call(self, method, *args):
+        call = getattr(self.lib, "gwsl_cuda_eob_" + method)
+        call.restype = ct.c_char_p
+        error = call(
+            ct.byref(self.args),
+            *(ct.c_void_p(a.ctypes.data) if isinstance(a, np.ndarray) else a for a in args),
+        )
+        if error is not None:
+            raise RuntimeError(error.decode())
 
-    prefix = "gwsl_seobnr"
-
-    def __init__(self, arrays, attributes, n_bins):
-        register()
-        self.stage_arrays = [jnp.asarray(a) for a in arrays]
-        self.stage_attributes, self.n_bins = attributes, n_bins
+    def __call__(self, points):
+        """Evaluate a batch of physical parameter rows at the attachment time."""
+        return self.log_likelihood(points)
 
     def log_likelihood(self, points):
-        """The log likelihood of physical points, marginalised over the reference phase and the calibration, in
-        double precision (minus infinity where a point has no waveform).
+        p = _points(points, np.float64)
+        if self.edge_table.size and np.any(p[:, 0] < p[:, 1]):
+            raise ValueError("edge likelihood requires ordered masses and corresponding spin labels")
+        ll = np.empty(len(p), np.float64)
+        self._call("likelihood", len(p), p, ll, None)
+        return ll
 
-        Args:
-            points: (n, 14): m_1, m_2 [solar masses], chi_1 (3) and chi_2 (3) in LAL's frame at the reference phase 0
-                (``gwsl.prior.lal_frame_spins``), d_L [Mpc], iota, ra, dec, psi, and the arrival time of the centre
-                of the signal at the centre of the Earth, less the trigger time [s].
+    def reference(self, points):
+        """Return full likelihoods and the flattened spectra of the first point."""
+        if self.relative.size:
+            raise ValueError("reference capture requires the full SEOBNR model")
+        p = _points(points, np.float64)
+        ll = np.empty(len(p), np.float64)
+        raw = np.empty(2 * 5 * self.n_bins, np.complex64)
+        self._call("likelihood", len(p), p, ll, raw)
+        return ll, raw
+
+    def attachment(self, points):
+        """Return the state of each binary at merger attachment in the coprecessing frame."""
+        if self.relative.size:
+            raise ValueError("state capture requires the full SEOBNR model")
+        p = _points(points, np.float64)
+        # Columns are the orbital phase, two spin vectors and a unit quaternion.
+        fields = np.empty((len(p), 11), np.float64)
+        for start in range(0, len(p), self.rows):
+            chunk = slice(start, start + self.rows)
+            self._call("attachment", len(p[chunk]), p[chunk], fields[chunk])
+        if not np.isfinite(fields).all():
+            raise ValueError("invalid SEOBNR trajectory at a stencil point")
+        return fields
+
+    def physical(self, chart, u):
+        """Return phase-zero rows, log prior plus log volume, and 14 source/extrinsic parameters."""
+        u = _points(u, np.float32)
+        lp = np.empty(len(u), np.float64)
+        p = np.empty(u.shape, np.float64)
+        samples = np.empty_like(p)
+        self._call("project", len(u), _chart(chart), u, p, lp, samples)
+        return p, lp, samples
+
+    def density(self, chart, u):
+        u = _points(u, np.float32)
+        l = np.empty(len(u), np.float32)
+        self._call("density", len(u), _chart(chart), u, l)
+        return l
+
+    def score_and_draw(self, points, seed):
+        """Full marginal and one conditional phase draw per rescore row."""
+        if self.relative.size:
+            raise ValueError("phase sampling requires the full SEOBNR model")
+        p = _points(points, np.float64)
+        scores = np.empty(len(p), np.float64)
+        draws = np.empty_like(scores)
+        self._call("score_and_draw", len(p), p, ct.c_uint64(int(seed)), scores, draws)
+        return scores, draws
+
+    def posterior_at_phase(self, points, draws):
+        """Recover the peak time using conditional phases drawn at the full rescore."""
+        if self.relative.size:
+            raise ValueError("phase recovery requires the full SEOBNR model")
+        p = _points(points, np.float64)
+        d = np.ascontiguousarray(draws, dtype=np.float64)
+        if d.shape != (len(p),) or not np.isfinite(d).all():
+            raise ValueError("expected one finite phase per physical row")
+        phase = np.empty(len(p), np.float32)
+        shift = np.empty_like(phase)
+        self._call("peak_at_phase", len(p), p, d, phase, shift)
+        return phase, shift
+
+    def posterior(self, chart, u, seed):
+        if self.relative.size:
+            raise ValueError("phase recovery requires the full SEOBNR model")
+        u = _points(u, np.float32)
+        phase = np.empty(len(u), np.float32)
+        shift = np.empty_like(phase)
+        self._call("posterior", len(u), _chart(chart), u, ct.c_uint64(int(seed)), phase, shift)
+        return phase, shift
+
+    def sample(
+        self,
+        chart,
+        mirrors,
+        u0,
+        l0,
+        log_x0,
+        seed,
+        n_delete,
+        n_candidates=8,
+        head="",
+        block="I" + "G" * 11,
+        n_blocks=2,
+        width=2.0,
+        dlogz=0.1,
+        max_iter=1000,
+    ):
+        """Return dead points and sorted live points as (cube, log density, iteration count)."""
+        u0 = _points(u0, np.float32)
+        l0 = np.ascontiguousarray(l0, dtype=np.float32)
+        if l0.shape != (len(u0),) or not np.isfinite(l0).all():
+            raise ValueError("expected one finite log density per live point")
+        planes = np.ascontiguousarray(mirrors, dtype=np.float32).reshape(-1, 4).astype(np.float64)
+        if not (
+            0 < n_delete <= min(len(u0) - 2, 4096)
+            and len(u0) <= 12288
+            and 1 <= max_iter <= 100000
+            and 1 <= n_candidates <= 16
+            and 1 <= n_blocks <= 64
+        ):
+            raise ValueError("invalid n_delete or max_iter")
+        size = len(u0) + int(n_delete) * int(max_iter)
+        u = np.empty((size, 14), np.float32)
+        l = np.empty(size, np.float32)
+        it = ct.c_int()
+        ms = ct.c_float()
+        self._call(
+            "stage",
+            len(u0),
+            _chart(chart),
+            u0,
+            l0,
+            ct.c_float(log_x0),
+            ct.c_uint64(int(seed)),
+            int(n_delete),
+            int(n_candidates),
+            head.encode("ascii"),
+            block.encode("ascii"),
+            int(n_blocks),
+            ct.c_float(width),
+            ct.c_float(dlogz),
+            int(max_iter),
+            len(planes),
+            planes,
+            ct.byref(it),
+            u,
+            l,
+            ct.byref(ms),
+        )
+        self.stage_seconds = ms.value / 1000.0
+        end = len(u0) + it.value * int(n_delete)
+        return u[:end].copy(), l[:end].copy(), it.value
+
+    def spectral_edges(self, points, phases, stride=8, *, edges=None):
+        """Conditioned source helicities at fixed phases, with attachment at time zero.
+
+        Returns complex64 [row, harmonic 1..4, helicity, edge]. The two slots
+        multiply Fplus + i Fcross and Fplus - i Fcross, respectively. They
+        retain the supplied distance, inclination and scaled strain units.
+        The detector delay and geocentric arrival time have been removed.
+        Invalid SEOBNR solutions produce rows of NaNs.
         """
-        with jax.enable_x64(True):
-            out = _likelihood_call(jnp.asarray(points, jnp.float64), tuple(self.stage_arrays),
-                                   _static(self.stage_attributes))
-        return np.asarray(out)
+        p = _points(points, np.float64)
+        if (
+            not isinstance(stride, (int, np.integer))
+            or isinstance(stride, bool)
+            or stride < 1
+            or (self.n_bins - 1) % stride
+        ):
+            raise ValueError("stride must span the frequency band exactly")
+        if self.relative.size:
+            raise ValueError("spectral edge capture requires the full SEOBNR model")
+        base = np.ascontiguousarray(np.broadcast_to(phases, (len(p),)), dtype=np.float64)
+        if not np.isfinite(base).all():
+            raise ValueError("expected finite base phases")
+        idx = np.ascontiguousarray([] if edges is None else edges, dtype=np.int32)
+        if edges is not None and (
+            idx.ndim != 1
+            or idx.size < 2
+            or idx[0] != 0
+            or idx[-1] != self.n_bins - 1
+            or np.any(np.diff(idx) <= 0)
+            or np.any(idx % stride)
+            or not np.array_equal(idx, edges)
+        ):
+            raise ValueError("invalid capture grid")
+        count = len(idx) if len(idx) else 1 + (self.n_bins - 1) // stride
+        out = np.empty((len(p), 4, 2, count), np.complex64)
+        self._call("spectral_edges", len(p), p, base, int(stride), out, idx, len(idx))
+        return out
+
+    def sample_posterior(self, seed=1, log=print, *, direct=False):
+        """Use the same full likelihood for each refit, the posterior correction and the direct control."""
+        from .cuda_aligned import run_aligned
+        from .seobnr_edges import refit, reweight_rows, reweighting_ess
+
+        start = time.perf_counter()
+        tables = self.tables
+        chart = tables["chart_eob"]
+        info = {"seed": seed, "direct": direct, "rows": self.rows, "adaptive": None if direct else 60, "stages": []}
+        physical = None
+        if not direct:
+            t = time.perf_counter()
+            result, info["aligned"] = run_aligned(tables, seed)
+            info["aligned"]["seconds"] = time.perf_counter() - t
+            if log is not None:
+                log(f"IMRPhenomD search and three stages in {info['aligned']['seconds']:.2f} s")
+
+        # Each call starts with a fresh prior draw. Only the frozen likelihood depends on the previous stage.
+        for offset in ((4000,) if direct else (3000, 4000)):
+            model, stage = self, {}
+            if not direct:
+                window = tables["bounds"].t_c if physical is None else None
+                model, stage = refit(self, result, physical, window, info["adaptive"])
+            result, physical, stats = cuda_stage(model, chart, tables["mirrors"], PRECESSING_PARAMETERS,
+                                                 seed + offset, log=log)
+            info["stages"].append({**stage, **stats})
+
+        if not direct:
+            result.pre_correction = {"weights": result.weights, "log_weights": result.log_weights,
+                                     "log_likelihood": result.log_likelihood, "t_attach": result.samples["t_c"]}
+            _, info["correction"] = reweight_rows(self, result, lambda i: physical[i], final=True, draw_seed=seed)
+        t = time.perf_counter()
+        selected = result.weights >= 1e-12
+        if direct:
+            phase, shift = self.posterior(chart, result.cube[selected], seed)
+        else:
+            phase, shift = self.posterior_at_phase(physical[selected], result.posterior_phase[selected])
+        w = result.weights[selected]
+        phases = np.zeros_like(result.weights)
+        shifts = np.full_like(result.weights, w @ shift / w.sum())
+        phases[selected], shifts[selected] = phase, shift
+        samples = result.samples
+        samples["t_attach"] = samples["t_c"]
+        samples["t_c"], samples["phase"] = samples["t_attach"] + shifts, phases
+        info["peak_seconds"] = time.perf_counter() - t
+
+        settings = result.settings
+        counts = live_counts(settings["n_live"], settings["n_delete"], result.n_iterations)
+        result.log_evidence_error = volume_error(result.log_weights, counts, settings["seed"] + 1, stats["log_x0_error"])
+        result.settings = {**settings, "seed": seed, "waveform": "SEOBNRv5PHM", "full_reweight": not direct, "dlogz": 0.1}
+        result.time_sampling = sum(s["time_sampling"] for s in info["stages"])
+        if not direct:
+            result.time_sampling += sum(s["time_sampling"] for s in info["aligned"]["stages"])
+            pre = result.pre_correction
+            info["reweighting"] = reweighting_ess(pre["weights"], pre["log_likelihood"], result.log_likelihood)
+        info["time_total"] = time.perf_counter() - start
+        return result, info
 
 
-def seobnr_likelihood(fd, detectors, trigger_time, f_ref, calibration, f_min=None, rows=None, antisymmetric=True):
-    """The likelihood of SEOBNRv5PHM for the data of one event.
+def live_counts(n_live, n_delete, iterations):
+    """The live count at each deletion and at each point of the final live set."""
+    return np.r_[np.tile(n_live - np.arange(n_delete), iterations), n_live - np.arange(n_live)]
 
-    Args:
-        fd: the data in the frequency domain (a ``gwsl.data.FrequencyData``).
-        detectors: the names of the two detectors.
-        trigger_time: the GPS time of the trigger.
-        f_ref: the reference frequency [Hz].
-        calibration: the prior on the calibration of each detector (``gwsl.calibration.event_calibration``), with the
-            same ten nodes in both detectors.
-        f_min: the frequency at which the waveform starts [Hz], by default the start of the band.
-        rows: the rows of a batch that go through the kernels at once, by default as many as the memory of the GPU
-            holds (``chunk_rows``). The results do not depend on it.
-        antisymmetric: whether the model has its antisymmetric modes, those of (2,2), (3,3) and (4,4): the LVK
-            analyses of GWTC-5.0 ran it with them, those of GWTC-4.1 without (pySEOBNR's default).
 
-    Returns:
-        A ``CompiledSeobnrLikelihood``.
+def quadrature(log_density, n_live, n_delete, iterations, log_x0):
+    """Return normalized log weights and log evidence, including the initial rejection volume."""
+    shrink = -1.0 / live_counts(n_live, n_delete, iterations)
+    log_w = np.asarray(log_density, float) + np.cumsum(shrink) - shrink + np.log(-np.expm1(shrink)) + log_x0
+    log_z = float(logsumexp(log_w))
+    return log_w - log_z, log_z
+
+
+@dataclass
+class Result(SamplerResult):
+    """Keep the log quadrature and the coordinates needed for the full likelihood correction."""
+
+    log_weights: np.ndarray = None
+    cube: np.ndarray = None
+    pre_correction: dict = None
+    posterior_phase: np.ndarray = None
+
+
+def volume_error(log_weights, counts, seed, initial_error, draws=200):
+    """Spread of log evidence under the same random shrinkage as de.simulated_log_evidence.
+
+    Perturb the volumes of the final quadrature in deletion order. The likelihood can have
+    a full correction at each row. The common normalization cancels in the standard deviation.
     """
-    if len(detectors) != N_DETECTORS:
-        # shortcut: the kernels have two detectors at compile time (kDetN), upgrade when another network is analysed
-        raise NotImplementedError(f"the kernels of SEOBNRv5PHM are built for {N_DETECTORS} detectors")
-    nodes = [np.asarray(calibration[det]["f"], float) for det in detectors]
-    if any(len(n) != N_NODES for n in nodes) or not np.allclose(nodes[0], nodes[1], rtol=1e-9, atol=0):
-        raise NotImplementedError(f"the kernels of SEOBNRv5PHM are built for the same {N_NODES} calibration nodes in "
-                                  "both detectors")
-    f, df = np.asarray(fd.f, float), float(fd.df)
-    n_bins, first_bin = len(f), round(float(f[0]) / df)
-    if not np.allclose(f, (first_bin + np.arange(n_bins)) * df, rtol=0, atol=1e-6 * df):
-        raise ValueError("the frequencies are not multiples of the frequency step")
-    if first_bin + n_bins > SAMPLES // 2 + 1:
-        # shortcut: the transform is in the shared memory of a block, upgrade with a transform in global memory
-        raise NotImplementedError(f"the band reaches {f[-1]} Hz, above the Nyquist frequency of the {SAMPLES} samples "
-                                  f"of the segment that the kernels of SEOBNRv5PHM are built for ({SAMPLES // 2 * df} Hz)")
-    dt = 1.0 / (SAMPLES * df)
-    f_min = float(f[0] if f_min is None else f_min)
-
-    # the four functions of the calibration spline of each frequency in its interval, and the first bin of each
-    # interval (then the number of bins)
-    log_nodes = np.linspace(np.log10(nodes[0][0]), np.log10(nodes[0][-1]), N_NODES)
-    if not np.allclose(log_nodes, np.log10(nodes[0]), rtol=0, atol=1e-6):
-        raise ValueError("the nodes are not equally spaced in log f")
-    x = (np.log10(within_nodes(f, nodes[0])) - log_nodes[0]) / (log_nodes[1] - log_nodes[0])
-    interval = np.clip(np.floor(x).astype(int), 0, N_NODES - 2)
-    b = x - interval
-    a = 1 - b
-    spline = np.stack([a, b, (a ** 3 - a) / 6, (b ** 3 - b) / 6], 1)
-    first = np.concatenate([np.searchsorted(interval, np.arange(N_NODES - 1)), [n_bins]])
-
-    # the data calibrated with the mean of the prior, and their weights 4 df / S (none where the PSD is infinite)
-    mean = calibrated(fd, calibration)
-    data = np.stack([np.asarray(mean.data[det], complex) for det in detectors])
-    weights = np.stack([np.where(np.isfinite(mean.psd[det]), 4 * df / mean.psd[det], 0.0) for det in detectors])
-    geometry = np.stack([np.concatenate([d.tensor.ravel(), d.vertex, [0.0]]) for d in map(detector, detectors)])
-    variances = [np.asarray(calibration[det][k], float) ** 2 for k in ("sigma_A", "sigma_phi") for det in detectors]
-    # the header of seobnr_gpu.cuh (SEOBNR_HEADER doubles); the last scalar is 1 for the model without its
-    # antisymmetric modes
-    scalars = [sidereal_time(trigger_time), OMEGA_EARTH, trigger_time - fd.t_start, f_ref, f_min, dt, df,
-               0.0 if antisymmetric else 1.0]
-    # the high-pass filter of the conditioning: its response is a factor of the waveform at each frequency, so of the
-    # single-precision arrays that the sums are made with
-    response, filter_constants, powers = edge_filter(f_min, dt)
-    gain = response(f)
-    header = np.concatenate([scalars, geometry.ravel(), _node_matrix(N_NODES).ravel(), *variances, first,
-                             filter_constants])
-    pairs = lambda z: np.stack([z.real, z.imag], -1)
-    doubles = np.concatenate([header, pairs(data).ravel(), weights.ravel(), spline.ravel()])
-    floats = np.concatenate([pairs(data * weights * gain / STRAIN_SCALE).ravel(),
-                             (weights * gain ** 2 / STRAIN_SCALE ** 2).ravel(), spline.ravel(), pairs(powers).ravel()])
-    arrays = [np.ascontiguousarray(doubles, np.float64).view(np.uint32), np.ascontiguousarray(floats, np.float32)]
-    attributes = {"n_bins": np.int32(n_bins), "first_bin": np.int32(first_bin),
-                  "rows": np.int32(chunk_rows(n_bins) if rows is None else rows)}
-    return CompiledSeobnrLikelihood(arrays, attributes, n_bins)
+    rng = np.random.default_rng(seed)
+    mean = -1.0 / counts
+    sims = np.empty(draws)
+    for first in range(0, draws, 8):
+        n = min(8, draws - first)
+        t = np.log(rng.random((n, len(counts)))) / counts
+        diff = t - mean
+        log_ratio = np.cumsum(diff, axis=1) - diff + np.log(np.expm1(t) / np.expm1(mean))
+        sims[first:first+n] = logsumexp(log_weights + log_ratio, axis=1)
+    return float(np.hypot(sims.std(), initial_error))
 
 
-@partial(jax.jit, static_argnames=("attributes",))
-def _posterior_call(u, words, chart, arrays, attributes):
-    out = jax.ShapeDtypeStruct((u.shape[0],), jnp.float32)
-    return jax.ffi.ffi_call("gwsl_seobnr_posterior", (out, out))(u, words, chart, *arrays, **dict(attributes))
-
-
-def peak_times(likelihood, coordinates, box, result, seed):
-    """Give the samples of a run their reference phase and the time of their peak, in place.
-
-    The sampler has neither: its likelihood is the marginal over the phase, and its time is that of the centre of the
-    signal. For each sample with a posterior weight of at least ``WEIGHT_MIN``, the kernel draws a phase from the
-    likelihood of the sample on its grid of phases, makes the waveform at that phase, and gives the time of its peak
-    less that of its centre, which is added to ``t_c``. The other samples get a phase of zero and the mean shift of
-    those, weighted by the posterior.
-
-    Args:
-        likelihood: the ``CompiledSeobnrLikelihood`` of the run.
-        coordinates, box: its sampling coordinates and their box.
-        result: its ``gwsl.sampler.Result``; ``samples`` gains ``phase``, and ``t_c`` becomes the time of the peak.
-        seed: the seed of the phases.
-    """
-    keys = list(coordinates.sampled)
-    lo = np.array([box[k][0] for k in keys])
-    width = np.array([box[k][1] - box[k][0] for k in keys])
-    chosen = np.flatnonzero(result.weights >= WEIGHT_MIN)
-    u = ((np.stack([result.samples[k][chosen] for k in keys], 1) - lo) / width).astype(np.float32)
-    pad = -len(u) % POSTERIOR_ROWS                 # whole batches, so that the call is compiled for few sizes
-    u = np.concatenate([u, np.repeat(u[-1:], pad, 0)])
-    words = np.array([seed >> 32, seed & 0xFFFFFFFF], np.uint32)
-    with jax.enable_x64(False):
-        phase, shift = _posterior_call(jnp.asarray(u), jnp.asarray(words), jnp.asarray(chart_array(coordinates, box)),
-                                       tuple(likelihood.stage_arrays), _static(likelihood.stage_attributes))
-    phase, shift = (np.asarray(x, float)[:len(chosen)] for x in (phase, shift))
-    w = result.weights[chosen]
-    phases = np.zeros(len(result.weights))
-    shifts = np.full(len(result.weights), np.sum(w * shift) / np.sum(w))
-    phases[chosen], shifts[chosen] = phase, shift
-    result.samples["phase"] = phases
-    result.samples["t_c"] = result.samples["t_c"] + shifts
+def cuda_stage(model, chart, mirrors, keys, seed, n_live=4096, n_delete=1024, log=print):
+    """Run the compiled latent sampler on a precessing chart. Each stage starts from the prior."""
+    started = time.perf_counter()
+    rng = np.random.default_rng(seed)
+    us, ls, accepted = [], [], 0
+    for batch in range(1, 251):
+        u = rng.random((4 * n_live, len(keys)), dtype=np.float32)
+        density = model.density(chart, u)
+        valid = np.isfinite(density)
+        us.append(u[valid])
+        ls.append(density[valid])
+        accepted += int(valid.sum())
+        if accepted >= n_live:
+            break
+    else:
+        raise RuntimeError("too few finite points in prior draws")
+    initial = np.concatenate(us)[:n_live]
+    scores = np.concatenate(ls)[:n_live]
+    fraction = accepted / (batch * 4 * n_live)
+    log_x0 = float(np.log(fraction))
+    initial_seconds = time.perf_counter() - started
+    moves = {"n_candidates": 8, "n_blocks": 2, "head": "", "block": "I" + "G" * 11, "width": 2.0}
+    u, density, it = model.sample(chart, mirrors, initial, scores, log_x0, seed, n_delete, **moves)
+    sampling = time.perf_counter() - started
+    logw, logz = quadrature(density, n_live, n_delete, it, log_x0)
+    physical, lp, source = model.physical(chart, u)
+    if not np.isfinite(lp).all() or not np.isfinite(logz):
+        raise RuntimeError("nonfinite prior or evidence in the compiled stage")
+    settings = dict(n_live=n_live, n_delete=n_delete, seed=seed, mode_keys=["phi_jl", "cos_theta_jn"], **moves)
+    # The GPU density includes both the log prior and the log volume of the chart box.
+    result = Result(samples=dict(zip(keys, source.T, strict=True)), weights=np.exp(logw), log_evidence=logz,
+                    log_evidence_error=None, n_iterations=it, time_sampling=sampling, time_compile=0.0,
+                    settings=settings, log_likelihood=density.astype(float) - lp, log_prior=lp - float(chart[LOG_VOLUME]),
+                    log_weights=logw, cube=u)
+    stats = {"settings": settings, "iterations": it, "log_evidence": logz, "ess": float(result.ess),
+             "initial_sha256": hashlib.sha256(initial.tobytes()).hexdigest(), "initial_seconds": initial_seconds,
+             "time_sampling": sampling, "cuda_seconds": model.stage_seconds, "seconds": time.perf_counter() - started,
+             "log_x0": log_x0, "log_x0_error": float(np.sqrt((1 - fraction) / accepted))}
+    if log is not None:
+        log(f"{n_live} live points, {it} iterations, ln Z {logz:.3f}, {sampling:.2f} s")
+    return result, physical, stats

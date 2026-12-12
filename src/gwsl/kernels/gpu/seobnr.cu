@@ -1,340 +1,383 @@
-// SEOBNRv5PHM as XLA custom calls on the GPU: the density of a batch of points of the unit cube, the density of the
-// rows of a latent stage (samplers.cu), the likelihood of a batch of physical points, and the phase and the time of
-// the peak of the points of a posterior.
-//
-// Built apart from the other handlers (CMakeLists.txt): without -use_fast_math, as the waveform was validated.
-#include "gpu/common.cuh"
-#include "likelihood/seobnr_gpu.cuh"
+// C ABI for synchronous SEOBNR CUDA calls. The sampler's initial live set is supplied by the
+// caller. All proposals, density evaluations and stopping decisions run on the device.
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+#include "gpu/cuda_stage.h"
+#include "gpu/seobnr_common.cuh"
+#include "likelihood/seobnr_capture_edges.cuh"
 
-namespace gwsl {
+namespace gwsl::cuda_stage {
 
-// The tables of the event from the arguments of a call, with their header read on the host
-static ffi::Error seobnr_device_tables(cudaStream_t stream, const Words& doubles, const Floats& floats, int n_bins,
-                                       int first_bin, SeobnrTables* t) {
-    using namespace seobnr;
-    const size_t in_bins = (size_t)(3 * kDetN + 4) * (n_bins > 0 ? n_bins : 0);
-    if (n_bins < 1 || first_bin < 0 || first_bin + n_bins > kSegment / 2 + 1
-        || doubles.element_count() != 2 * (SEOBNR_HEADER + in_bins) || floats.element_count() < in_bins)
-        return ffi::Error::InvalidArgument("the tables of SEOBNRv5PHM have the wrong size");
-    double header[SEOBNR_HEADER];
-    const double* device_doubles = reinterpret_cast<const double*>(doubles.typed_data());
-    cudaMemcpyAsync(header, device_doubles, sizeof(header), cudaMemcpyDeviceToHost, stream);
-    cudaStreamSynchronize(stream);
-    *t = seobnr_tables(header, device_doubles, floats.typed_data(), n_bins, first_bin);
-    size_t powers = 0;  // of the poles of the filter: a pair of floats each
-    for (int s = 0; s < 4; s++) {
-        if (t->filter.reach[s] < 1 || t->filter.reach[s] > kSegment)
-            return ffi::Error::InvalidArgument("the tables of SEOBNRv5PHM are not those of an event");
-        powers += t->filter.reach[s];
-    }
-    if (floats.element_count() != in_bins + 2 * powers)
-        return ffi::Error::InvalidArgument("the tables of SEOBNRv5PHM have the wrong size");
-    const int* first = t->event.ib;  // the first bin of each interval of the spline, then the number of bins
-    bool ordered = first[0] == 0 && first[kCalInt] == n_bins;
-    for (int i = 0; i < kCalInt; i++) ordered = ordered && first[i] <= first[i + 1];
-    if (!ordered || !(t->dt > 0.0) || !(t->event.df > 0.0))
-        return ffi::Error::InvalidArgument("the tables of SEOBNRv5PHM are not those of an event");
-    // exp(2 pi i k / 1024), which the phasors of the detectors start from
-    static bool phasors_made = false;
-    if (!phasors_made) {
-        static double2 phasors[1024];
-        for (int i = 0; i < 1024; i++) {
-            const double angle = (i < 512 ? i : i - 1024) * (2.0 * kPi / 1024.0);
-            phasors[i] = make_double2(std::cos(angle), std::sin(angle));
-        }
-        if (cudaMemcpyToSymbol(detector_phasors, phasors, sizeof(phasors)) != cudaSuccess)
-            return ffi::Error::Internal("could not copy the phasors of the detectors");
-        phasors_made = true;
-    }
-    return ffi::Error::Success();
+struct Input {
+    const double* doubles;
+    const float* floats;
+    int nd, nf, n_bins, first_bin, rows;
+    const float* relative;
+    int length, count;
+    const float* edge_table;
+    int edge_size;
+};
+
+void check_cuda(cudaError_t code) {
+    if (code != cudaSuccess) throw std::runtime_error(cudaGetErrorString(code));
 }
 
-// The memory of a chunk of rows in one block from take, and the constants that every row reads; false if take has no
-// block of that size. Only the small buffers start at zero (the counts, the states, the locks, the tallies and the
-// tables of the spins, whose ends a short row leaves unwritten: 22 kB a row). Every kernel writes what a later one
-// reads of the large ones, as it must for the calls after the first of a sampler stage, which find them as the call
-// before left them.
-// The polarisations, their amplitude and the 19 functions of a node are those of the posterior (seobnr_posterior),
-// which runs once and has them from zero: the density makes none of them.
-template <class Take>
-static bool seobnr_rows(cudaStream_t stream, const SeobnrTables& t, int rows, bool posterior, Take take,
-                        SeobnrRows* out) {
-    using namespace seobnr;
-    const size_t n = rows;
-    SeobnrRows r = {};
-    r.max_rows = rows;
-    char* block = nullptr;
-    size_t used = 0;
-    // The first pass sizes the block, the second places the buffers in it
-    for (int pass = 0; pass < 2; pass++) {
-        used = 0;
-        auto place = [&](size_t bytes) -> void* {
-            void* p = block ? block + used : nullptr;
-            used += (bytes + 15) & ~(size_t)15;
-            return p;
-        };
-        // (a buffer that starts at zero)
-        auto zeroed = [&](size_t bytes) -> void* {
-            void* p = place(bytes);
-            if (p) cudaMemsetAsync(p, 0, bytes, stream);
-            return p;
-        };
-        DynBuffers& b = r.dynamics;
-        b.amplitudes = static_cast<double*>(place(sizeof(double) * n * kPaAmplitudes));
-        b.amplitudes_flux = static_cast<FluxReal*>(place(sizeof(FluxReal) * n * kPaAmplitudes));
-        b.spins.grid = static_cast<SpinGrid*>(zeroed(sizeof(SpinGrid) * n));
-        b.spins.y = static_cast<SpinReal*>(zeroed(sizeof(SpinReal) * n * kSpinKnots * kSpinWords));
-        b.rows = static_cast<DynRow*>(zeroed(sizeof(DynRow) * n));
-        b.cond = static_cast<CondRow*>(zeroed(sizeof(CondRow) * n));
-        b.flux = static_cast<FluxTable*>(place(sizeof(FluxTable) * n));
-        b.scratch = static_cast<FluxEntry*>(place(sizeof(FluxEntry) * n * kFluxCap));
-        b.ode = static_cast<double*>(place(sizeof(double) * n * kOdeCap * kOdeNode));
-        b.ode_count = static_cast<int*>(zeroed(sizeof(int) * n));
-        b.ode_info = static_cast<double*>(zeroed(sizeof(double) * 8 * n));
-        b.spin_moments = static_cast<double*>(place(sizeof(double) * n * 2 * kSpinMomentStride));
-        MergerBuffers& m = r.merger;
-        m.rows = static_cast<MergerRow*>(zeroed(sizeof(MergerRow) * n));
-        m.ext = static_cast<ExtRow*>(zeroed(sizeof(ExtRow) * n));
-        m.hg = static_cast<double*>(zeroed(sizeof(double) * n * kSpinKnots * 2));
-        m.hpc = posterior ? static_cast<double2*>(zeroed(sizeof(double2) * n * kSampCap)) : nullptr;
-        m.amp = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kSampCap)) : nullptr;
-        NodeBuffers& nodes = r.nodes;
-        nodes.t = static_cast<double*>(place(sizeof(double) * n * kNodeCap));
-        nodes.y = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeFun * kNodeCap)) : nullptr;
-        nodes.M = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeFun * kNodeCap)) : nullptr;
-        nodes.c = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeCap)) : nullptr;
-        nodes.count = static_cast<int*>(zeroed(sizeof(int) * n));
-        nodes.ys = static_cast<double*>(place(sizeof(double) * n * kNodeSym * kNodeCap));
-        nodes.ya = static_cast<double*>(place(sizeof(double) * n * kNodeAsym * kNodeCap));
-        nodes.p = static_cast<double*>(place(sizeof(double) * n * 2 * kNodeCap));
-        r.source = static_cast<PhysRow*>(zeroed(sizeof(PhysRow) * n));
-        r.sky = static_cast<LnlRow*>(zeroed(sizeof(LnlRow) * n));
-        r.log_prior = static_cast<double*>(zeroed(sizeof(double) * n));
-        // shortcut: the blocks of the likelihood that run at once are fewer than this (one an SM), upgrade with the
-        // count of the device if a card ever runs more
-        r.long_rows.count = rows < 256 ? rows : 256;
-        r.long_rows.series = static_cast<float2*>(place(sizeof(float2) * r.long_rows.count * kGroups * kSegment));
-        r.long_rows.nodes = static_cast<SeriesNode*>(place(sizeof(SeriesNode) * r.long_rows.count * kNodeCap));
-        r.long_rows.taken = static_cast<int*>(zeroed(sizeof(int) * r.long_rows.count));
-        r.marginal = static_cast<double*>(zeroed(sizeof(double) * n * kMargAux));
-        r.phase = static_cast<double*>(zeroed(sizeof(double) * n));
-        r.log_likelihood = static_cast<double*>(zeroed(sizeof(double) * n));
-        r.tally = static_cast<unsigned long long*>(zeroed(sizeof(unsigned long long) * 2));
-        if (pass == 0) {
-            block = static_cast<char*>(take(used));
-            if (!block) return false;
+struct Call {
+    cudaStream_t s = cudaStreamPerThread;
+    SeobnrTables table;
+    int rows;
+    std::vector<void*> blocks;
+
+    ~Call() {
+        for (auto p : blocks) cudaFreeAsync(p, s);
+        cudaStreamSynchronize(s);
+    }
+    template <typename T>
+    T* reserve(size_t n, const T* src = nullptr) {
+        void* p;
+        check_cuda(cudaMallocAsync(&p, std::max<size_t>(1, n) * sizeof(T), s));
+        blocks.push_back(p);
+        if (src && n) check_cuda(cudaMemcpyAsync(p, src, n * sizeof(T), cudaMemcpyHostToDevice, s));
+        return static_cast<T*>(p);
+    }
+    template <typename T>
+    void copy(T* dst, const T* src, size_t n) {
+        check_cuda(cudaMemcpyAsync(dst, src, n * sizeof(T), cudaMemcpyDeviceToHost, s));
+    }
+    void setup_relative(const Input& in) {
+        const int B = in.count, E = B + 1;
+        if (!in.relative || !in.edge_table || B < 4 || B > 428 || E % 16 == 0 || in.length != 349 * B + 5330 + 24 * E)
+            throw std::invalid_argument("invalid SEOBNR relative bin table");
+        // Host layout of seobnr_moments.py. Only the sparse coefficients and edge factors
+        // are uploaded. No point-by-point complex matches or full-grid spectra are retained.
+        auto& rb = table.rb;
+        auto& t = rb.tables;
+        t.n_detectors = 2;
+        t.n_nodes = 10;
+        t.n_edges = E;
+        t.n_bins = B;
+        const auto widths = in.relative, a0 = widths + B, a1 = a0 + 20 * B, b0 = a1 + 20 * B, b1 = b0 + 100 * B,
+                   b2 = b1 + 100 * B, phi = b2 + 100 * B, ranges = phi + 8 * B, k1 = ranges + 20, kk = k1 + 360,
+                   factors = kk + 4950;
+        t.range = reserve<float>(20, ranges);
+        std::vector<float> constants;
+        std::vector<int> order, k1_n, kq_n;
+        std::vector<int2> k1_list, kq_list;
+        int longest = 0;
+        const double err = acct_constants(t, widths, a0, a1, b0, b1, b2, phi, ranges, constants, order, &longest);
+        if (!(err < 1e-6)) throw std::invalid_argument("unsupported calibration basis");
+        acct_lists(t, k1, kk, k1_list, k1_n, kq_list, kq_n);
+        rb.constants = {reinterpret_cast<float4*>(reserve<float>(constants.size(), constants.data())),
+                        reserve<int>(order.size(), order.data()),
+                        longest,
+                        reserve<int2>(k1_list.size(), k1_list.data()),
+                        reserve<int>(k1_n.size(), k1_n.data()),
+                        reserve<int2>(kq_list.size(), kq_list.data()),
+                        reserve<int>(kq_n.size(), kq_n.data())};
+        auto& bins = table.edges;
+        bins.count = E;
+        bins.inverse = reinterpret_cast<float2*>(reserve<float>(24 * E, factors));
+        bins.summary = bins.inverse + 10 * E;
+        rb.active = reserve<int>(1);
+        rb.ratios = reserve<float>((size_t)rows * 20 * E);
+        rb.moments = reserve<float>((size_t)rows * 18 * N_MOMENTS);
+        rb.sums = reserve<float>((size_t)rows * 2 * sums_stride(t));
+        check_cuda(cudaStreamSynchronize(s));  // release the temporary host vectors
+    }
+    void setup(const Input& in) {
+        rows = in.rows;
+        if (in.nd <= 0 || in.nf <= 0 || rows < 1) throw std::invalid_argument("bad table or row size");
+        const auto d = reserve<double>(in.nd, in.doubles);
+        const auto f = reserve<float>(in.nf, in.floats);
+        if (const char* error = seobnr_unpack(s, d, in.nd, f, in.nf, in.n_bins, in.first_bin, &table))
+            throw std::invalid_argument(error);
+        if (in.length || in.edge_size || in.count) {
+            using namespace seobnr;
+            setup_relative(in);
+            auto& u = table.edges;
+            u.pitch = ((u.count + 15) / 16) * 16;
+            if (in.edge_size != 32 + kEdgeTerms * 36 * u.pitch)
+                throw std::invalid_argument("unexpected spectral edge coefficient count");
+            u.table = reserve<float>(in.edge_size, in.edge_table);
+            u.x = reserve<float>(rows * kEdgeTerms);
+            u.coeff = reserve<float>((size_t)rows * 20 * u.pitch);
+            u.delta = reserve<float>((size_t)rows * 16 * u.pitch);
         }
     }
-    *out = r;
-    return true;
-}
+    SeobnrRows workspace(int n, bool post = false) {
+        SeobnrRows r;
+        auto take = [&](size_t size) -> void* { return reserve<char>(size); };
+        const int chunk = seobnr_chunk_rows(post ? std::min(rows, 1024) : rows, n);
+        if (!seobnr_rows(s, table, chunk, post, take, &r) || !seobnr_shared_memory(&r))
+            throw std::runtime_error("SEOBNR workspace or shared-memory limit");
+        return r;
+    }
+    void finish() {
+        check_cuda(cudaGetLastError());
+        check_cuda(cudaStreamSynchronize(s));
+    }
+};
 
-}  // namespace gwsl
-
-// The bytes of the memory of a chunk of rows, with the buffers of the posterior (gwsl.kernels.seobnr.chunk_rows)
-extern "C" size_t gwsl_seobnr_bytes(int rows, int n_bins) {
-    gwsl::SeobnrTables t = {};
-    t.event.nb = n_bins;
-    size_t bytes = 0;
-    gwsl::SeobnrRows r;
-    auto measure = [&](size_t b) -> void* {
-        bytes = b;
+template <class Function>
+const char* run(const Input* input, Function f) {
+    static thread_local std::string error;
+    try {
+        Call c;
+        c.setup(*input);
+        f(c);
+        c.finish();
         return nullptr;
-    };
-    gwsl::seobnr_rows(nullptr, t, rows, true, measure, &r);
-    return bytes;
-}
-
-namespace gwsl {
-
-// The shared memory of the kernels that take it at the launch (before any capture of a graph). The merger kernel has
-// 16 rows a block on an A100; a device with less shared memory a block (99 kB on SM 8.6 and 8.9) has fewer. A block
-// of the likelihood takes all that the device gives a block: the more it has, the longer the series that stay in it.
-static bool seobnr_shared_memory(SeobnrRows* r) {
-    using namespace seobnr;
-    int device = 0, limit = 0;
-    cudaGetDevice(&device);
-    cudaDeviceGetAttribute(&limit, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
-    r->merger_rows = kMergerRows;
-    while (r->merger_rows > 1 && r->merger_rows * kMergerRowSmem > (size_t)limit) r->merger_rows /= 2;
-    const size_t fixed = kStaticShared + kWorkBytes;
-    if ((size_t)limit < fixed + kMarginalBytes) return false;
-    const size_t places = ((size_t)limit - fixed) / sizeof(float2);
-    r->series_places = (int)(places < (size_t)kGroups * kSegment ? places : (size_t)kGroups * kSegment);
-    if (kLikelihoodBlocks > 1) r->series_places = 0;
-    const int likelihood = (int)likelihood_shared(r->series_places);
-    const cudaFuncAttribute shared = cudaFuncAttributeMaxDynamicSharedMemorySize;
-    return cudaFuncSetAttribute(orbit_kernel, shared, (int)(kOrbitRows * sizeof(PanelShared))) == cudaSuccess
-           && cudaFuncSetAttribute(merger_kernel, shared, (int)(r->merger_rows * kMergerRowSmem)) == cudaSuccess
-           && cudaFuncSetAttribute(best_phase_kernel, shared, likelihood) == cudaSuccess
-           && cudaFuncSetAttribute(marginal_kernel, shared, likelihood) == cudaSuccess;
-}
-
-// The rows of a chunk: the batch in equal chunks of at most rows rows (rows < 1: the whole batch)
-static int seobnr_chunk_rows(int rows, int max_rows) {
-    if (rows < 1 || rows >= max_rows) return max_rows;
-    const int chunks = (max_rows + rows - 1) / rows;
-    return (max_rows + chunks - 1) / chunks;
-}
-
-// The density of a batch of rows (seobnr_gpu.cuh), with the memory of a chunk of them
-template <class Take>
-static BatchDensity seobnr_density_of(cudaStream_t stream, const Chart& c, const SeobnrTables& t, int d, int max_rows,
-                                      int rows, Take take, SeobnrRows* rows_out = nullptr) {
-    SeobnrRows r;
-    if (!seobnr_rows(stream, t, seobnr_chunk_rows(rows, max_rows), false, take, &r) || !seobnr_shared_memory(&r))
-        return {};
-    if (rows_out) *rows_out = r;
-    return [=](cudaStream_t s, const float* rows, const int* count, const int* index, int n, float* out) {
-        seobnr_batch_density(s, c, t, r, rows, count, index, n, d, out);
-    };
-}
-
-ffi::Error seobnr_stage_density(cudaStream_t stream, const Chart& c, const Words& doubles, const Floats& floats,
-                                int n_bins, int first_bin, int rows, int d, int max_rows, const Take& take,
-                                BatchDensity* density, unsigned long long** tally) {
-    SeobnrTables t;
-    ffi::Error error = seobnr_device_tables(stream, doubles, floats, n_bins, first_bin, &t);
-    if (error.failure()) return error;
-    SeobnrRows r = {};
-    *density = seobnr_density_of(stream, c, t, d, max_rows, rows, take, &r);
-    *tally = r.tally;
-    return ffi::Error::Success();
-}
-
-void report_seobnr_rows(cudaStream_t stream, const unsigned long long* device_tally) {
-    unsigned long long tally[2] = {0, 0};
-    cudaMemcpyAsync(tally, device_tally, sizeof(tally), cudaMemcpyDeviceToHost, stream);
-    cudaStreamSynchronize(stream);
-    if (tally[1])
-        fprintf(stderr, "SEOBNRv5PHM stage: %llu of %llu rows inside the prior had no waveform (ln L = -inf)\n",
-                tally[1], tally[0]);
-}
-
-// The places 0 .. n-1 and their number, on the device
-__global__ void seobnr_all_rows(int n, int* count, int* index) {
-    const int j = blockIdx.x * blockDim.x + threadIdx.x;
-    if (j == 0) *count = n;
-    if (j < n) index[j] = j;
-}
-
-// The chart of a call on the host
-static ffi::Error seobnr_chart(cudaStream_t stream, const Floats& chart, const Floats& points, Chart* c) {
-    if (chart.element_count() != CHART_SIZE) return ffi::Error::InvalidArgument("the chart has the wrong size");
-    float host[CHART_SIZE];
-    cudaMemcpyAsync(host, chart.typed_data(), sizeof(host), cudaMemcpyDeviceToHost, stream);
-    cudaStreamSynchronize(stream);
-    *c = chart_from(host);
-    if (points.dimensions().size() != 2 || (int)points.dimensions()[1] != c->n_dimensions || !c->precessing)
-        return ffi::Error::InvalidArgument("the points do not fit the chart");
-    return ffi::Error::Success();
-}
-
-static ffi::Error seobnr_density_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Floats points, Floats chart,
-                                      GWSL_SEOBNR_ARGUMENTS, ffi::ResultBuffer<ffi::F32> log_density) {
-    SeobnrTables t;
-    ffi::Error error = seobnr_device_tables(stream, doubles, floats, n_bins, first_bin, &t);
-    if (error.failure()) return error;
-    Chart c;
-    error = seobnr_chart(stream, chart, points, &c);
-    if (error.failure()) return error;
-    const int n = (int)points.dimensions()[0], d = (int)points.dimensions()[1];
-    if (n == 0) return ffi::Error::Success();
-    auto take = [&](size_t bytes) -> void* {
-        auto memory = scratch.Allocate(bytes, 16);
-        return memory.has_value() ? *memory : nullptr;
-    };
-    int* places = static_cast<int*>(take(sizeof(int) * (n + 1)));
-    SeobnrRows r = {};
-    BatchDensity density = seobnr_density_of(stream, c, t, d, n, rows, take, &r);
-    if (!places || !density) return ffi::Error::Internal("could not allocate the memory of the density");
-    seobnr_all_rows<<<(n + 127) / 128, 128, 0, stream>>>(n, places, places + 1);
-    density(stream, points.typed_data(), places, places + 1, n, log_density->typed_data());
-    cudaError_t status = cudaGetLastError();
-    if (status != cudaSuccess) return ffi::Error::Internal(cudaGetErrorString(status));
-    report_seobnr_rows(stream, r.tally);
-    return ffi::Error::Success();
-}
-
-// The marginal likelihood of a batch of physical points (n, N_SEOBNR_PARAMETERS), in double precision
-static ffi::Error seobnr_likelihood_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Doubles params,
-                                         GWSL_SEOBNR_ARGUMENTS, ffi::ResultBuffer<ffi::F64> log_likelihood) {
-    SeobnrTables t;
-    ffi::Error error = seobnr_device_tables(stream, doubles, floats, n_bins, first_bin, &t);
-    if (error.failure()) return error;
-    if (params.dimensions().size() != 2 || params.dimensions()[1] != N_SEOBNR_PARAMETERS)
-        return ffi::Error::InvalidArgument("the parameters must be of shape (n, 14)");
-    const int n = (int)params.dimensions()[0];
-    if (n == 0) return ffi::Error::Success();
-    auto take = [&](size_t bytes) -> void* {
-        auto memory = scratch.Allocate(bytes, 16);
-        return memory.has_value() ? *memory : nullptr;
-    };
-    SeobnrRows r;
-    if (!seobnr_rows(stream, t, seobnr_chunk_rows(rows, n), false, take, &r) || !seobnr_shared_memory(&r))
-        return ffi::Error::Internal("could not allocate the memory of the likelihood");
-    seobnr_physical_likelihood(stream, t, r, params.typed_data(), n, log_likelihood->typed_data());
-    cudaError_t status = cudaGetLastError();
-    if (status != cudaSuccess) return ffi::Error::Internal(cudaGetErrorString(status));
-    return ffi::Error::Success();
-}
-
-// The reference phase of each point, drawn from its likelihood on the grid of the phase, and the time of its peak
-// less the time of its attachment (the time coordinate of the chart): phase and shift (n,). A point outside the prior
-// or without a waveform has zeros.
-static ffi::Error seobnr_posterior_cuda(cudaStream_t stream, ffi::ScratchAllocator scratch, Floats points,
-                                        Words seed_words, Floats chart, GWSL_SEOBNR_ARGUMENTS,
-                                        ffi::ResultBuffer<ffi::F32> phase, ffi::ResultBuffer<ffi::F32> shift) {
-    SeobnrTables t;
-    ffi::Error error = seobnr_device_tables(stream, doubles, floats, n_bins, first_bin, &t);
-    if (error.failure()) return error;
-    Chart c;
-    error = seobnr_chart(stream, chart, points, &c);
-    if (error.failure()) return error;
-    const int n = (int)points.dimensions()[0], d = (int)points.dimensions()[1];
-    if (n == 0) return ffi::Error::Success();
-    uint32_t words[2];
-    cudaMemcpyAsync(words, seed_words.typed_data(), sizeof(words), cudaMemcpyDeviceToHost, stream);
-    cudaStreamSynchronize(stream);
-    const uint64_t seed = ((uint64_t)words[0] << 32) | words[1];
-    auto take = [&](size_t bytes) -> void* {
-        auto memory = scratch.Allocate(bytes, 16);
-        return memory.has_value() ? *memory : nullptr;
-    };
-    const int batch = seobnr_chunk_rows(rows, n);
-    int* places = static_cast<int*>(take(sizeof(int) * (batch + 1)));
-    double* grid = static_cast<double*>(take(sizeof(double) * (size_t)batch * 2 * seobnr::kPhaseGrid));
-    float* densities = static_cast<float*>(take(sizeof(float) * batch));
-    SeobnrRows r;
-    if (!places || !grid || !densities || !seobnr_rows(stream, t, batch, true, take, &r) || !seobnr_shared_memory(&r))
-        return ffi::Error::Internal("could not allocate the memory of the posterior");
-    for (int first = 0; first < n; first += batch) {
-        const int m = n - first < batch ? n - first : batch;
-        seobnr_all_rows<<<(m + 127) / 128, 128, 0, stream>>>(m, places, places + 1);
-        seobnr_posterior(stream, c, t, r, points.typed_data() + (size_t)first * d, places, places + 1, m, d, seed,
-                         first, grid, densities, phase->typed_data() + first, shift->typed_data() + first);
+    } catch (const std::exception& e) {
+        error = e.what();
+        return error.c_str();
     }
-    cudaError_t status = cudaGetLastError();
-    if (status != cudaSuccess) return ffi::Error::Internal(cudaGetErrorString(status));
-    return ffi::Error::Success();
 }
 
-}  // namespace gwsl
+static Chart chart(const float* values) {
+    Chart c = chart_from(values);
+    if (!c.precessing || c.n_dimensions != 14) throw std::invalid_argument("expected a precessing chart");
+    return c;
+}
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_seobnr_density_cuda, gwsl::seobnr_density_cuda,
-                              GWSL_BIND_SEOBNR(GWSL_BIND_CUDA
-                                                   .Arg<gwsl::Floats>()   // points
-                                                   .Arg<gwsl::Floats>())  // chart
-                                  .Ret<gwsl::Floats>());
+extern "C" const char* gwsl_cuda_eob_attachment(const Input* in, int n, const double* points, double* out) {
+    return run(in, [&](Call& c) {
+        using namespace seobnr;
+        if (n < 1 || n > in->rows || c.table.edges.table) throw std::invalid_argument("invalid attachment capture");
+        const size_t len = (size_t)n * kAttachmentFields;
+        auto output = c.reserve<double>(len);
+        check_cuda(cudaMemsetAsync(output, 0, len * sizeof(double), c.s));
+        auto x = c.reserve<double>((size_t)n * 14, points);
+        auto r = c.workspace(n);
+        const auto& t = c.table;
+        seobnr_front_physical<<<(n + 127) / 128, 128, 0, c.s>>>(r, x, n, t.f_min, t.f_ref, t.dt, t.symmetric_only,
+                                                                t.t_trigger);
+        seobnr_dynamics(c.s, r, n);
+        capture_attachment<<<(n + 127) / 128, 128, 0, c.s>>>(n, r.dynamics, r.merger, output);
+        c.copy(out, output, len);
+    });
+}
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_seobnr_likelihood_cuda, gwsl::seobnr_likelihood_cuda,
-                              GWSL_BIND_SEOBNR(GWSL_BIND_CUDA.Arg<gwsl::Doubles>())  // params
-                                  .Ret<xla::ffi::Buffer<xla::ffi::F64>>());          // log_likelihood
+extern "C" const char* gwsl_cuda_eob_likelihood(const Input* in, int n, const double* p, double* out, float* capture) {
+    return run(in, [&](Call& c) {
+        if (capture && c.table.edges.table) throw std::invalid_argument("capture requires full likelihood");
+        const size_t size = 2 * seobnr::kDetN * (1 + seobnr::kGroups) * in->n_bins;
+        auto h = capture ? c.reserve<float>(size) : nullptr;
+        if (h) check_cuda(cudaMemsetAsync(h, 0, size * sizeof(float), c.s));
+        auto values = c.reserve<double>(n);
+        auto rows = c.workspace(n);
+        seobnr_physical_likelihood(c.s, c.table, rows, c.reserve<double>((size_t)n * 14, p), n, values, h);
+        c.copy(out, values, n);
+        if (h) c.copy(capture, h, size);
+    });
+}
 
-XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_seobnr_posterior_cuda, gwsl::seobnr_posterior_cuda,
-                              GWSL_BIND_SEOBNR(GWSL_BIND_CUDA
-                                                   .Arg<gwsl::Floats>()   // points
-                                                   .Arg<gwsl::Words>()    // seed_words
-                                                   .Arg<gwsl::Floats>())  // chart
-                                  .Ret<gwsl::Floats>()                    // phase
-                                  .Ret<gwsl::Floats>());                  // shift
+// During the final full rescore we already have the complete calibrated phase
+// likelihood. Draw from it now, before recycling the grid for the next chunk.
+// The draw is keyed by the row in the rescore, independent of the chunk size.
+extern "C" const char* gwsl_cuda_eob_score_and_draw(const Input* in, int n, const double* points, uint64_t seed,
+                                                    double* scores, double* phases) {
+    return run(in, [&](Call& c) {
+        using namespace seobnr;
+        if (n < 1 || in->length || !points || !scores || !phases)
+            throw std::invalid_argument("phase sampling requires full SEOBNR rows");
+        auto r = c.workspace(n);
+        const auto& t = c.table;
+        auto x = c.reserve<double>((size_t)n * N_SEOBNR_PARAMETERS, points);
+        auto values = c.reserve<double>(n), draws = c.reserve<double>(n);
+        const size_t size = (size_t)r.max_rows * 2 * kPhaseGrid;
+        auto grid = c.reserve<double>(size);
+        // An invalid waveform has no phase grid and receives zero corrected weight.
+        check_cuda(cudaMemsetAsync(grid, 0, size * sizeof(double), c.s));
+        check_cuda(cudaMemsetAsync(draws, 0, n * sizeof(double), c.s));
+        for (int first = 0; first < n; first += r.max_rows) {
+            const int m = std::min(r.max_rows, n - first), blocks = (m + 127) / 128;
+            r.phase = draws + first;
+            seobnr_front_physical<<<blocks, 128, 0, c.s>>>(r, x + (size_t)first * N_SEOBNR_PARAMETERS, m, t.f_min,
+                                                           t.f_ref, t.dt, t.symmetric_only, t.t_trigger);
+            seobnr_marginal_likelihood(c.s, t, r, m, grid);
+            seobnr_finish_physical<<<blocks, 128, 0, c.s>>>(r, m, values + first);
+            seobnr_draw_phase<<<blocks, 128, 0, c.s>>>(r, m, seed, first, grid);
+        }
+        c.copy(scores, values, n);
+        c.copy(phases, draws, n);
+    });
+}
+
+// Only the phase-rotated waveform remains for rows with appreciable mass.
+extern "C" const char* gwsl_cuda_eob_peak_at_phase(const Input* in, int n, const double* points, const double* draws,
+                                                   float* phase, float* shift) {
+    return run(in, [&](Call& c) {
+        using namespace seobnr;
+        if (n < 1 || in->length || !points || !draws || !phase || !shift)
+            throw std::invalid_argument("peak recovery requires full SEOBNR rows and phase draws");
+        auto r = c.workspace(n, true);
+        const auto& t = c.table;
+        auto x = c.reserve<double>((size_t)n * N_SEOBNR_PARAMETERS, points);
+        auto angles = c.reserve<double>(n, draws);
+        auto p = c.reserve<float>(n), dt = c.reserve<float>(n);
+        for (int first = 0; first < n; first += r.max_rows) {
+            const int m = std::min(r.max_rows, n - first), blocks = (m + 127) / 128;
+            r.phase = angles + first;
+            seobnr_front_physical<<<blocks, 128, 0, c.s>>>(r, x + (size_t)first * N_SEOBNR_PARAMETERS, m, t.f_min,
+                                                           t.f_ref, t.dt, t.symmetric_only, t.t_trigger);
+            seobnr_turn_to_phase<<<blocks, 128, 0, c.s>>>(r, m);
+            seobnr_dynamics(c.s, r, m);
+            node_plan_kernel<<<(m + 3) / 4, 128, 0, c.s>>>(m, r.dynamics, r.merger, r.nodes);
+            node_eval_kernel<<<dim3(1, m), 128, 0, c.s>>>(m, r.dynamics, r.merger, r.nodes, false);
+            node_spline_kernel<<<(m + 3) / 4, 128, 0, c.s>>>(m, r.merger, r.nodes);
+            wave_kernel<<<dim3(16, m), 256, 0, c.s>>>(m, r.dynamics, r.merger, r.nodes);
+            peak_kernel<<<(m + 3) / 4, 128, 0, c.s>>>(m, r.merger);
+            seobnr_peak_shift<<<blocks, 128, 0, c.s>>>(r, m, p + first, dt + first);
+        }
+        c.copy(phase, p, n);
+        c.copy(shift, dt, n);
+    });
+}
+
+// Convert the exact cube rows used by the sampler, using the same map and prior as seobnr_front.
+__global__ void project(Chart c, PrecessingTables t, int n, const float* u, double* rows, double* lp, double* params) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const float* point = u + 14 * i;
+    auto x = precessing_chart_point(c, t, point);
+    bool valid = x.inside && precessing_time_inside(c, x, 0.);
+    for (int j = 0; j < 14; j++) valid = valid && point[j] > 0 && point[j] < 1;
+    lp[i] = valid ? x.log_prior + c.log_volume : -INFINITY;
+    PrecessingPoint p;
+    precessing_point_from(x, t.f_ref, x.d_L, x.ra, x.dec, x.psi, x.t_c, &p);
+    const double binary[14] = {p.m_1,      p.m_2, p.chi_1[0], p.chi_1[1], p.chi_1[2], p.chi_2[0], p.chi_2[1],
+                               p.chi_2[2], p.d_L, p.iota,     p.ra,       p.dec,      p.psi,      p.t_c};
+    const double physical[14] = {x.M_c,    x.q,        x.a[0], x.a[1], x.tilt[0], x.tilt[1], x.phi_12,
+                                 x.phi_jl, x.theta_jn, x.d_L,  x.ra,   x.dec,     x.psi,     x.t_c};
+    for (int k = 0; k < 14; k++) {
+        rows[14 * i + k] = binary[k];
+        params[14 * i + k] = physical[k];
+    }
+}
+
+extern "C" const char* gwsl_cuda_eob_project(const Input* in, int n, const float* ch, const float* u, double* binary,
+                                             double* lp, double* params) {
+    return run(in, [&](Call& c) {
+        auto points = c.reserve<float>(14 * n, u);
+        auto p = c.reserve<double>(14 * n), x = c.reserve<double>(14 * n), l = c.reserve<double>(n);
+        project<<<(n + 127) / 128, 128, 0, c.s>>>(chart(ch), seobnr_chart_tables(c.table), n, points, p, l, x);
+        c.copy(binary, p, 14 * n);
+        c.copy(lp, l, n);
+        c.copy(params, x, 14 * n);
+    });
+}
+
+extern "C" const char* gwsl_cuda_eob_density(const Input* in, int n, const float* ch, const float* u, float* out) {
+    return run(in, [&](Call& c) {
+        auto points = c.reserve<float>(14 * n, u);
+        auto values = c.reserve<float>(n);
+        auto places = c.reserve<int>(n + 1);
+        auto r = c.workspace(n);
+        seobnr_all_rows<<<(n + 127) / 128, 128, 0, c.s>>>(n, places, places + 1);
+        seobnr_batch_density(c.s, chart(ch), c.table, r, points, places, places + 1, n, 14, values);
+        c.copy(out, values, n);
+        report_seobnr_rows(c.s, r.tally);
+    });
+}
+
+extern "C" const char* gwsl_cuda_eob_posterior(const Input* in, int n, const float* ch, const float* u, uint64_t seed,
+                                               float* phase, float* shift) {
+    return run(in, [&](Call& c) {
+        if (c.table.edges.table) throw std::invalid_argument("phase recovery requires full likelihood");
+        auto points = c.reserve<float>(14 * n, u);
+        auto r = c.workspace(n, true);
+        const int batch = r.max_rows;
+        auto places = c.reserve<int>(batch + 1);
+        auto grid = c.reserve<double>((size_t)batch * 2 * seobnr::kPhaseGrid);
+        auto densities = c.reserve<float>(batch), p = c.reserve<float>(n), t = c.reserve<float>(n);
+        const Chart coordinates = chart(ch);
+        for (int first = 0; first < n; first += batch) {
+            const int m = std::min(batch, n - first);
+            seobnr_all_rows<<<(m + 127) / 128, 128, 0, c.s>>>(m, places, places + 1);
+            seobnr_posterior(c.s, coordinates, c.table, r, points + first * 14, places, places + 1, m, 14, seed, first,
+                             grid, densities, p + first, t + first);
+        }
+        c.copy(phase, p, n);
+        c.copy(shift, t, n);
+    });
+}
+
+extern "C" const char* gwsl_cuda_eob_stage(const Input* in, int N, const float* ch, const float* u0, const float* l0,
+                                           float log_x0, uint64_t seed, int K, int S, const char* head,
+                                           const char* block, int n_blocks, float width, float dlogz, int max_iter,
+                                           int n_mirrors, const double* mirrors, int* iterations, float* u, float* l,
+                                           float* elapsed_ms) {
+    return run(in, [&](Call& c) {
+        if (K < 1 || K > 4096 || N - K < 2 || N > 12288 || S < 1 || S > 16 || max_iter < 1 || max_iter > 100000)
+            throw std::invalid_argument("bad CUDA stage dimensions");
+        const Chart coordinates = chart(ch);
+        auto live_u = c.reserve<float>(N * 14), live_l = c.reserve<float>(N);
+        auto dead_u = c.reserve<float>((size_t)max_iter * K * 14), dead_l = c.reserve<float>((size_t)max_iter * K);
+        auto planes = c.reserve<double>(4 * n_mirrors, mirrors);
+        auto take = [&](size_t bytes) -> void* { return c.reserve<char>(bytes); };
+        SeobnrRows r{};
+        auto density = seobnr_density_of(c.s, coordinates, c.table, 14, K * S, in->rows, take, &r);
+        if (!density) throw std::runtime_error("SEOBNR density workspace");
+        auto it = c.reserve<int>(1);
+        auto initial = c.reserve<float>(N * 14, u0), scores = c.reserve<float>(N, l0), x = c.reserve<float>(1, &log_x0);
+        launch_latent(c.s, coordinates, take, density, N, K, S, max_iter, n_blocks, n_mirrors, planes, head, block,
+                      width, dlogz, seed, initial, scores, x, it, live_u, live_l, dead_u, dead_l, elapsed_ms);
+        c.copy(iterations, it, 1);
+        c.finish();
+        int k = *iterations;
+        if (k < 1 || k >= max_iter) throw std::runtime_error("latent stage iteration limit");
+        size_t count = (size_t)k * K;
+        c.copy(u, dead_u, count * 14);
+        c.copy(l, dead_l, count);
+        c.copy(u + count * 14, live_u, N * 14);
+        c.copy(l + count, live_l, N);
+        report_seobnr_rows(c.s, r.tally);
+    });
+}
+
+extern "C" const char* gwsl_cuda_eob_spectral_edges(const Input* in, int n, const double* points, const double* phases,
+                                                    int stride, float2* out, const int* offsets, int edges) {
+    return run(in, [&](Call& c) {
+        using namespace seobnr;
+        const auto& t = c.table;
+        if (n < 1 || !points || !phases || !out || stride < 1 || (in->n_bins - 1) % stride || t.edges.table)
+            throw std::invalid_argument("invalid full SEOBNR spectral edge request");
+        auto r = c.workspace(n);
+        const int chunk = r.max_rows;
+        const int size = 1 + (in->n_bins - 1) / stride;
+        if (edges && (!offsets || edges < 2 || edges > size || offsets[0] || offsets[edges - 1] != in->n_bins - 1))
+            throw std::invalid_argument("invalid edge offsets");
+        for (int k = 1; k < edges; ++k)
+            if (offsets[k] <= offsets[k - 1] || offsets[k] % stride) throw std::invalid_argument("invalid edge order");
+        auto index = edges ? c.reserve<int>(edges, offsets) : nullptr;
+        const size_t width = 2 * kGroups * (edges ? edges : size);
+        const size_t shared = likelihood_shared(r.series_places);
+        check_cuda(
+            cudaFuncSetAttribute(capture_spectral_edges, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)shared));
+        auto x = c.reserve<double>((size_t)chunk * N_SEOBNR_PARAMETERS);
+        auto result = c.reserve<float2>((size_t)chunk * width);
+        const int merger_rows = r.merger_rows;
+        for (int first = 0; first < n; first += chunk) {
+            const int count = std::min(chunk, n - first);
+            check_cuda(cudaMemcpyAsync(x, points + (size_t)first * N_SEOBNR_PARAMETERS,
+                                       (size_t)count * N_SEOBNR_PARAMETERS * sizeof(double), cudaMemcpyHostToDevice,
+                                       c.s));
+            check_cuda(cudaMemcpyAsync(r.phase, phases + first, count * sizeof(double), cudaMemcpyHostToDevice, c.s));
+            seobnr_front_physical<<<(count + 127) / 128, 128, 0, c.s>>>(r, x, count, t.f_min, t.f_ref, t.dt,
+                                                                        t.symmetric_only, t.t_trigger);
+            seobnr_dynamics(c.s, r, count);
+            node_plan_kernel<<<(count + 3) / 4, 128, 0, c.s>>>(count, r.dynamics, r.merger, r.nodes);
+            node_eval_kernel<<<dim3(1, count), 128, 0, c.s>>>(count, r.dynamics, r.merger, r.nodes, true);
+            merger_kernel<<<(count + merger_rows - 1) / merger_rows, 32 * merger_rows, merger_rows * kMergerRowSmem,
+                            c.s>>>(count, r.dynamics, r.merger, r.source, r.phase);
+            capture_spectral_edges<<<count, kCombBlock, shared, c.s>>>(r.dynamics, r.merger, r.nodes, r.source,
+                                                                       t.filter, t.event, r.long_rows, r.series_places,
+                                                                       r.phase, stride, result, index, edges);
+            c.copy(out + (size_t)first * width, result, count * width);
+        }
+    });
+}
+
+}  // namespace gwsl::cuda_stage

@@ -22,11 +22,16 @@ arch=${CUDA_ARCH:-sm_89}
     "$kernels/cpu.cc" -o "$out/libgwsl_cpu.so" &
 if command -v "$nvcc" > /dev/null; then
     (
-        "$nvcc" -O3 -arch="$arch" --expt-relaxed-constexpr -std=c++17 -diag-suppress 940,2473 -Xcompiler -fPIC,-w \
-            -I"$jaxlib" -I"$kernels" -c "$kernels/gpu/seobnr.cu" -o "$out/seobnr.o"
         "$nvcc" -O3 -arch="$arch" -use_fast_math -std=c++17 -diag-suppress 940,2473 -shared -Xcompiler -fPIC,-w,-fopenmp \
-            -lgomp -I"$jaxlib" -I"$kernels" "$out/seobnr.o" "$kernels"/gpu/{aligned,precessing,samplers}.cu \
-            -o "$out/libgwsl_cuda.so"
+            -lgomp -I"$jaxlib" -I"$kernels" "$kernels"/gpu/{aligned,precessing,samplers}.cu -o "$out/libgwsl_cuda.so"
+        # The two CUDA stages use the same sampler definitions in separate libraries.
+        flags=(-O3 -arch="$arch" -std=c++17 -diag-suppress 940,2473 -Xcompiler=-fPIC,-w -I"$kernels")
+        "$cxx" -O3 -std=c++17 -I"$kernels" -fPIC -fopenmp -c "$kernels/aligned_host.cc" -o "$out/aligned_host.o"
+        "$nvcc" "${flags[@]}" -use_fast_math -Xcompiler=-fopenmp -shared "$kernels/gpu/cuda_aligned.cu" \
+            "$out/aligned_host.o" -lgomp -o "$out/libgwsl_cuda_aligned.so"
+        "$nvcc" "${flags[@]}" -use_fast_math -c "$kernels/gpu/cuda_stage.cu" -o "$out/cuda_stage.o"
+        "$nvcc" "${flags[@]}" --expt-relaxed-constexpr -shared "$kernels/gpu/seobnr.cu" "$out/cuda_stage.o" \
+            -o "$out/libgwsl_cuda_eob.so"
     ) &
 else
     echo "nvcc not found: the GPU library is not built" >&2

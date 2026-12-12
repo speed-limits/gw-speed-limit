@@ -81,12 +81,22 @@ if(NOT GWSL_CUDA STREQUAL OFF)
         target_link_libraries(gwsl_cuda PRIVATE gomp)
         install(TARGETS gwsl_cuda LIBRARY DESTINATION ${GWSL_INSTALL_DIR})
 
-        # SEOBNRv5PHM has its own flags: no -use_fast_math, as the waveform was validated without it
-        add_library(gwsl_seobnr OBJECT ${KERNELS}/gpu/seobnr.cu)
-        target_include_directories(gwsl_seobnr PRIVATE ${XLA_FFI_INCLUDE} ${KERNELS})
-        set_target_properties(gwsl_seobnr PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF
-                              POSITION_INDEPENDENT_CODE ON)
-        target_compile_options(gwsl_seobnr PRIVATE -O3 --expt-relaxed-constexpr -diag-suppress=940,2473 -Xcompiler=-w)
-        target_sources(gwsl_cuda PRIVATE $<TARGET_OBJECTS:gwsl_seobnr>)
+        # The C interface uses the same samplers. Keep their fast-math flags separate from the waveform.
+        # The two sampler translation units include definitions from de_gpu.cuh and need separate libraries.
+        add_library(gwsl_cuda_aligned SHARED ${KERNELS}/aligned_host.cc ${KERNELS}/gpu/cuda_aligned.cu)
+        add_library(gwsl_cuda_eob SHARED ${KERNELS}/gpu/seobnr.cu ${KERNELS}/gpu/cuda_stage.cu)
+        foreach(target gwsl_cuda_aligned gwsl_cuda_eob)
+            target_include_directories(${target} PRIVATE ${KERNELS})
+            set_target_properties(${target} PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON CUDA_EXTENSIONS OFF)
+            target_compile_options(${target} PRIVATE -O3 $<$<COMPILE_LANGUAGE:CUDA>:-diag-suppress=940,2473>
+                                                    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-w>)
+        endforeach()
+        set_source_files_properties(${KERNELS}/gpu/cuda_aligned.cu ${KERNELS}/gpu/cuda_stage.cu
+                                    PROPERTIES COMPILE_OPTIONS -use_fast_math)
+        set_source_files_properties(${KERNELS}/gpu/seobnr.cu PROPERTIES COMPILE_OPTIONS --expt-relaxed-constexpr)
+        target_compile_features(gwsl_cuda_aligned PRIVATE cxx_std_17)
+        target_compile_options(gwsl_cuda_aligned PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fopenmp>)
+        target_link_libraries(gwsl_cuda_aligned PRIVATE OpenMP::OpenMP_CXX)
+        install(TARGETS gwsl_cuda_aligned gwsl_cuda_eob LIBRARY DESTINATION ${GWSL_INSTALL_DIR})
     endif()
 endif()

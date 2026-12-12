@@ -12,7 +12,10 @@
 //                       (likelihood/seobnr_marginal_gpu.cuh)
 //   seobnr_finish       a thread a row: the density of each row, to its place in the output
 //
-// The likelihood runs twice (see seobnr_marginal_gpu.cuh): the best phase from the harmonic 2 at the phase 0, then
+// For a binned proposal, project_edge_ratios supplies the harmonic ratios to acct_sums. This path skips
+// the dynamics, merger, waveform nodes and transforms.
+//
+// The full likelihood runs twice (see seobnr_marginal_gpu.cuh): the best phase from the harmonic 2 at the phase 0, then
 // the four harmonics at the best phase, with the fits of the antisymmetric modes made again at that phase in
 // between. The time coordinate of the chart is the arrival time of the attachment of the waveform (the peak of
 // its (2,2) mode), which the data pin down, so the chart has no linear-free shift. seobnr_posterior gives the
@@ -30,6 +33,7 @@
 #include "density/density.h"
 #include "waveforms/seobnr/orbit.cuh"
 #include "likelihood/seobnr_marginal_gpu.cuh"
+#include "likelihood/seobnr_edge_ratios.cuh"
 
 namespace gwsl {
 
@@ -42,6 +46,8 @@ static_assert(SEOBNR_HEADER % 2 == 0, "the data after the header are pairs of do
 
 // The tables of an event (see gwsl.kernels.seobnr for their layout)
 struct SeobnrTables {
+    seobnr::RelativeWorkspace rb;
+    seobnr::EdgeRatios edges;
     seobnr::EventConst event;
     seobnr::EventData data;      // on the device
     seobnr::EventData32 data32;  // on the device
@@ -123,6 +129,7 @@ inline PrecessingTables seobnr_chart_tables(const SeobnrTables& t) {
 
 // The memory of the rows of a chunk on the device
 struct SeobnrRows {
+    int* active;
     seobnr::DynBuffers dynamics;
     seobnr::MergerBuffers merger;
     seobnr::NodeBuffers nodes;
@@ -134,7 +141,7 @@ struct SeobnrRows {
     double* marginal;                // (max_rows, kMargAux): see kMargAux
     double* phase;                   // (max_rows,): the reference phase of the four series of a row
     double* log_likelihood;          // (max_rows,)
-    unsigned long long* tally;       // (2,): over the calls, the rows inside the prior and those without a waveform
+    unsigned long long* tally;       // in prior, missing waveform, proposal floor
     int max_rows;                    // the rows of a chunk
     int merger_rows;  // the rows of a block of the merger kernel: what the shared memory of the device holds
 };
@@ -145,6 +152,7 @@ struct SeobnrRows {
 __global__ void seobnr_front(Chart c, PrecessingTables chart_tables, SeobnrTables t, SeobnrRows r, const float* rows,
                              const int* count, const int* index, int first, int n, int d, float* out) {
     const int j = blockIdx.x * blockDim.x + threadIdx.x, row = first + j;
+    if (j == 0 && r.active) *r.active = min(n, max(0, *count - first));
     if (j >= n) return;
     seobnr::PhysRow source = {};
     source.m1 = source.m2 = -1.0;
@@ -217,6 +225,25 @@ inline void seobnr_marginal_likelihood(cudaStream_t s, const SeobnrTables& t, co
     using namespace seobnr;
     const DynBuffers& b = r.dynamics;
     const MergerBuffers& m = r.merger;
+    if (t.edges.table) {
+        const auto& edge = t.edges;
+        const auto& rb = t.rb;
+        const int width = edge.pitch;
+        edge_features<false><<<n, 128, 0, s>>>(r.source, m.ext, r.active, edge, r.phase);
+        edge_product(s, n, r.active, kEdgeTerms, width * 20, edge.x, edge.table + 32, edge.coeff);
+        project_edge_ratios<false><<<n, 256, 0, s>>>(r.source, m.ext, r.sky, t.event, r.active, edge, r.phase, nullptr);
+        edge_features<true><<<n, 128, 0, s>>>(r.source, m.ext, r.active, edge, r.phase);
+        edge_product(s, n, r.active, kEdgeTerms, width * 16, edge.x, edge.table + 32 + kEdgeTerms * 20 * width,
+                     edge.delta);
+        project_edge_ratios<true><<<n, 256, 0, s>>>(r.source, m.ext, r.sky, t.event, r.active, edge, r.phase,
+                                                    reinterpret_cast<float2*>(rb.ratios));
+        acct_kernel<<<dim3((n + 31) / 32, 18), ACCT_THREADS, ACCT_SHARED, s>>>(rb.tables, rb.constants, rb.ratios,
+                                                                               r.active, rb.moments);
+        acct_sums<<<dim3(n, 2), ACCT_SUMS_THREADS, sizeof(float) * 9 * N_MOMENTS, s>>>(rb.tables, rb.constants,
+                                                                                       rb.moments, r.active, rb.sums);
+        edge_only_marginal<<<n, 256, 0, s>>>(r.source, t.event, rb.sums, r.log_likelihood, r.marginal);
+        return;
+    }
     seobnr_dynamics(s, r, n);
     node_plan_kernel<<<(n + 3) / 4, 128, 0, s>>>(n, b, m, r.nodes);
     node_eval_kernel<<<dim3(1, n), 128, 0, s>>>(n, b, m, r.nodes, true);
@@ -232,6 +259,18 @@ inline void seobnr_marginal_likelihood(cudaStream_t s, const SeobnrTables& t, co
                                                   grid);
 }
 
+// A failed local expansion must not remove a prior-valid point from the
+// sampling distribution. Keep the score finite on that tail. This applies
+// only to the edge proposal, never to a full SEOBNR evaluation.
+__global__ void proposal_floor(SeobnrRows r, int n) {
+    const int j = blockIdx.x * blockDim.x + threadIdx.x;
+    if (j >= n || !(r.source[j].m1 > 0.0)) return;
+    constexpr double floor = -10000.;
+    if (isfinite(r.log_likelihood[j]) && r.log_likelihood[j] >= floor) return;
+    r.log_likelihood[j] = floor;
+    atomicAdd(&r.tally[2], 1ull);
+}
+
 // The density of a batch of rows (out[index[j]] for row j < *count), a chunk of r.max_rows rows at a time
 inline void seobnr_batch_density(cudaStream_t s, const Chart& c, const SeobnrTables& t, const SeobnrRows& r,
                                  const float* rows, const int* count, const int* index, int max_rows, int d,
@@ -241,12 +280,13 @@ inline void seobnr_batch_density(cudaStream_t s, const Chart& c, const SeobnrTab
         const unsigned blocks = (n + 127) / 128;
         seobnr_front<<<blocks, 128, 0, s>>>(c, seobnr_chart_tables(t), t, r, rows, count, index, first, n, d, out);
         seobnr_marginal_likelihood(s, t, r, n, nullptr);
+        if (t.edges.table) proposal_floor<<<blocks, 128, 0, s>>>(r, n);
         seobnr_finish<<<blocks, 128, 0, s>>>(r, count, index, first, n, out);
     }
 }
 
 // ------------------------------------------------------------------------------------------ physical points
-// The likelihood of a batch of physical points rather than rows of the cube (gwsl.kernels.CompiledSeobnrLikelihood):
+// The likelihood of a batch of physical points rather than rows of the cube (EOB.log_likelihood):
 // a point is m_1, m_2 [solar masses], chi_1 (3) and chi_2 (3) in LAL's frame at the reference phase 0, d_L [Mpc],
 // iota, ra, dec, psi, and the arrival time of the attachment of the waveform at the centre of the Earth, less the
 // trigger time [s].
@@ -258,6 +298,7 @@ __global__ void seobnr_front_physical(SeobnrRows r, const double* params, int n,
                                       bool symmetric_only, double t_trigger) {
     const int j = blockIdx.x * blockDim.x + threadIdx.x;
     if (j >= n) return;
+    if (j == 0 && r.active) *r.active = n;
     const double* x = params + (size_t)N_SEOBNR_PARAMETERS * j;
     seobnr::PhysRow source = {};
     source.m1 = x[0];
@@ -288,13 +329,16 @@ __global__ void seobnr_finish_physical(SeobnrRows r, int n, double* out) {
 }
 
 inline void seobnr_physical_likelihood(cudaStream_t s, const SeobnrTables& t, const SeobnrRows& r, const double* params,
-                                       int n_points, double* out) {
+                                       int n_points, double* out, float* capture = nullptr) {
+    SeobnrRows batch = r;
     for (int first = 0; first < n_points; first += r.max_rows) {
+        batch.long_rows.spectra = first == 0 ? reinterpret_cast<float2*>(capture) : nullptr;
         const int n = min(r.max_rows, n_points - first);
         const unsigned blocks = (n + 127) / 128;
         seobnr_front_physical<<<blocks, 128, 0, s>>>(r, params + (size_t)N_SEOBNR_PARAMETERS * first, n, t.f_min,
                                                      t.f_ref, t.dt, t.symmetric_only, t.t_trigger);
-        seobnr_marginal_likelihood(s, t, r, n, nullptr);
+        seobnr_marginal_likelihood(s, t, batch, n, nullptr);
+        if (t.edges.table) proposal_floor<<<blocks, 128, 0, s>>>(batch, n);
         seobnr_finish_physical<<<blocks, 128, 0, s>>>(r, n, out + first);
     }
 }

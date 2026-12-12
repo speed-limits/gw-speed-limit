@@ -230,17 +230,6 @@ inline void precessing_phasors(int n_phase, float* out) {
                       f_ref, gmst, f_min, delta_f, f_top, tol, spintaylor_end, df, prune, calibration_shift_max,       \
                       shift_max)
 
-// The tables of an event for SEOBNRv5PHM, after the arguments of a call (see gwsl.kernels.seobnr for their layout)
-#define GWSL_BIND_SEOBNR(binding)                                                                                      \
-    binding                                                                                                            \
-        .Arg<gwsl::Words>()  /* doubles */                                                                             \
-        .Arg<gwsl::Floats>() /* floats */                                                                              \
-        .Attr<int32_t>("n_bins")                                                                                       \
-        .Attr<int32_t>("first_bin")                                                                                    \
-        .Attr<int32_t>("rows")
-#define GWSL_SEOBNR_ARGUMENTS Words doubles, Floats floats, int32_t n_bins, int32_t first_bin, int32_t rows
-#define GWSL_SEOBNR_NAMES doubles, floats, n_bins, first_bin, rows
-
 // What every stage of a sampler starts with: the live points, their densities, ln X_0, the seed (two words) and the
 // chart.
 #define GWSL_STAGE_ARGUMENTS Floats u0, Floats l0, Floats log_x0, Words seed_words, Floats chart
