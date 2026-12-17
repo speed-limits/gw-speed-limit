@@ -14,7 +14,7 @@ import numpy as np
 from scipy.signal.windows import tukey
 
 DATASET = "speed-limits/lvk-catalogue"
-REVISION = "v1.0"
+REVISION = "v1.1"
 # Whether the PSD is multiplied by the power of the window, mean(w^2), as bilby did before version 2.3 (its
 # ``window_factor``; since then only with BILBY_INCORRECT_PSD_NORMALIZATION set): "lvk" follows the LVK analysis of each
 # event (see ``window_power``), "all" multiplies every event's PSD, "none" none. The ladder is run with "none" and the
