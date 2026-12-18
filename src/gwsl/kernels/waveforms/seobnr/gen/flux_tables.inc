@@ -8,7 +8,9 @@ SEOB_CONST int kMonoA[kMono] = {0, 1, 0, 2, 1, 0, 3, 2, 1, 0, 4, 3, 2, 1, 0};
 constexpr int kFluxEntriesMax = 276;
 // Array ids: 0 rho_coeffs, 1 rho_coeffs_log, 2 f_coeffs, 3 f_coeffs_vh, 4 delta_coeffs, 5 delta_coeffs_vh
 // 276 entries
-SEOB_HD int flux_entries_dm(double nu, double dm, FluxEntry* e) {
+// (Entries: FluxEntry*, or what takes an entry at [i] and keeps what it wants of it: edited by hand)
+template <class Entries>
+SEOB_HD int flux_entries_dm(double nu, double dm, Entries e) {
   int n = 0;
   e[n++] = FluxEntry{0, 2, 1, 1, 0, 0, 0};
   e[n++] = FluxEntry{0, 2, 1, 2, 0, 0, 0.27380952380952378*nu - 1.0535714285714286};

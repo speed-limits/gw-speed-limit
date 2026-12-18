@@ -285,6 +285,51 @@ SEOB_HD double norm3(vec3 a) { return sqrt(dot3(a, a)); }
 
 SEOB_HD double sign_(double x) { return (x > 0) - (x < 0); }
 
+// ---------------------------------------------------------------- single precision in generated code
+// A float whose arithmetic with the literals of the generated code stays in single precision: a float times 2.0 is
+// a double product, the slow kind on a consumer GPU. The templates of that code take it as their number.
+struct Single {
+    float v;
+    Single() = default;
+    constexpr Single(float x) : v(x) {}
+    constexpr Single(double x) : v((float)x) {}
+    constexpr Single(int x) : v((float)x) {}
+};
+SEOB_HD Single operator+(Single a, Single b) { return a.v + b.v; }
+SEOB_HD Single operator-(Single a, Single b) { return a.v - b.v; }
+SEOB_HD Single operator*(Single a, Single b) { return a.v * b.v; }
+SEOB_HD Single operator/(Single a, Single b) { return a.v / b.v; }
+SEOB_HD Single operator-(Single a) { return -a.v; }
+SEOB_HD Single& operator+=(Single& a, Single b) { return a = a.v + b.v; }
+SEOB_HD Single& operator*=(Single& a, Single b) { return a = a.v * b.v; }
+SEOB_HD Single log(Single a) { return logf(a.v); }
+SEOB_HD Single sqrt(Single a) { return sqrtf(a.v); }
+SEOB_HD Single cbrt(Single a) { return cbrtf(a.v); }
+SEOB_HD Single exp(Single a) { return expf(a.v); }
+// A complex number of them.
+struct cplxs {
+    Single re, im;
+    cplxs() = default;
+    constexpr cplxs(Single r, Single i) : re(r), im(i) {}
+};
+SEOB_HD cplxs operator+(cplxs a, cplxs b) { return {a.re + b.re, a.im + b.im}; }
+SEOB_HD cplxs operator*(cplxs a, cplxs b) { return {a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re}; }
+SEOB_HD cplxs operator*(cplxs a, Single b) { return {a.re * b, a.im * b}; }
+SEOB_HD cplxs conj(cplxs a) { return {a.re, -a.im}; }
+SEOB_HD cplxs unit_single(Single phase) {  // exp(i phase)
+    float s, c;
+    sincosf(phase.v, &s, &c);
+    return {c, s};
+}
+struct vec3s {
+    Single x, y, z;
+};
+SEOB_HD vec3s operator+(vec3s a, vec3s b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+SEOB_HD vec3s operator*(vec3s a, Single s) { return {a.x * s, a.y * s, a.z * s}; }
+SEOB_HD vec3s operator*(Single s, vec3s a) { return {a.x * s, a.y * s, a.z * s}; }
+SEOB_HD vec3s operator/(vec3s a, Single s) { return a * (Single(1) / s); }
+SEOB_HD Single dot3(vec3s a, vec3s b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
 // ---------------------------------------------------------------- warp helpers
 SEOB_DEV double warp_sum(double x) {
 #pragma unroll

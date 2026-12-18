@@ -133,14 +133,14 @@ static void sample(Arena& mem, Chart c, Tables t, StageTables s, int n_draws, co
     check(cudaMemcpy(prior, lp, n * sizeof(float), cudaMemcpyDeviceToHost));
 }
 
-extern "C" const char* gwsl_cuda_aligned(const float* const* inputs, int nb, int nq, const float* chart, int n_draws,
-                                         const float* draws, int N, int K, int steps, uint64_t seed, int max_iter,
-                                         double dlogz, int* counts, float* cube, float* density, float* physical,
-                                         float* prior) {
+extern "C" const char* gwsl_cuda_aligned_network(const float* const* inputs, int nb, int nq, int nd, const float* chart,
+                                                 int n_draws, const float* draws, int N, int K, int steps,
+                                                 uint64_t seed, int max_iter, double dlogz, int* counts, float* cube,
+                                                 float* density, float* physical, float* prior) {
     try {
         Chart c = chart_from(chart);
-        if (c.n_dimensions != 10 || c.precessing || c.tidal || nb < 1 || nq < 2 || N <= K + 3 || N > 12288 || K <= 0
-            || K > BOOK_THREADS || steps < 1 || max_iter < 1 || n_draws < N)
+        if (c.n_dimensions != 10 || c.precessing || c.tidal || nd < 1 || nd > 3 || nb < 1 || nq < 2 || N <= K + 3
+            || N > 12288 || K <= 0 || K > BOOK_THREADS || steps < 1 || max_iter < 1 || n_draws < N)
             return "invalid aligned stage dimensions";
         const float* v = inputs[8];
         Tables t{};
@@ -153,7 +153,7 @@ extern "C" const char* gwsl_cuda_aligned(const float* const* inputs, int nb, int
         t.qnm = {inputs[6], inputs[7], nq};
         t.n_edges = nb + 1;
         t.n_bins = nb;
-        t.n_detectors = 2;
+        t.n_detectors = nd;
         t.n_nodes = LOCAL_NODES;
         t.waveform = IMRPHENOMD;
         t.inv_scale = v[0];
@@ -170,10 +170,10 @@ extern "C" const char* gwsl_cuda_aligned(const float* const* inputs, int nb, int
         Arena mem;
         stage_pointers(holder, mem.take(holder.data.size(), holder.data.data()));
         // The staged kernels take the edges, bins, calibration and powers from holder.
-        t.detectors = mem.take(26, t.detectors);
+        t.detectors = mem.take(13 * t.n_detectors, t.detectors);
         t.qnm = {mem.take(nq, t.qnm.f_ringdown), mem.take(nq, t.qnm.f_damping), nq};
         t.edges = t.widths = t.bins = t.basis = t.variances = t.powers = nullptr;
-        int group = choose_group(holder.t, 2);
+        int group = choose_group(holder.t, t.n_detectors);
         using Fn = decltype(&sample<5, 3>);
         Fn run = group == GROUP_TREE ? sample<5, 3> : group == GROUP_SINGLE ? sample<5, 1> : sample<3, 1>;
         if (group < 0) return "aligned stage too large for device shared memory";

@@ -24,6 +24,10 @@ plugins:
             show_source: true
 nav:
   - Introduction: index.md
+  - SEOBNRv5PHM:
+      - Time-domain binning: tb18.md
+      - Running and validating an event: tb18-run.md
+      - Earlier frequency-edge fits: seobnr.md
   - The ladder: ladder.md
   - The data: data.md
   - The detector response: detectors.md

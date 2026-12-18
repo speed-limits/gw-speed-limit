@@ -1,7 +1,8 @@
 // Generated from gen/flux_tables.inc and gsf_terms (eob_flux.cuh): pySEOBNR 0.3.5 eob/waveform/waveform.pyx,
 // compute_flux term by term, for a row with unequal masses.
-template <class Real, class Table>
-SEOB_DEV SEOB_BIG Real pa_flux_exact(const Real* coeff, const Table& t,
+// coeff: the amplitudes of the row by their index (an array, or what reads them where they are kept).
+template <class Real, class Table, class Amplitudes>
+SEOB_DEV SEOB_BIG Real pa_flux_exact(const Amplitudes& coeff, const Table& t,
     Real omega, Real omega_circ, Real binding, Real pphi, Real chiS, Real chiA) {
   const FluxSharedOf<Real> f = flux_shared(t, omega, omega_circ, binding, pphi, chiS, chiA);
   const Real vh3 = f.vh * f.vh * f.vh;

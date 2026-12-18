@@ -67,9 +67,10 @@ SEOB_HD void ham_row(double nu, double a6, double X_1, double X_2, double delta,
   R[59] = (1.0/(R[0]));
 }
 // S from R and the spins of one step.
-SEOB_HD void ham_spin(const double* R, double chix1, double chiy1, double chiz1, double chix2,
-                      double chiy2, double chiz2, double chi_1, double chi_2, double chi_L1,
-                      double chi_L2, double dSO_GR, double* S) {
+// T: the number (double, or Single).
+template <class T>
+SEOB_HD void ham_spin(const T* R, T chix1, T chiy1, T chiz1, T chix2, T chiy2, T chiz2, T chi_1, T chi_2, T chi_L1,
+                      T chi_L2, T dSO_GR, T* S) {
   S[0] = dSO_GR + R[5];
   S[1] = ipow<2>(chix2) + ipow<2>(chiy2) + ipow<2>(chiz2);
   S[2] = ipow<2>(chix1) + ipow<2>(chiy1) + ipow<2>(chiz1);

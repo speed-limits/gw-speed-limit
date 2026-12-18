@@ -118,6 +118,7 @@ SEOB_HD void ham_poly_eval(const double* c, double z, double* value, double* der
 }
 
 SEOB_HD double ham_rsqrt(double x) { return rsqrt(x); }
+SEOB_HD float ham_rsqrt(float x) { return rsqrtf(x); }
 
 // Everything a caller can want at one phase-space point: the ODE takes H, xi and the gradient,
 // the post-adiabatic iteration takes the potentials and their derivatives in r as well.
@@ -206,11 +207,11 @@ SEOB_HD_FLAT HamFull ham_native_rest(double r, double prst, double L, double rs,
 // holds A_pm and D_bpm of the node and their derivatives. The spins (S) change with the node and
 // the iteration, so the thread makes its own polynomials: short explicit forms in u, with
 // d u^k / dr = -k u^(k + 1).
-SEOB_HD_FLAT HamFull ham_native_node(double r, double prst, double L, const double* R, const double* S, double Apm,
-                                     double dApm, double Dbpm, double dDbpm) {
-    const double rs = ham_rsqrt(r), u = rs * rs, lg = log(r);
+// rs, lg: 1 / sqrt(r) and ln r, which a caller that made A_pm and D_bpm at this radius has already.
+// The polynomials of a node and their derivatives in r (the entries of A_pm and D_bpm are not made).
+SEOB_HD_FLAT void ham_node_polys(double r, double rs, const double* R, const double* S, double* P, double* D) {
+    const double u = rs * rs;
     const double u2 = u * u, u3 = u2 * u, u4 = u2 * u2, u5 = u4 * u;
-    double P[kHamPolys], D[kHamPolys];
     P[hpBnpS] = u2 * (S[17] + u * (S[20] + u * S[19]));
     D[hpBnpS] = -u3 * (2.0 * S[17] + u * (3.0 * S[20] + 4.0 * u * S[19]));
     P[hpBp] = 1.0 + u2 * (S[23] + u * (S[22] + u * S[21]));
@@ -249,7 +250,139 @@ SEOB_HD_FLAT HamFull ham_native_node(double r, double prst, double L, const doub
     const double cl = -51.6952380952381 * R[37] + 118.4 * R[38];
     P[hpQ4l] = cl * u4;
     D[hpQ4l] = -4.0 * cl * u5;
+}
+SEOB_HD_FLAT HamFull ham_native_node(double r, double rs, double lg, double prst, double L, const double* R,
+                                     const double* S, double Apm, double dApm, double Dbpm, double dDbpm) {
+    double P[kHamPolys], D[kHamPolys];
+    ham_node_polys(r, rs, R, S, P, D);
     return ham_native_rest(r, prst, L, rs, lg, P, D, Apm, dApm, Dbpm, dDbpm, R[0], R[59], S[17], S[18], S[29]);
+}
+SEOB_HD_FLAT HamFull ham_native_node(double r, double prst, double L, const double* R, const double* S, double Apm,
+                                     double dApm, double Dbpm, double dDbpm) {
+    return ham_native_node(r, ham_rsqrt(r), log(r), prst, L, R, S, Apm, dApm, Dbpm, dDbpm);
+}
+
+// The same Hamiltonian for a point that is evaluated more than once at one radius and one set of spins (the steps
+// of a solve for its momenta): what it has of r and the spins is made once, and an evaluation is then the polynomial
+// in prst^2 and L under the two square roots.
+//
+// F: the real type of what does not cancel. On a slow orbit the two halves of dH/dr nearly cancel: A' E and A E',
+// with E = 1 + L^2 ang + (prst^2 kin + Q). So A, ang and their slopes in r are in double precision whatever F is,
+// and so are the sums. The terms with prst (kin, Q) are a thousandth of E at most outside the last stable orbit, and
+// the odd part does not cancel in itself: with F = float they have the rounding of single precision (1e-7 of each),
+// which leaves dH/dr an error of a few parts in 1e9 of one of its halves. Made in double precision they were three
+// quarters of the 280 operations of a point.
+template <class F>
+struct HamPointOf {
+    double A, dA, ang, dang;
+    F xi, kin, dkin, q4, q6, q8, dq4, dq6, dq8, h1, h3, h5, dh1, dh3, dh5, io, dden, nu, inu;
+    F A_rounded, ang_rounded;
+};
+// What an evaluation gives (as HamFull has them).
+template <class F>
+struct HamAtOf {
+    F H, xi, dHdr, dHdp, omega, omega_circ;
+};
+// (as ham_native_node and ham_native_rest, up to where prst and L come in)
+template <class F>
+SEOB_HD_FLAT HamPointOf<F> ham_point(double r, double rs, double lg, const double* R, const double* S, double Apm,
+                                     double dApm, double Dbpm, double dDbpm) {
+    HamPointOf<F> c;
+    const double S17 = S[17];
+    {
+        // (ham_node_polys: hpBp, hpAn, hpAd, hpDen)
+        const double u = rs * rs, u2 = u * u, u3 = u2 * u;
+        const double den = S17 * (r + 2.0) + r * r * r, dden = S17 + 3.0 * r * r, io = 1.0 / den;
+        const double Bp = 1.0 + u2 * (S[23] + u * (S[22] + u * S[21]));
+        const double dBp = -u3 * (2.0 * S[23] + u * (3.0 * S[22] + 4.0 * u * S[21]));
+        const double Bnpa = -(r + 2.0) * io, dBnpa = -io - Bnpa * dden * io;
+        c.ang = (Bnpa * S[29] + Bp) * u2;
+        c.dang = (dBnpa * S[29] + dBp) * u2 - 2.0 * u * c.ang;
+        const double a4 = S[28] + S[25], a5 = S[27] + S[24];
+        const double An = u2 * (S17 + u * (S[26] + u * (a4 + u * a5)));
+        const double dAn = -u3 * (2.0 * S17 + u * (3.0 * S[26] + u * (4.0 * a4 + 5.0 * u * a5)));
+        const double iAd = 1.0 / (1.0 + u2 * S17 * (1.0 + 2.0 * u)), dAd = -u3 * S17 * (2.0 + 6.0 * u);
+        c.A = (An + Apm) * iAd;
+        c.dA = (dAn + dApm) * iAd - c.A * dAd * iAd;
+        c.io = (F)io;
+        c.dden = (F)dden;
+    }
+    c.A_rounded = (F)c.A;
+    c.ang_rounded = (F)c.ang;
+    c.nu = (F)R[0];
+    c.inu = (F)R[59];
+    // the rest in F
+    const F x = (F)rs * (F)rs, x2 = x * x, x3 = x2 * x, x4 = x2 * x2, x5 = x4 * x;  // u and its powers
+    const F rf = (F)r, sr = rf * (F)rs, log_r = (F)lg, s17 = (F)S17, s18 = (F)S[18];
+    const F apm = (F)Apm, dapm = (F)dApm, dbpm = (F)Dbpm, ddbpm = (F)dDbpm;
+    const F im = 1 / (s17 + rf * rf);
+    const F isD = ham_rsqrt(dbpm), sD = dbpm * isD, dsD = (F)0.5 * ddbpm * isD;
+    const F t = apm + s17 * x2, dt = dapm - 2 * s17 * x3;
+    const F m = rf * rf * im, dm = 2 * rf * s17 * im * im;
+    c.xi = sD * t * m;
+    const F dxi = dsD * t * m + sD * (dt * m + t * dm);
+    const F ux = 1 / c.xi, dux = -dxi * ux * ux, ux2 = ux * ux, ux4 = ux2 * ux2;
+    const F s20 = (F)S[20], s19 = (F)S[19];
+    const F Bnp1 = apm * dbpm + x2 * (s17 + x * (s20 + x * s19));
+    const F dBnp = dapm * dbpm + apm * ddbpm - x3 * (2 * s17 + x * (3 * s20 + 4 * x * s19));
+    c.kin = ux2 * Bnp1;
+    c.dkin = 2 * ux * dux * Bnp1 + ux2 * dBnp;
+    // (ham_node_polys: the polynomials of Q)
+    const F c4 = (F)(R[36] + 452.542166996693 * R[37] - 1796.13660498019 * R[38]);
+    const F cl = (F)(-51.6952380952381 * R[37] + 118.4 * R[38]);
+    const F r40 = (F)R[40], r39 = (F)R[39], r42 = (F)R[42], r41 = (F)R[41], r44 = (F)R[44], r43 = (F)R[43];
+    const F Q4s = (F)R[45] * x5, dQ4s = -5 * Q4s * x;
+    const F Q6s = (F)R[47] * x4, dQ6s = -4 * (F)R[47] * x5;
+    const F Q8s = (F)R[46] * x3, dQ8s = -3 * (F)R[46] * x4;
+    const F Q4l = cl * x4, dQ4l = -4 * cl * x5;
+    c.q4 = x2 * (r40 + x * (r39 + x * c4)) + log_r * Q4l + sr * Q4s + s18 * ux4 * x3;
+    c.dq4 = -x3 * (2 * r40 + x * (3 * r39 + 4 * x * c4)) + x * Q4l + log_r * dQ4l + sr * ((F)0.5 * x * Q4s + dQ4s)
+            + s18 * ux2 * x3 * (4 * ux * dux - 3 * ux2 * x);
+    c.q6 = x2 * (r42 + x * r41) + sr * Q6s;
+    c.dq6 = -x3 * (2 * r42 + 3 * x * r41) + sr * ((F)0.5 * x * Q6s + dQ6s);
+    c.q8 = x * (r44 + x * r43) + sr * Q8s;
+    c.dq8 = -x2 * (r44 + 2 * x * r43) + sr * ((F)0.5 * x * Q8s + dQ8s);
+    // (ham_node_polys: the polynomials of the odd part. Their coefficients are sums of products of the numbers of
+    // the row and of the spins: made in double precision, then rounded.)
+    const F h10 = (F)(1.75 * S[35] + 0.25 * S[37]), h11 = (F)(R[53] * S[35] + R[48] * S[37]);
+    const F h12 = (F)(S[34] * S[30] + S[35] * S[32] + R[54] * S[35] + R[49] * S[37]), s36 = (F)S[36];
+    const F h32 = (F)(R[56] * S[35] + R[51] * S[37]);
+    const F h33 = (F)(S[34] * S[31] + S[35] * S[33] + R[55] * S[35] + R[50] * S[37]);
+    const F h54 = (F)(R[57] * S[35] + R[52] * S[37]);
+    c.h1 = h10 + x * (h11 + x * (h12 + x * s36));
+    c.dh1 = -x2 * (h11 + x * (2 * h12 + 3 * x * s36));
+    c.h3 = x2 * (h32 + x * h33);
+    c.dh3 = -x3 * (2 * h32 + 3 * x * h33);
+    c.h5 = x4 * h54;
+    c.dh5 = -4 * x5 * h54;
+    return c;
+}
+// An evaluation. Double precision: the two sums and the product of the halves of dH/dr; the rest is in F.
+template <class F>
+SEOB_HD_FLAT HamAtOf<F> ham_at(const HamPointOf<F>& c, double prst, double L) {
+    const F l = (F)L, p = (F)prst, l2 = l * l, p2 = p * p, p4 = p2 * p2;
+    const F Q = p4 * (c.q4 + p2 * (c.q6 + p2 * c.q8)), dQdr = p4 * (c.dq4 + p2 * (c.dq6 + p2 * c.dq8));
+    const F with_prst = p2 * c.kin + Q, slope_with_prst = p2 * c.dkin + dQdr;
+    const double L2 = L * L, E0 = 1.0 + L2 * c.ang;
+    const double E = E0 + (double)with_prst, dE = L2 * c.dang + (double)slope_with_prst;
+    const double AE = c.A * E, radial = 0.5 * (c.dA * E + c.A * dE);
+    const F dQdp = p * p2 * (4 * c.q4 + p2 * (6 * c.q6 + p2 * (8 * c.q8)));
+    const F iH = ham_rsqrt((F)AE), Heven = (F)AE * iH;
+    const F Hodd = l * (c.h1 + l2 * (c.h3 + l2 * c.h5)) * c.io;
+    const F dHodd = l * (c.dh1 + l2 * (c.dh3 + l2 * c.dh5)) * c.io - Hodd * c.dden * c.io;
+    const F Hodd_L = (c.h1 + l2 * (3 * c.h3 + 5 * l2 * c.h5)) * c.io;
+    const F g = 1 + 2 * c.nu * (Heven + Hodd - 1), ig = ham_rsqrt(g);
+    const F AE0 = (F)(c.A * E0), iH0 = ham_rsqrt(AE0);
+    const F g0 = 1 + 2 * c.nu * (AE0 * iH0 + Hodd - 1);
+    HamAtOf<F> f;
+    f.xi = c.xi;
+    f.H = g * ig * c.inu;
+    // (the halves have cancelled in `radial`: what is left of them is rounded to F with the odd part)
+    f.dHdr = ((F)radial * iH + dHodd) * ig;
+    f.dHdp = (F)0.5 * c.A_rounded * (2 * p * c.kin + dQdp) * iH * ig;
+    f.omega = (c.A_rounded * l * c.ang_rounded * iH + Hodd_L) * ig;
+    f.omega_circ = (c.A_rounded * l * c.ang_rounded * iH0 + Hodd_L) * ham_rsqrt(g0);
+    return f;
 }
 
 }  // namespace gwsl::seobnr

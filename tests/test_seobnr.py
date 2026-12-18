@@ -15,7 +15,8 @@ from gwsl.detectors import C, detector
 from gwsl.kernels import available, library
 from gwsl.kernels.cuda_aligned import Aligned
 from gwsl.kernels.seobnr import EOB, cuda_stage
-from gwsl.kernels.seobnr_tables import DETECTORS, edge_filter, event_tables, highpass_sections, prepare, prepare_arrays
+from gwsl.kernels.seobnr_tables import edge_filter, event_tables, highpass_sections, prepare, prepare_arrays
+from gwsl.kernels.seobnr_time_bins import antenna, event_arrays
 from gwsl.prior import component_masses
 
 F_MIN = 13.33
@@ -32,9 +33,10 @@ def test_highpass_sections():
     assert np.array_equal(highpass_sections(F_MIN, 1 / 1024), np.array(LAL_SECTIONS))
 
 
-def conditioned_without_passes(h, last, n_total, n1, ns, ne, constants, powers, samples=8192):
+def conditioned_without_passes(h, last, n_total, n1, ns, ne, constants, powers, samples=8192, strip=128):
     """A twin of ``condition_row_f`` in double precision: the segment that the kernel transforms, for a series h
-    (plus + i cross) whose last sample that is not zero is ``last``, with LAL's passes over ``n_total`` samples."""
+    (plus + i cross) whose last sample that is not zero is ``last``, with LAL's passes over ``n_total`` samples.
+    strip: the samples of a taper of stage 2 at most (EdgeFilter::strip: an eighth of a second)."""
     kappa0, reach = constants[0], constants[1:5].astype(int)
     paired = lambda a: np.stack([a, a.conj()], 1).ravel()
     pole, alpha = (paired(constants[k:k + 8].view(complex)) for k in (5, 13))
@@ -50,7 +52,7 @@ def conditioned_without_passes(h, last, n_total, n1, ns, ne, constants, powers, 
     k = np.arange(L2)
     x = h[:L2] * np.where(k < n1, 0.5 - 0.5 * np.cos(k * np.pi / n1), 1.0)
     stage2 = L2 >= 8
-    n_start, n_end = (min(ns, L2, 128), min(ne, L2, 128)) if stage2 else (0, 1)
+    n_start, n_end = (min(ns, L2, strip), min(ne, L2, strip)) if stage2 else (0, 1)
     anchor = L2 - n_end
     sums = np.zeros(16, complex)
     for i in range(8):
@@ -58,9 +60,9 @@ def conditioned_without_passes(h, last, n_total, n1, ns, ne, constants, powers, 
         sums[i] = np.sum(x[anchor - d] * power(i, d))
         d = np.arange(min(reach[i // 2], L2 - n_start))
         sums[8 + i] = np.sum(x[n_start + d] * power(i, d))
-    line = np.zeros(512, complex)
+    line = np.zeros(4 * strip, complex)
     for at_start in (True, False):
-        begin, count, out = (0, n_start, 0) if at_start else (anchor + 1, n_end - 1, 256)
+        begin, count, out = (0, n_start, 0) if at_start else (anchor + 1, n_end - 1, 2 * strip)
         source = sums[8:] if at_start else sums[:8]
         before = np.zeros(8, complex) if at_start else pole * source
         whole, pw = (np.zeros(8, complex) if at_start else source.copy()), np.ones(8, complex)
@@ -93,21 +95,25 @@ def conditioned_without_passes(h, last, n_total, n1, ns, ne, constants, powers, 
     wk = np.ones(samples)
     wk[inside & (n < n_start)] *= (0.5 - 0.5 * np.cos(n * np.pi / ns))[inside & (n < n_start)]
     wk[inside & (n > anchor)] *= (0.5 - 0.5 * np.cos((L2 - n) * np.pi / ne))[inside & (n > anchor)]
-    strip = inside & ((n < n_start) | (n > anchor))
-    filtered = line[np.where(n < n_start, n, 256 + n - anchor - 1)[strip]]
-    v[strip] = wk[strip] * (filtered + v[strip]) - filtered
+    tapered = inside & ((n < n_start) | (n > anchor))
+    filtered = line[np.where(n < n_start, n, 2 * strip + n - anchor - 1)[tapered]]
+    v[tapered] = wk[tapered] * (filtered + v[tapered]) - filtered
     before = (shift - m + samples) % samples
     for i in range(8):
         v += coef[16 + i] * power(i, m + 1) + np.where(before >= 1, coef[24 + i] * power(i, before), 0.0)
     return xs + v
 
 
-@pytest.mark.parametrize("f_min, length", [(F_MIN, 3400), (20.0, 1500), (F_MIN, 7900)])
-def test_conditioning(f_min, length):
+@pytest.mark.parametrize("f_min, length, rate", [(F_MIN, 3400, 1024), (20.0, 1500, 1024), (F_MIN, 7900, 1024),
+                                                 (F_MIN, 6800, 2048), (20.0, 6000, 4096)])
+def test_conditioning(f_min, length, rate):
     """LAL's conditioning of a chirp (its taper, its high-pass filter as passes over the series, the cut of the zeros
     and the tapers of stage 2), against the transform that the kernel makes: the series with the correction of its
-    two ends, times the response of the filter."""
-    dt, n1, ns, ne, zeros = 1 / 1024, 508, 77, 17, 10
+    two ends, times the response of the filter. At the sample spacing of an event: the segment of 8 s has 8192
+    samples at 1024 Hz and more at a higher rate, and the tapers are as many more samples."""
+    scale = rate // 1024
+    samples, dt, zeros = 8192 * scale, 1 / rate, 10 * scale
+    n1, ns, ne = 508 * scale, round(rate / f_min), 17 * scale
     t = np.arange(length) * dt
     left = t[-1] + 0.01 - t                                         # the time to the merger
     f = np.minimum(0.86 * f_min * (left[0] / left) ** 0.375, 250.0)   # LAL starts the waveform below f_min
@@ -123,11 +129,11 @@ def test_conditioning(f_min, length):
     lal = lal[:last + 1]
     lal[:ns] *= 0.5 - 0.5 * np.cos(np.arange(ns) * np.pi / ns)
     lal[len(lal) - np.arange(1, ne)] *= 0.5 - 0.5 * np.cos(np.arange(1, ne) * np.pi / ne)
-    segment = np.zeros(8192, complex)
-    segment[8192 - len(lal):] = lal
-    response, constants, powers = edge_filter(f_min, dt)
-    ours = conditioned_without_passes(h, last, len(h), n1, ns, ne, constants, powers)
-    frequency = np.fft.fftfreq(8192, dt)
+    segment = np.zeros(samples, complex)
+    segment[samples - len(lal):] = lal
+    response, constants, powers = edge_filter(f_min, dt, samples)
+    ours = conditioned_without_passes(h, last, len(h), n1, ns, ne, constants, powers, samples, 128 * scale)
+    frequency = np.fft.fftfreq(samples, dt)
     band = (np.abs(frequency) >= 20.0) & (np.abs(frequency) <= 448.0)
     ours, theirs = (response(np.abs(frequency)) * np.fft.fft(ours))[band], np.fft.fft(segment)[band]
     # 5e-8 where the waveform starts well below the band, 2e-6 where it starts at its edge (the response also
@@ -186,6 +192,25 @@ def test_antisymmetric(tables):
     assert np.max(np.abs(without.log_likelihood(rows) - both.log_likelihood(rows))) > 1e-3
 
 
+def test_time_bins(tables):
+    """Bins in time around one binary follow the full likelihood of the binaries near it. A binary that cannot be
+    binned takes the full likelihood."""
+    rows = points()
+    full = EOB.from_tables(tables)
+    arrays = event_arrays(tables)
+    samples = np.array([antenna(arrays, *row[10:14])[1] for row in rows]) / arrays["dt"]
+    arrival = [(int(a) - 2, int(b) + 2) for a, b in zip(np.floor(samples.min(axis=0)), np.floor(samples.max(axis=0)))]
+    binned = full.with_time_bins(rows[6], arrival, (1 / 1.03, 1.03, 3))
+    values, _, failures = binned.timed(rows)
+    assert not failures.any()
+    # ln L is near -330 here: the bins are within a part in a thousand of it
+    np.testing.assert_allclose(values, full.log_likelihood(rows), rtol=0, atol=0.5)
+    heavier = rows.copy()
+    heavier[:, :2] *= 1.5  # no carrier is stretched that far
+    assert binned.timed(heavier)[2].all()
+    np.testing.assert_array_equal(binned.log_likelihood(heavier), full.log_likelihood(heavier))
+
+
 def test_density(tables):
     """Check the prior and its Jacobian before comparing the cube density with the physical likelihood."""
     model = EOB.from_tables(tables)
@@ -226,7 +251,7 @@ def injection(tables, mc, tc):
     arrays = {"f": f, "t_start": tables["fd"].t_start, "trigger": tables["trigger"], "f_ref": tables["f_ref"],
               "f_wave": F_MIN, "priors": json.dumps(event().priors)}
     psd = 1e-46 * (1 + (50 / f) ** 4 + (f / 300) ** 2)
-    for name in DETECTORS:
+    for name in aligned.detectors:
         det = detector(name)
         fp, fx, _ = _antenna(det.tensor, n[None], np.array([1.0]))
         t = aligned.trigger + tc - n @ det.vertex / C
@@ -254,3 +279,61 @@ def test_short_run(tables):
     assert np.all((phase >= 0.0) & (phase < 2 * np.pi))
     peak = result.samples["t_c"][selected] + shift
     assert abs(np.average(peak, weights=result.weights[selected]) - tc) < 5e-3
+
+
+def test_symmetric_edge_fit(tables):
+    """Check the complex normal equations and the two helicities on a partial last chunk."""
+    from gwsl.kernels.seobnr_edges import edge_model, reference_rank
+
+    source = event()
+    source.settings["antisymmetric"] = False
+    model = EOB.from_tables(prepare(source))
+    rng = np.random.default_rng(17)
+    xy = rng.normal(size=(513, 66, 2)).astype("f").view(np.complex64).reshape(513, 66)
+    x, y = xy[:, :39], xy[:, 39:]
+    np.testing.assert_allclose(model.edge_gram(x, y), x.conj().T @ xy, rtol=1.e-4, atol=2.e-3)
+    rows = points()
+    phase = -model.attachment(rows)[:, 0]
+    edges = np.array([0, 8, 96, 512, 3424])
+    np.testing.assert_allclose(
+        model.spectral_edges(rows, None, edges=edges),
+        model.spectral_edges(rows, phase, edges=edges),
+        rtol=1.e-5, atol=1.e-7,
+    )
+    # Centre the fiducial as in refit. The test rows are sorted in mass and time.
+    refs = np.tile(rows, (5, 1))[:64]
+    centre = reference_rank(refs)
+    refs[[0, centre]] = refs[[centre, 0]]
+    binned, _, _ = edge_model(model, refs)
+    assert binned.edge_table[17] == 1
+    split = EOB(model.lib, model.doubles, model.floats, model.n_bins, model.first_bin, 5,
+                binned.relative, binned.args.count, binned.edge_table)
+    score = binned.log_likelihood(rows)
+    np.testing.assert_allclose(split.log_likelihood(rows), score, atol=1.e-5, rtol=0)
+    assert np.isfinite(score).all()
+    assert np.max(abs(score - model.log_likelihood(rows))) < 2.
+
+
+@pytest.mark.skipif(not available("cuda_eob_3"), reason="three-detector SEOBNR CUDA library not built")
+def test_virgo_strain_enters_full_and_binned_scores(tables):
+    from gwsl.kernels.seobnr_edges import edge_model, reference_rank
+
+    source = event(("H1", "L1", "V1"))
+    source.settings["antisymmetric"] = False
+    refs = np.tile(points(), (5, 1))[:64]
+    centre = reference_rank(refs)
+    refs[[0, centre]] = refs[[centre, 0]]
+    model = EOB.from_tables(prepare(source))
+    strain, t0, rate = source.strain["V1"]
+    source.strain["V1"] = (-strain, t0, rate)
+    changed = EOB.from_tables(prepare(source))
+    raw = model.reference(refs[:1])[1].reshape(3, 5, model.n_bins)
+    assert np.all(np.linalg.norm(raw, axis=(1, 2)) > 0)
+    full = model(refs)
+    delta = changed(refs) - full
+    assert np.isfinite(delta).all() and np.max(np.abs(delta)) > 1e-3
+    edge = edge_model(model, refs)[0]
+    other = edge_model(changed, refs)[0]
+    binned = edge(refs)
+    valid = (binned > -10000) & (other(refs) > -10000)
+    assert np.any(valid) and np.max(np.abs((other(refs) - binned)[valid])) > 1e-3

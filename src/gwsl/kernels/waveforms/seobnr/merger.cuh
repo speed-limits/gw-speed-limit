@@ -18,9 +18,6 @@
 
 namespace gwsl::seobnr {
 
-// The samples of a series, which is also the samples of the segment of the data. A row with more has no waveform.
-constexpr int kSampCap = 8192;
-
 struct ExtRow {  // the parameters the merger stage adds to PhysRow
     double distance, inclination, phi_ref;
     double t_attach_force;  // test only: > 0 replaces t_attach (the reference's value)
@@ -28,6 +25,7 @@ struct ExtRow {  // the parameters the merger stage adds to PhysRow
 
 struct MergerRow {
     int status, idx_match, n_total, n_ring, skip_special, mix_zero[2], asym_flag[3];
+    int knot_attach;  // the knot of the orbit that the attachment is in (merger_rows_kernel, for the samples)
     double M, dt, t_end, t_ref, phi_shift, omega_ref, t_r10, r_isco, t_isco, nr_deltat, t_attach;
     double omega_attach, v_attach, chi1_att, chi2_att, mf, af, sign_af, prec_rate, qnm_rot;
     quat q_i2j, q_shift, q_obs2;  // q_obs2 = conj(q_i2j) from_euler(phiref, inclination, 0)
@@ -56,8 +54,10 @@ struct MergerBuffers {
     MergerRow* rows;
     ExtRow* ext;
     double* hg;    // [n][kSpinKnots][2]: the twist of the frame and its slope in rho at the knots of the spin table
-    double2* hpc;  // [n][kSampCap]
-    double* amp;   // [n][kSampCap]
+    double* fine;  // [n][kFineWords]: the samples around the attachment of a row (merger_samples_kernel)
+    double2* hpc;  // [n][samples]
+    double* amp;   // [n][samples]
+    int samples;   // of the segment of the event (the samples of a series: a row with more has no waveform)
 };
 
 // ---------------------------------------------------------------- the state at time t
@@ -68,8 +68,13 @@ struct Sample {
     double hg;
 };
 
+// What a sample has of the spins: nothing (a caller that reads the orbit alone), the unit axis of the orbit and the
+// twist (all that the frame of the modes takes), or the whole state.
+enum SampleSpins { kSpinsNone, kSpinsAxis, kSpinsAll };
 // The state of the spins and the twist of the frame (hg) at v, the cube root of the orbital frequency.
-SEOB_DEV PnState pn_hg_at(const DynBuffers& b, const MergerBuffers& mb, int row, double v, double* hg) {
+// axis_only: of the state only the unit axis LNhat is made (as spin_at makes it); the rest is not set.
+SEOB_DEV PnState pn_hg_at(const DynBuffers& b, const MergerBuffers& mb, int row, double v, double* hg,
+                          bool axis_only = false) {
     const SpinPlace p = spin_place(b.spins.grid[row], v);
     if (hg) {
         const double* knot = mb.hg + ((size_t)row * kSpinKnots + p.knot) * 2;
@@ -78,47 +83,69 @@ SEOB_DEV PnState pn_hg_at(const DynBuffers& b, const MergerBuffers& mb, int row,
         for (int k = 0; k < 4; ++k) sum = fma((double)p.w[k], knot[2 * k], fma((double)p.u[k], knot[2 * k + 1], sum));
         *hg = sum;
     }
-    return spin_at(p, b.spins.y + (size_t)row * kSpinKnots * kSpinWords, b.rows[row].pn, v);
+    const SpinReal* y = b.spins.y + (size_t)row * kSpinKnots * kSpinWords;
+    if (!axis_only) return spin_at(p, y, b.rows[row].pn, v);
+    const SpinReal* knot = y + (size_t)p.knot * kSpinWords;
+    double axis[3];
+#pragma unroll
+    for (int j = 0; j < 3; ++j) {
+        SpinReal sum = 0;
+#pragma unroll
+        for (int k = 0; k < 4; ++k)
+            sum = fma(p.w[k], knot[k * kSpinWords + j], fma(p.u[k], knot[k * kSpinWords + kSpinState + j], sum));
+        axis[j] = sum;
+    }
+    PnState st;
+    const vec3 L{axis[0], axis[1], axis[2]};
+    st.LNhat = L / norm3(L);
+    return st;
 }
 
-// r, phi, prst, pphi and an orbital frequency at t, from the knots of the orbit: the splines of the four state
-// variables and the saved frequency.
-// Tode: a copy of the knot times (a caller with many times for one row keeps them in shared memory, so the
-// searches do not read global memory).
+// r, phi, prst, pphi and the orbital frequency at t, from the splines of the points of the orbit; with them, where
+// asked for, the energy, the circular frequency and the two spins along the axis of the orbit.
+// near: a knot close to the time (knot_of), or negative; at: where the knot of the time goes, or null.
 SEOB_DEV void base_at(const DynBuffers& b, const MergerBuffers& mb, int row, const MergerRow& g, double t, double* y,
                       double* om, double* H = nullptr, double* circ = nullptr, double* mode_chi1 = nullptr,
-                      double* mode_chi2 = nullptr, const double* Tode = nullptr) {
-    const double* nodes = b.ode + (size_t)row * kOdeCap * kOdeNode;
-    const int cnt = b.ode_count[row];
-    int lo = 0, hi = cnt - 1;
-    while (lo < hi) {
-        const int mid = (lo + hi + 1) >> 1;
-        if ((Tode ? Tode[mid] : nodes[(size_t)mid * kOdeNode]) <= t) lo = mid;
-        else hi = mid - 1;
-    }
-    const double* nd = nodes + (size_t)lo * kOdeNode;
-    const double h = nd[1], th = (t - nd[0]) / h;
-    for (int i = 0; i < 4; ++i) y[i] = dense_eval(nd[2 + i], nd + 6 + 4 * i, th);
-    *om = saved_omega_at(nd, th);
-    if (H) *H = saved_right_at(nd[22], nd + 29, th);
-    if (circ) *circ = saved_right_at(nd[24], nd + 32, th);
-    const double* M = b.spin_moments + (size_t)row * 2 * kSpinMomentStride;
-    if (mode_chi1) *mode_chi1 = mode_spin_at(nd, lo, cnt, 0, M, th);
-    if (mode_chi2) *mode_chi2 = mode_spin_at(nd, lo, cnt, 1, M + kSpinMomentStride, th);
+                      double* mode_chi2 = nullptr, int near = -1, int* at = nullptr) {
+    const OrbitPoint* points = orbit_points(b, row);
+    const int knot = knot_of(points, b.ode_count[row], t, near);
+    if (at) *at = knot;
+    const OrbitPoint& from = points[knot];
+    const OrbitPoint& to = points[knot + 1];
+    const KnotWeights w = knot_weights(from, to, t);
+    for (int i = 0; i < 4; ++i) y[i] = knot_value(from, to, w, i);
+    *om = knot_value(from, to, w, kAtOmega);
+    if (H) *H = knot_value(from, to, w, kAtH);
+    if (circ) *circ = knot_value(from, to, w, kAtCirc);
+    if (mode_chi1) *mode_chi1 = knot_value(from, to, w, kAtChi1);
+    if (mode_chi2) *mode_chi2 = knot_value(from, to, w, kAtChi2);
 }
 
 // The orbital frequency is interpolated together with the accepted trajectory.
 // It determines both the spin state and the twist at this sample.
-SEOB_DEV SEOB_BIG Sample sample_at(const DynBuffers& b, const MergerBuffers& mb, int row, const MergerRow& g,
-                                   double t) {
+// state: the nine values of the orbit at t (OrbitValue), or null: they are read from the points of the orbit, near
+// the knot `near` if one is given; at: where the knot of the time goes, or null.
+SEOB_DEV SEOB_BIG Sample sample_at(const DynBuffers& b, const MergerBuffers& mb, int row, const MergerRow& g, double t,
+                                   int spins = kSpinsAll, int near = -1, int* at = nullptr,
+                                   const double* state = nullptr) {
     Sample s;
     double y[4];
-    base_at(b, mb, row, g, t, y, &s.omega, &s.H, &s.omega_circ, &s.mode_chi1, &s.mode_chi2);
+    if (state) {
+        for (int i = 0; i < 4; ++i) y[i] = state[i];
+        s.omega = state[kAtOmega];
+        s.H = state[kAtH];
+        s.omega_circ = state[kAtCirc];
+        s.mode_chi1 = state[kAtChi1];
+        s.mode_chi2 = state[kAtChi2];
+    } else {
+        base_at(b, mb, row, g, t, y, &s.omega, &s.H, &s.omega_circ, &s.mode_chi1, &s.mode_chi2, near, at);
+    }
     s.r = y[0];
     s.phi = y[1] - g.phi_shift;
     s.pr = y[2];
     s.pphi = y[3];
-    s.pn = pn_hg_at(b, mb, row, cbrt(s.omega), &s.hg);
+    s.hg = 0.0;
+    if (spins != kSpinsNone) s.pn = pn_hg_at(b, mb, row, cbrt(s.omega), &s.hg, spins == kSpinsAxis);
     return s;
 }
 
@@ -172,36 +199,38 @@ SEOB_DEV double twist_slope(const MergerRow& g, const vec3& axis, const vec3& ax
     const double pole = g.e3J.z >= 0.0 ? 1.0 : -1.0;
     return pole * (bx * dby - by * dbx) / (2.0 * (1.0 + pole * bz));
 }
+// The slope of the twist at knot k of the spin table of a row (y), and its integral over the step of the table from
+// that knot towards the merger: three Gauss points.
+SEOB_DEV double twist_at_knot(const MergerRow& g, const SpinReal* y, int k) {
+    const SpinReal* knot = y + (size_t)k * kSpinWords;
+    return twist_slope(g, vec3{knot[0], knot[1], knot[2]}, vec3{knot[9], knot[10], knot[11]});
+}
+SEOB_DEV double twist_over_step(const MergerRow& g, const SpinGrid& grid, const SpinReal* y, int k) {
+    constexpr double kGaussAt[3] = {0.11270166537925831, 0.5, 0.88729833462074169};
+    constexpr double kGaussWeight[3] = {5.0 / 18.0, 8.0 / 18.0, 5.0 / 18.0};
+    const double step = k >= kSpinDown ? -grid.step_up : -grid.step_down;  // of rho, towards the merger
+    double sum = 0.0;
+#pragma unroll
+    for (int point = 0; point < 3; ++point) {
+        const double place = k + kGaussAt[point];
+        const double rho = place >= kSpinDown ? grid.rho_ref - (place - kSpinDown) * grid.step_up
+                                              : grid.rho_ref + (kSpinDown - place) * grid.step_down;
+        vec3 axis, slope;
+        spin_axis(spin_place(grid, 1.0 / sqrt(rho)), y, &axis, &slope);
+        sum = fma(kGaussWeight[point], twist_slope(g, axis, slope), sum);
+    }
+    return sum * step;
+}
 // hg and its slope at the knots of the spin table of the row: the integral of the slope from the reference knot,
-// three Gauss points to a step of the table, a lane a point. scratch [kSpinKnots]: of the warp.
+// a lane a step. scratch [kSpinKnots]: of the warp.
 SEOB_DEV void build_hg(const DynBuffers& b, const MergerBuffers& mb, int row, const MergerRow& g, double* scratch) {
     const int lane = threadIdx.x & 31;
     const SpinGrid grid = b.spins.grid[row];
     const SpinReal* y = b.spins.y + (size_t)row * kSpinKnots * kSpinWords;
     double* out = mb.hg + (size_t)row * kSpinKnots * 2;
-    constexpr double kGaussAt[3] = {0.11270166537925831, 0.5, 0.88729833462074169};
-    constexpr double kGaussWeight[3] = {5.0 / 18.0, 8.0 / 18.0, 5.0 / 18.0};
-    auto rho_of = [&](double place) {
-        return place >= kSpinDown ? grid.rho_ref - (place - kSpinDown) * grid.step_up
-                                  : grid.rho_ref + (kSpinDown - place) * grid.step_down;
-    };
-    // the slope at each knot, and the integral over each step (a step and its three points on one lane)
     for (int k = grid.first + lane; k <= grid.last; k += 32) {
-        const SpinReal* knot = y + (size_t)k * kSpinWords;
-        out[2 * k + 1] = twist_slope(g, vec3{knot[0], knot[1], knot[2]}, vec3{knot[9], knot[10], knot[11]});
-        double sum = 0.0;
-        if (k < grid.last) {
-            const double step = k >= kSpinDown ? -grid.step_up : -grid.step_down;  // of rho, towards the merger
-#pragma unroll
-            for (int point = 0; point < 3; ++point) {
-                const double rho = rho_of(k + kGaussAt[point]);
-                vec3 axis, slope;
-                spin_axis(spin_place(grid, 1.0 / sqrt(rho)), y, &axis, &slope);
-                sum = fma(kGaussWeight[point], twist_slope(g, axis, slope), sum);
-            }
-            sum *= step;
-        }
-        scratch[k] = sum;
+        out[2 * k + 1] = twist_at_knot(g, y, k);
+        scratch[k] = k < grid.last ? twist_over_step(g, grid, y, k) : 0.0;
     }
     __syncwarp();
     if (lane == 0) {
@@ -214,6 +243,65 @@ SEOB_DEV void build_hg(const DynBuffers& b, const MergerBuffers& mb, int row, co
     __syncwarp();
 }
 
+// The same table on one thread from the table of the spins in single precision (spin_history_kernel keeps one for
+// the bins, and the doubles of such a row are those values): the twist is an angle of the frame of the modes, wanted
+// to about 1e-6, so its slopes are made in single precision and only the sums of the steps in double.
+// frame: e1J, e2J, e3J.
+SEOB_DEV float twist_slope_single(const float (*frame)[3], float pole, const float* axis, const float* axis_slope) {
+    const float per = rsqrtf(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
+    const float unit[3] = {axis[0] * per, axis[1] * per, axis[2] * per};
+    const float along = unit[0] * axis_slope[0] + unit[1] * axis_slope[1] + unit[2] * axis_slope[2];
+    float turn[3], in_frame[3] = {0.f, 0.f, 0.f}, turned[2] = {0.f, 0.f};
+#pragma unroll
+    for (int j = 0; j < 3; ++j) turn[j] = (axis_slope[j] - along * unit[j]) * per;
+#pragma unroll
+    for (int j = 0; j < 3; ++j) {
+#pragma unroll
+        for (int i = 0; i < 3; ++i) in_frame[i] = fmaf(unit[j], frame[i][j], in_frame[i]);
+        turned[0] = fmaf(turn[j], frame[0][j], turned[0]);
+        turned[1] = fmaf(turn[j], frame[1][j], turned[1]);
+    }
+    return pole * (in_frame[0] * turned[1] - in_frame[1] * turned[0]) / (2.f * (1.f + pole * in_frame[2]));
+}
+SEOB_DEV void twist_table_single(const MergerRow& g, const SpinGrid& grid, const float* y, double* hg) {
+    const float frame[3][3] = {{(float)g.e1J.x, (float)g.e1J.y, (float)g.e1J.z},
+                               {(float)g.e2J.x, (float)g.e2J.y, (float)g.e2J.z},
+                               {(float)g.e3J.x, (float)g.e3J.y, (float)g.e3J.z}};
+    const float pole = g.e3J.z >= 0.0 ? 1.f : -1.f;
+    for (int k = grid.first; k <= grid.last; ++k) {
+        const float* knot = y + (size_t)k * kSpinWords;
+        hg[2 * k + 1] = twist_slope_single(frame, pole, knot, knot + kSpinState);
+    }
+    // the integral over the step from knot k towards the merger (twist_over_step)
+    auto over_step = [&](int k) {
+        constexpr float kGaussAt[3] = {0.11270166537925831f, 0.5f, 0.88729833462074169f};
+        constexpr float kGaussWeight[3] = {5.f / 18.f, 8.f / 18.f, 5.f / 18.f};
+        const bool inner = k >= kSpinDown || grid.first > kSpinDown - 3;
+        float sum = 0.f;
+#pragma unroll
+        for (int point = 0; point < 3; ++point) {
+            const SpinPlaceOf<float> p = spin_place_at<float>(grid, (double)k + (double)kGaussAt[point], inner);
+            const float* knot = y + (size_t)p.knot * kSpinWords;
+            float axis[3] = {0.f, 0.f, 0.f}, slope[3] = {0.f, 0.f, 0.f};
+#pragma unroll
+            for (int j = 0; j < 3; ++j)
+#pragma unroll
+                for (int q = 0; q < 4; ++q) {
+                    const float value = knot[q * kSpinWords + j], rate = knot[q * kSpinWords + kSpinState + j];
+                    axis[j] = fmaf(p.w[q], value, fmaf(p.u[q], rate, axis[j]));
+                    slope[j] = fmaf(p.dw[q], value, fmaf(p.du[q], rate, slope[j]));
+                }
+            sum = fmaf(kGaussWeight[point], twist_slope_single(frame, pole, axis, slope), sum);
+        }
+        return (double)sum * (k >= kSpinDown ? -grid.step_up : -grid.step_down);
+    };
+    hg[2 * kSpinDown] = 0.0;
+    double value = 0.0;
+    for (int k = kSpinDown; k < grid.last; ++k) hg[2 * (k + 1)] = value += over_step(k);
+    value = 0.0;
+    for (int k = kSpinDown - 1; k >= grid.first; --k) hg[2 * k] = value -= over_step(k);
+}
+
 // ---------------------------------------------------------------- local fits (warp)
 // pySEOBNR eob/waveform/compute_hlms.py: compute_IMR_modes (N_interp = 5) and NQC_correction.
 // pySEOBNR fits values and derivatives at the attachment with not-a-knot cubic splines
@@ -224,7 +312,13 @@ SEOB_DEV void store_attachment_samples(double* fit, const double* f, int ns) {
     __syncwarp();
 }
 
-SEOB_HD void attachment_spline(const double* y, int n, double x, double* val, double* d1, double* d2) {
+// factors [10], or null: the factors of the sweep for n samples (attachment_factors), which are the same for every
+// series of n samples: a caller with many series makes them once (they are a division a sample).
+SEOB_HD void attachment_factors(int n, double* upper) {
+    for (int i = 1; i < n - 1; ++i) upper[i] = i == 1 || i == n - 2 ? 0.0 : 1.0 / (4.0 - upper[i - 1]);
+}
+SEOB_HD void attachment_spline(const double* y, int n, double x, double* val, double* d1, double* d2,
+                               const double* factors = nullptr) {
     double upper[10], m[10];
     // m is the second derivative in units of one 0.1 M step. The not-a-knot
     // condition eliminates the outermost unknown from each end equation.
@@ -234,7 +328,7 @@ SEOB_HD void attachment_spline(const double* y, int n, double x, double* val, do
             upper[i] = 0.0;
             m[i] = rhs / 6.0;
         } else {
-            upper[i] = 1.0 / (4.0 - upper[i - 1]);
+            upper[i] = factors ? factors[i] : 1.0 / (4.0 - upper[i - 1]);
             m[i] = (rhs - m[i - 1]) * upper[i];
         }
     }
@@ -292,7 +386,7 @@ SEOB_DEV SEOB_BIG void asym_spline(const double* t, const double* y, int n, doub
 // to ring [32] (the point i at ring [i & 31]), with the index of the point nearest to the attachment and of the last
 // one (-1 where the march fails). A chain of float64 work on one thread, with what the kernel gives it in slot.
 constexpr int kMarchSlot = 6;  // wanted, t_end, t_attach, nearest, last, the row is live
-SEOB_DEV void asym_march(const double* nodes, int cnt, const double* slot, double* ring, int* nearest_out,
+SEOB_DEV void asym_march(const OrbitPoint* points, int cnt, const double* slot, double* ring, int* nearest_out,
                          int* last_out) {
     const double t_end = slot[1], t_attach = slot[2];
     int nearest = 0, last = 0;
@@ -300,9 +394,8 @@ SEOB_DEV void asym_march(const double* nodes, int cnt, const double* slot, doubl
     ring[0] = 0;
     int io = 0;
     while (t < t_end && last - nearest < 14) {
-        while (io + 1 < cnt && nodes[(size_t)(io + 1) * kOdeNode] < t) ++io;
-        const double* nd = nodes + (size_t)io * kOdeNode;
-        const double om = dense_deriv(nd + 10, (t - nd[0]) / nd[1], nd[1]);
+        while (io + 1 < cnt && points[io + 1].t < t) ++io;
+        const double om = knot_rate(points[io], points[io + 1], t, kAtPhi);
         const double dt = (2 * kPi / 32) / om;
         if (!(dt > 0.0) || !isfinite(dt) || !(t + dt > t)) {
             last = -1;
@@ -320,6 +413,69 @@ SEOB_DEV void asym_march(const double* nodes, int cnt, const double* slot, doubl
         }
         t += 2 * dt;
     }
+    *nearest_out = nearest;
+    *last_out = last;
+}
+
+// The same march with no double precision in a step, and one division: the time of a step is kept from the start
+// of its knot, in single precision, what a knot gives its steps is read as it is (KnotTrack), and a time of the grid
+// is made a double once, at the end. A sum in double precision waits some forty cycles for the one before it on an
+// L4, and the march is a thousand steps and more, one after the other, from the start of the orbit. The times of
+// the grid move by a thousandth of a step at most, which the fits do not see (they are splines through the grid).
+// points: the times and the phases of the points of the row, side by side.
+constexpr float kMarchNear = 256.f;  // [M] this near the end of the orbit, where it ends is made from the times
+SEOB_DEV void asym_march_offsets(const KnotTrack& points, int cnt, double t_end, double t_attach, double* ring,
+                                 int* nearest_out, int* last_out) {
+    int nearest = 0, last = 0, io = 0, knot[32];
+    float offset[32];  // the time of grid point i from the start of knot [i & 31]
+    knot[0] = 0;
+    offset[0] = (float)-points.t[0];  // (the march starts at the time 0, the start of the orbit)
+    // Of the knot of the step: its length, what it gives the frequency, and where the orbit ends and the attachment
+    // is, from its start. Far from the end those two are carried from knot to knot in single precision (they only
+    // say that the end is far); near it they are made from the times.
+    float h = points.h[0], per_h = 1.f / h, change = points.dphi[0], sixth = h * h / 6.f;
+    float bend_from = points.bend[0], bend_to = points.bend[1];
+    float to_end = (float)(t_end - points.t[0]), to_attach = (float)(t_attach - points.t[0]);
+    float at = offset[0], best = fabsf(to_attach - at);  // at: the time of the step from the start of its knot
+    while (at < to_end && last - nearest < 14) {
+        while (io + 1 < cnt && h < at) {  // (cnt knots: the last one starts at point cnt - 1)
+            at -= h;
+            to_end -= h;
+            to_attach -= h;
+            ++io;
+            h = points.h[io];
+            per_h = 1.f / h;
+            change = points.dphi[io];
+            sixth = h * h / 6.f;
+            bend_from = bend_to;
+            bend_to = points.bend[io + 1];
+            if (to_end < kMarchNear) {
+                to_end = (float)(t_end - points.t[io]);
+                to_attach = (float)(t_attach - points.t[io]);
+            }
+        }
+        // (knot_rate)
+        const float th = at * per_h, a = 1.f - th;
+        const float om = (change + ((1.f - 3.f * a * a) * bend_from + (3.f * th * th - 1.f) * bend_to) * sixth) * per_h;
+        const float dt = (float)(2 * kPi / 32) / om;
+        if (!(dt > 0.f) || !(at + dt > at)) {  // (not a number, or no step)
+            last = -1;
+            break;
+        }
+        for (int j = 1; j <= 2; ++j) {
+            const float tj = at + j * dt;
+            if (tj >= to_end) break;
+            knot[(++last) & 31] = io;
+            offset[last & 31] = tj;
+            const float dist = fabsf(tj - to_attach);
+            if (dist < best) {
+                best = dist;
+                nearest = last;
+            }
+        }
+        at += 2.f * dt;
+    }
+    for (int i = 0; i <= min(last, 31); ++i) ring[i] = points.t[knot[i]] + (double)offset[i];
     *nearest_out = nearest;
     *last_out = last;
 }
@@ -462,18 +618,33 @@ constexpr int kMergerRows = 16;
 // The time at which r (which 0) or the frequency (which 1) of the orbit takes a value, in the stretch of one knot
 // that holds it: the orbit kernel names the knot (orbit.cuh), so nothing is searched. Newton on the polynomial of
 // the stretch, from its end. Negative where the stretch does not hold the value.
-SEOB_DEV double time_in_knot(const double* nodes, int knot, int which, double target) {
-    const double* nd = nodes + (size_t)knot * kOdeNode;
+SEOB_DEV double time_in_knot(const OrbitPoint* points, int knot, int which, double target) {
+    const OrbitPoint& from = points[knot];
+    const OrbitPoint& to = points[knot + 1];
+    const double h = to.t - from.t;
+    const int value = which == 0 ? kAtR : kAtOmega;
     double th = 1.0, off = 0.0;
     for (int it = 0; it < 12; ++it) {
-        const double q = th - 1.0;
-        const double value = which == 0 ? dense_eval(nd[2], nd + 6, th) : saved_omega_at(nd, th);
-        const double slope = which == 0 ? dense_deriv(nd + 6, th, 1.0) : nd[26] + q * (2.0 * nd[27] + 3.0 * q * nd[28]);
-        off = target - value;
+        off = target - knot_value(from, to, knot_weights(h, th), value);
         if (fabs(off) <= 1e-14 * fabs(target)) break;
-        th = fmin(fmax(th + off / slope, 0.0), 1.0);
+        th = fmin(fmax(th + off / knot_slope(from, to, th, value), 0.0), 1.0);
     }
-    return fabs(off) <= 1e-10 * fabs(target) ? nd[0] + th * nd[1] : -1.0;
+    return fabs(off) <= 1e-10 * fabs(target) ? from.t + th * h : -1.0;
+}
+// The time at which the frequency of the last knot of an orbit is largest (a frequency that turned has its peak
+// there): a search by thirds.
+SEOB_DEV double last_knot_peak(const OrbitPoint* points, int cnt) {
+    const OrbitPoint& from = points[cnt - 1];
+    const OrbitPoint& to = points[cnt];
+    const double h = to.t - from.t;
+    double lo = 0.0, hi = 1.0;
+    for (int it = 0; it < 100; ++it) {
+        const double a = lo + (hi - lo) / 3.0, c = hi - (hi - lo) / 3.0;
+        if (knot_value(from, to, knot_weights(h, a), kAtOmega) < knot_value(from, to, knot_weights(h, c), kAtOmega))
+            lo = a;
+        else hi = c;
+    }
+    return from.t + 0.5 * (lo + hi) * h;
 }
 
 SEOB_DEV double bisect_time(const DynBuffers& b, const MergerBuffers& mb, int row, const MergerRow& g, int which,
@@ -517,23 +688,21 @@ __global__ void __launch_bounds__(32 * kMergerRows, 16 / kMergerRows)
     if (lane == 0) slot[5] = 0.0;  // a row that leaves here has no march
     if (row >= n) return;
     double* fit = msh + (size_t)w * 32 * 33;
+    const DynRow& d = b.rows[row];
+    const double* info = b.ode_info + (size_t)row * 8;
+    const int cnt = b.ode_count[row];
+    // A row without an orbit has its status and nothing else: every stage after this one looks at the status
+    // first. (Clearing the row on every lane and storing it was 1.8 ms of a call of 8192 rows that had no orbit.)
+    if (d.status || cnt < 2 || info[1] < 0) {
+        if (lane == 0) mb.rows[row].status = 1;
+        return;
+    }
     MergerRow g;
     // Each thread has the row struct on its stack. The second pass takes the row of the first
     // pass (resume, below), so it does not clear the struct first.
     const bool keeps_row = asym_base != nullptr && mb.rows[row].status == 0;
     if (!keeps_row) memset(&g, 0, sizeof(g));
     g.asym_base = asym_base ? asym_base[row] : 0.0;
-    const DynRow& d = b.rows[row];
-    const double* info = b.ode_info + (size_t)row * 8;
-    const int cnt = b.ode_count[row];
-    if (d.status || cnt < 2 || info[1] < 0) {
-        if (lane == 0) {
-            if (keeps_row) memset(&g, 0, sizeof(g));
-            g.status = 1;
-            mb.rows[row] = g;
-        }
-        return;
-    }
     PhysRow p = phys[row];
     if (p.m1 < p.m2) {
         const double t = p.m1;
@@ -557,21 +726,11 @@ __global__ void __launch_bounds__(32 * kMergerRows, 16 / kMergerRows)
         g.dt = p.dt / (Mt * kMtsunSI);
         // pySEOBNR eob/dynamics/integrate_ode_prec.py: compute_dynamics_prec_opt
         // 2. end of the dynamics: the omega peak in the last step (termination 3), else the stop
-        const double* nodes = b.ode + (size_t)row * kOdeCap * kOdeNode;
+        const OrbitPoint* nodes = orbit_points(b, row);
         const double t_stop = info[0];
         g.t_end = t_stop;
-        if ((int)info[1] == 3 && info[3] >= 0.0) {
-            g.t_end = info[3];  // the omega peak on the fine steps of the ODE kernel
-        } else if ((int)info[1] == 3) {
-            const double* nd = nodes + (size_t)(cnt - 1) * kOdeNode;
-            double lo = 0.0, hi = 1.0;
-            for (int it = 0; it < 100; ++it) {  // ternary search of the saved frequency on the last step
-                const double a = lo + (hi - lo) / 3.0, c = hi - (hi - lo) / 3.0;
-                if (saved_omega_at(nd, a) < saved_omega_at(nd, c)) lo = a;
-                else hi = c;
-            }
-            g.t_end = nd[0] + 0.5 * (lo + hi) * nd[1];
-        }
+        if ((int)info[1] == 3 && info[3] >= 0.0) g.t_end = info[3];  // (the peak of omega, from the orbit kernel)
+        else if ((int)info[1] == 3) g.t_end = last_knot_peak(nodes, cnt);
         // The end stays where the orbit ended (the stop, or the peak of the frequency): a time rounded to a
         // grid that hangs on a knot would jump when the knots move.
         // pySEOBNR models/SEOBNRv5HM.py: SEOBNRv5PHM_opt._evaluate_model (as steps 4 and 5)
@@ -677,7 +836,10 @@ __global__ void __launch_bounds__(32 * kMergerRows, 16 / kMergerRows)
                 const double hm = cabs_(!coeff   ? eob_mode(ft, k, ms, false)
                                         : j == 0 ? eob_mode_exact<1>(coeff, ft, ms, false)
                                                  : eob_mode_exact<5>(coeff, ft, ms, false));
-                const double rho = rho_lm(ft, l, m, ms.vs, ms.vhs[1], ms.mono, false).re;
+                // (a row with unequal masses may have no table: its sums are made from its amplitudes)
+                const double rho = !coeff   ? rho_lm(ft, l, m, ms.vs, ms.vhs[1], ms.mono, false).re
+                                   : j == 0 ? rho_exact<1>(coeff, ms)
+                                            : rho_exact<5>(coeff, ms);
                 const double K = hm / fabs(rho);
                 double amp = hs[k];
                 const double amp22 = hs[0];
@@ -961,7 +1123,7 @@ __global__ void __launch_bounds__(32 * kMergerRows, 16 / kMergerRows)
             if (w == first && lane < rows && other[5] != 0.0 && other[0] != 0.0) {
                 const int its = blockIdx.x * rows + lane;
                 int nearest = 0, last = 0;
-                asym_march(b.ode + (size_t)its * kOdeCap * kOdeNode, b.ode_count[its], other,
+                asym_march(orbit_points(b, its), b.ode_count[its], other,
                            msh + (size_t)lane * 32 * 33, &nearest, &last);
                 other[3] = nearest;
                 other[4] = last;
@@ -1000,9 +1162,518 @@ __global__ void __launch_bounds__(32 * kMergerRows, 16 / kMergerRows)
         const double ringdown_time = (double)(long long)(30.0 * (1.0 / w22.im));
         g.n_ring = (int)ceil(ringdown_time / dt);
         g.n_total = g.idx_match + 2 + (int)floor(ringdown_time / dt) + 10;
-        if (g.n_total > kSampCap) g.status = 2;
+        if (g.n_total > p.samples) g.status = 2;
     }
     if (lane == 0) merger_row_copy(&mb.rows[row], &g);
+}
+
+// ---------------------------------------------------------------- the antisymmetric modes of a row of the bins
+// The fits of the antisymmetric modes are made two times, at the reference phase 0 and at the best one, and nothing
+// of the orbit changes between the two. So a row of the bins keeps the modes at the instants that the fits read,
+// and the fits are a kernel of their own that reads this alone (asym_fits_kernel, seobnr_time_bins.cuh).
+// The instants: the ten times 0.1 M apart around the attachment (the sixth is the attachment), then the times of
+// the grid of the march.
+constexpr int kAsymFine = 10, kAsymGrid = 25, kAsymSamples = kAsymFine + kAsymGrid, kAsymAttach = 5;
+struct AsymSample {
+    // The parts of the modes (asym_parts) with the carrier of the orbital phase of the instant: at the reference
+    // phase beta and with v, (2,2) is (v^4 c[0] + v^6 c[1]) exp(-i beta) + v^6 c[2] exp(-3 i beta), (3,3) is
+    // v^5 c[3] exp(-2 i beta) and (4,4) is v^6 c[4] exp(-3 i beta).
+    float c[5][2];
+    float v, p1;    // the cube root of the orbital frequency of the orbit, and pr / (r omega)
+    float t, step;  // of a time of the grid: from the attachment [M], and its orbital phase less that of the one before
+};
+struct AsymRow {
+    AsymSample at[kAsymSamples];
+    float proj[4];      // at the attachment, at its orbital phase: Sigma_n, Sigma_l, S_n, S_l
+    float nu, chi_eff, chi_a;
+    // c1f, c2f, d1f, d2f of the ringdown of (2,2), (3,3), (4,4) (for (2,2) the fits give the first two)
+    float fixed[4][3];
+    float wr[3], wi[3];       // the frequencies of their ringdown
+    float omega33;            // the frequency of (3,3) at the attachment: the fit of the symmetric mode
+    float p1, p1_rate;        // pr / (r omega) at the attachment and its rate, from the ten times
+    int fine, grid, nearest;  // how many of the ten times, times of the grid (0: none), the one nearest the attachment
+};
+
+// ---------------------------------------------------------------- merger kernels (thread per row)
+// The same attachment with a thread a row, so the lanes of a warp are rows. merger_kernel gives a row a warp whose
+// lanes repeat the serial work of the row (most of it), and a warp instruction costs the same with one lane at work
+// as with 32. What that kernel spreads over its lanes is a loop here.
+//
+// Four kernels. A call of a sampler has some sixty warps of rows on as many SMs, so a kernel takes as long as the
+// chain of one warp, and a double-precision instruction of a chain waits some forty cycles for the one before.
+// What does not wait for one another has a thread of its own: the ten samples around the attachment (and the march
+// of the antisymmetric fits beside them), then the fits of the six modes.
+//   merger_rows_kernel     the landmarks of the orbit, the attachment, the frames, the fits' numbers of the modes
+//   merger_samples_kernel  a thread a (row, sample): the modes at the samples around the attachment
+//   merger_modes_kernel    a thread a (row, mode): the fits of the mode at the attachment, its ringdown
+//   merger_last_kernel     the mixed modes, what the antisymmetric fits take, the length of the ringdown
+
+// What a row keeps between them (mb.fine): at kAsymFine samples each the 32 values of the first fits, the orbit
+// (r, prst, omega, phi) and the modes (re, im); nine numbers of the fits a mode (hab, hd, hdd, wf, wdf, c1f, c2f,
+// d1f, d2f); the 32 times of the march of the antisymmetric fits with the nearest and the last; p1 and its rate
+// at the attachment.
+constexpr int kFineFirst = 32, kFineOrbit = 4;
+constexpr int kFineSamples = (kFineFirst + kFineOrbit + 2 * kSym) * kAsymFine;
+constexpr int kFineFits = 9 * kFitModes, kFineMarch = 34;
+constexpr int kFineWords = kFineSamples + kFineFits + kFineMarch + 2;
+
+// skip [n], or null: a row with a value other than zero there is left as it is.
+// single_spins [n][kSpinKnots][kSpinWords], or null: the table of the spins in single precision, where the rows
+// have one (the twist of the frame is then made from it).
+__global__ void __launch_bounds__(32)
+    merger_rows_kernel(int n, DynBuffers b, MergerBuffers mb, const PhysRow* phys, const int* skip,
+                       const float* single_spins) {
+    const int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= n || (skip && skip[row])) return;
+    MergerRow& g = mb.rows[row];  // of this thread alone
+    const DynRow& d = b.rows[row];
+    const double* info = b.ode_info + (size_t)row * 8;
+    const int cnt = b.ode_count[row];
+    if (d.status || cnt < 2 || info[1] < 0) {
+        g.status = 1;
+        return;
+    }
+    memset(&g, 0, sizeof(g));
+    PhysRow p = phys[row];
+    if (p.m1 < p.m2) {
+        const double t = p.m1;
+        p.m1 = p.m2;
+        p.m2 = t;
+        for (int k = 0; k < 3; ++k) {
+            const double s = p.chi1[k];
+            p.chi1[k] = p.chi2[k];
+            p.chi2[k] = s;
+        }
+    }
+    const ExtRow ex = mb.ext[row];
+    const double nu = d.pn.nu, m1 = d.pn.m1, m2 = d.pn.m2, Mt = p.m1 + p.m2;
+    const OrbitPoint* nodes = orbit_points(b, row);
+    // Each time below is read near a knot that is known (the landmarks of the orbit kernel, the end of the orbit,
+    // the knot of the read before), so the points are walked from there: a search by halving reads a line of the
+    // cache a step, far from one another.
+    int knot_attach = cnt - 1;
+    Sample sa;
+    {
+        g.M = Mt;
+        g.dt = p.dt / (Mt * kMtsunSI);
+        // pySEOBNR eob/dynamics/integrate_ode_prec.py: compute_dynamics_prec_opt
+        // the end of the dynamics: the peak of the frequency in the last step (termination 3), else the stop
+        g.t_end = info[0];
+        if ((int)info[1] == 3 && info[3] >= 0.0) g.t_end = info[3];
+        else if ((int)info[1] == 3) g.t_end = last_knot_peak(nodes, cnt);
+        // pySEOBNR models/SEOBNRv5HM.py: SEOBNRv5PHM_opt._evaluate_model
+        // the reference time and phase
+        g.omega_ref = d.pn.omega_ref;
+        {
+            const double f_start = d.omega_start / (kPi * Mt * kMtsunSI);
+            double y[4], om;
+            if (fabs(p.f_ref - f_start) > 1e-10) {
+                g.t_ref = info[6] >= 0.0 ? time_in_knot(nodes, (int)info[6], 1, g.omega_ref) : -1.0;
+                if (g.t_ref < 0.0) g.t_ref = bisect_time(b, mb, row, g, 1, g.omega_ref, 0.0, g.t_end);
+                base_at(b, mb, row, g, g.t_ref, y, &om, nullptr, nullptr, nullptr, nullptr, (int)info[6]);
+                g.phi_shift = y[1];
+            } else {
+                g.t_ref = -1.0;
+                g.phi_shift = 0.0;
+            }
+        }
+        // r = 10 M: the remnant and the last stable orbit (postadiabatic_C.pyx: Kerr_ISCO)
+        {
+            double y[4], om;
+            base_at(b, mb, row, g, 0.0, y, &om, nullptr, nullptr, nullptr, nullptr, 0);
+            g.t_r10 = y[0] <= 10.0 ? 0.0 : info[4] >= 0.0 ? time_in_knot(nodes, (int)info[4], 0, 10.0) : -1.0;
+            const int near_ten = g.t_r10 < 0.0 ? -1 : y[0] <= 10.0 ? 0 : (int)info[4];
+            if (g.t_r10 < 0.0) g.t_r10 = bisect_time(b, mb, row, g, 0, 10.0, 0.0, g.t_end);
+            const Sample s = sample_at(b, mb, row, g, g.t_r10, kSpinsAll, near_ten);
+            g.r_isco = kerr_isco_radius(s.pn.chi1_LN, s.pn.chi2_LN, m1, m2);
+            g.mf = final_mass_uib2016(m1, m2, s.pn.chi1_LN, s.pn.chi2_LN);
+            int sg = 1;
+            g.af = final_spin_precessing(s.pn.chi1_LN, s.pn.chi2_LN, s.pn.chi1, s.pn.chi2, s.pn.LNhat, m1, m2, &sg);
+            g.sign_af = sg;
+            base_at(b, mb, row, g, g.t_end, y, &om, nullptr, nullptr, nullptr, nullptr, cnt - 1);
+            g.t_isco = g.t_end;
+            if (g.r_isco >= y[0]) {
+                // The knot in which the radius passes the last stable orbit: the landmark of the orbit kernel, or
+                // a knot or two from it (the two kernels read the spins for that radius at different times; a
+                // search by halving over the whole orbit was run for the rows where they differed).
+                int knot = info[5] >= 0.0 ? (int)info[5] : cnt - 1;
+                while (knot > 0 && nodes[knot].y[kAtR] < g.r_isco) --knot;
+                while (knot + 1 < cnt && nodes[knot + 1].y[kAtR] > g.r_isco) ++knot;
+                g.t_isco = time_in_knot(nodes, knot, 0, g.r_isco);
+                if (g.t_isco < 0.0) g.t_isco = bisect_time(b, mb, row, g, 0, g.r_isco, g.t_r10, g.t_end);
+            }
+        }
+        // the attachment: t_ISCO - NR_deltaT, or the end of the dynamics where that is sooner
+        {
+            // (the last stable orbit is in the last knots of an orbit, and the attachment a little before it)
+            int knot_stable = 0;
+            const Sample s = sample_at(b, mb, row, g, g.t_isco, kSpinsAll, info[5] >= 0.0 ? (int)info[5] : cnt - 1,
+                                       &knot_stable);
+            const double ap = s.pn.chi1_LN * m1 + s.pn.chi2_LN * m2, am = s.pn.chi1_LN * m1 - s.pn.chi2_LN * m2;
+            g.nr_deltat = nr_delta_t(nu, ap, am);
+            g.t_attach = fmin(g.t_isco - g.nr_deltat, g.t_end);
+            if (ex.t_attach_force > 0.0) g.t_attach = ex.t_attach_force;
+            sa = sample_at(b, mb, row, g, g.t_attach, kSpinsAll, knot_stable, &knot_attach);
+            g.omega_attach = sa.omega;
+            g.v_attach = cbrt(sa.omega);
+            g.chi1_att = sa.pn.chi1_LN;
+            g.chi2_att = sa.pn.chi2_LN;
+            const vec3 Jf = m1 * m1 * sa.pn.chi1 + m2 * m2 * sa.pn.chi2 + sa.pn.Lvec;
+            g.Jhat = Jf / norm3(Jf);
+            g.Lhat = sa.pn.Lvec / norm3(sa.pn.Lvec);
+            j_frame(g.Jhat, &g.e1J, &g.e2J, &g.e3J);
+            g.q_i2j = quat_from_columns(g.e1J, g.e2J, g.e3J);
+        }
+        // the twist hg at the knots of the spin table (build_hg), the reference rotation and the Euler angles at
+        // the attachment
+        {
+            const SpinGrid grid = b.spins.grid[row];
+            const SpinReal* y = b.spins.y + (size_t)row * kSpinKnots * kSpinWords;
+            double* hg = mb.hg + (size_t)row * kSpinKnots * 2;
+            if (single_spins) {
+                twist_table_single(g, grid, single_spins + (size_t)row * kSpinKnots * kSpinWords, hg);
+            } else {
+                for (int k = grid.first; k <= grid.last; ++k) hg[2 * k + 1] = twist_at_knot(g, y, k);
+                hg[2 * kSpinDown] = 0.0;
+                double value = 0.0;
+                for (int k = kSpinDown; k < grid.last; ++k) hg[2 * (k + 1)] = value += twist_over_step(g, grid, y, k);
+                value = 0.0;
+                for (int k = kSpinDown - 1; k >= grid.first; --k) hg[2 * k] = value -= twist_over_step(g, grid, y, k);
+            }
+            const quat qref = reference_frame(b, mb, row, g);
+            g.q_shift = qmul(qconj(qref), qconj(g.q_i2j));
+            const PnState pa_ = pn_hg_at(b, mb, row, g.v_attach, &sa.hg);
+            euler_from_quat(j2p_at(g, pa_, sa.hg), &g.euler_att[0], &g.euler_att[1], &g.euler_att[2]);
+            const cplx w22 = conj(qnm_omega(2, 2, g.af, g.mf)), w21 = conj(qnm_omega(2, 1, g.af, g.mf));
+            g.prec_rate = (w22.re - w21.re) * g.sign_af;
+            // pySEOBNR models/SEOBNRv5HM.py: qnm_rotation
+            g.qnm_rot = (1.0 - fabs(cos(g.euler_att[1]))) * g.prec_rate;
+            g.q_obs2 = qmul(qconj(g.q_i2j), quat_from_euler(0.5 * kPi - ex.phi_ref, ex.inclination, 0.0));
+        }
+    }
+    FluxTable& ft = b.flux[row];
+    // the amplitudes of a row with unequal masses, which its modes are summed from (modes.cuh)
+    const double* coeff = (m1 - m2) * (m1 - m2) != 0.0 ? b.amplitudes + (size_t)row * kPaAmplitudes : nullptr;
+    const double chiA_in = 0.5 * (p.chi1[2] - p.chi2[2]);
+    const InputValueFitsP ivp = iv_params(m1, m2, g.chi1_att, g.chi2_att);
+    // pySEOBNR eob/waveform/waveform.pyx: compute_special_coeffs, with amp_thresholds of models/SEOBNRv5HM.py
+    // the special coefficients of (2,1) and (4,3) at the attachment
+    {
+        g.skip_special = fabs(nu - 0.25) < 1e-14 && fabs(chiA_in) < 1e-14;
+        double hs[kFitModes];
+        iv_hsign(ivp, hs);
+        ModeState ms;
+        mode_state(sa.phi, sa.pphi, sa.H, sa.omega, sa.omega_circ, nu, sa.pn.chi1_LN, sa.pn.chi2_LN, ms);
+        const int ks[2] = {1, 5};
+        for (int j = 0; j < 2 && !g.skip_special; ++j) {
+            const int k = ks[j], l = kSymL[k], m = kSymM[k];
+            const double hm = cabs_(!coeff   ? eob_mode(ft, k, ms, false)
+                                    : j == 0 ? eob_mode_exact<1>(coeff, ft, ms, false)
+                                             : eob_mode_exact<5>(coeff, ft, ms, false));
+            // (a row with unequal masses may have no table: its sums are made from its amplitudes)
+            const double rho = !coeff   ? rho_lm(ft, l, m, ms.vs, ms.vhs[1], ms.mono, false).re
+                               : j == 0 ? rho_exact<1>(coeff, ms)
+                                        : rho_exact<5>(coeff, ms);
+            const double K = hm / fabs(rho);
+            double amp = hs[k];
+            const double amp22 = hs[0];
+            if (fabs(amp) < 1e-4) amp = fabs(amp);
+            const double min_amp = (k == 1) ? 300.0 : 200.0 * nu * (1.0 - 0.8 * chiA_in);
+            if (fabs(amp) < amp22 / min_amp) amp = (amp > 0 ? 1.0 : (amp < 0 ? -1.0 : 0.0)) * amp22 / min_amp;
+            amp *= nu;
+            g.special[j] = (amp / K - rho) / ms.vs[7];
+        }
+        for (int j = 0; j < 2; ++j) {
+            const int mi = mode_index(kSymL[ks[j]], kSymM[ks[j]]);
+            ft.f_special[mi] = g.special[j];
+            ft.special_power[mi] = g.skip_special ? 0 : 7;
+        }
+    }
+    g.knot_attach = knot_attach;
+    // the numbers of the fits that every mode reads its own of (made once a row)
+    double* fits = mb.fine + (size_t)row * kFineWords + kFineSamples;
+    iv_habs(ivp, fits);
+    iv_hdot(ivp, fits + kFitModes);
+    iv_hdotdot(ivp, fits + 2 * kFitModes);
+    iv_omega(ivp, fits + 3 * kFitModes);
+    iv_omegadot(ivp, fits + 4 * kFitModes);
+    const MergerRingdownFitsP mp = mr_params(m1, m2, g.chi1_att, g.chi2_att);
+    mr_c1f(mp, fits + 5 * kFitModes);
+    mr_c2f(mp, fits + 6 * kFitModes);
+    mr_d1f(mp, fits + 7 * kFitModes);
+    mr_d2f(mp, fits + 8 * kFitModes);
+}
+
+// A thread a (row, sample): the modes of the row at a sample around its attachment.
+// pySEOBNR eob/waveform/compute_hlms.py: compute_IMR_modes, the samples around the attachment
+// Ten times 0.1 M apart with the attachment at the sixth (fewer after it where the orbit ends sooner).
+// A sample: the 32 values of the first fits (the amplitudes and phases of the six modes, the amplitudes times the
+// three functions of the NQC amplitude, the two functions of its phase), the orbit and the modes.
+SEOB_DEV int fine_samples(const MergerRow& g) {
+    return min(kAsymFine, 6 + max(0, (int)floor((g.t_end - g.t_attach) / 0.1)));
+}
+// The items of merger_samples_kernel: the samples of every row, then a march a row (the marches in warps of their
+// own, a row a lane: the warps of the samples are held by their double precision).
+constexpr int kFineItems = kAsymFine + 1;
+__global__ void __launch_bounds__(128)
+    merger_samples_kernel(int n, DynBuffers b, MergerBuffers mb, KnotTrack track, const int* skip) {
+    const int item = blockIdx.x * blockDim.x + threadIdx.x;
+    const bool march_item = item >= n * kAsymFine;
+    const int row = march_item ? item - n * kAsymFine : item / kAsymFine, s = item % kAsymFine;
+    if (row >= n || (skip && skip[row])) return;
+    const MergerRow& g = mb.rows[row];
+    if (g.status) return;
+    const DynRow& d = b.rows[row];
+    if (march_item) {
+        // the times of the grid of the row's antisymmetric fits, a march that waits for no sample
+        // (pySEOBNR eob/waveform/compute_antisymmetric.py: compute_time_for_asym)
+        if (d.symmetric_only) return;
+        double* march = mb.fine + (size_t)row * kFineWords + kFineSamples + kFineFits;
+        int nearest = 0, last = 0;
+        asym_march_offsets(row_track(track, row), b.ode_count[row], g.t_end, g.t_attach, march, &nearest, &last);
+        march[32] = nearest;
+        march[33] = last;
+        return;
+    }
+    if (s >= fine_samples(g)) return;
+    const double nu = d.pn.nu, m1 = d.pn.m1, m2 = d.pn.m2;
+    const FluxTable& ft = b.flux[row];
+    const double* coeff = (m1 - m2) * (m1 - m2) != 0.0 ? b.amplitudes + (size_t)row * kPaAmplitudes : nullptr;
+    constexpr double fine_step = 0.1;
+    constexpr int kFitMost = kAsymFine;
+    const int knot_attach = g.knot_attach;
+    double* fine = mb.fine + (size_t)row * kFineWords;
+    double (*first)[kFitMost] = reinterpret_cast<double (*)[kFitMost]>(fine);
+    double (*orbit)[kFitMost] = reinterpret_cast<double (*)[kFitMost]>(fine + kFineFirst * kFitMost);
+    cplx (*modes)[kFitMost] = reinterpret_cast<cplx (*)[kFitMost]>(fine + (kFineFirst + kFineOrbit) * kFitMost);
+    {
+        // (the spins of a sample are read by the antisymmetric modes alone, which are not made here)
+        const Sample sj =
+            sample_at(b, mb, row, g, g.t_attach + (s - kAsymAttach) * fine_step, kSpinsNone, knot_attach);
+        const double rO = sj.r * sj.omega, q1 = sj.pr * sj.pr / (rO * rO), q2 = q1 / sj.r, q3 = q2 / sqrt(sj.r);
+        const double p1 = sj.pr / rO;
+        {
+            // (The modes without the orbital phase: every use of them here takes it out again, with a sine and a
+            // cosine in double precision each time. A mode with it is this one times exp(-i m phi).)
+            ModeState msj;
+            mode_state(0.0, sj.pphi, sj.H, sj.omega, sj.omega_circ, nu, sj.mode_chi1, sj.mode_chi2, msj);
+            cplx hj[kSym];
+            eob_modes(coeff, ft, msj, true, hj);
+            for (int k = 0; k < kSym; ++k) {
+                const double A = cabs_(hj[k]);
+                modes[k][s] = hj[k];
+                first[k][s] = A;
+                first[6 + k][s] = carg_(hj[k]);  // unwrapped below
+                first[12 + k][s] = q1 * A;
+                first[18 + k][s] = q2 * A;
+                first[24 + k][s] = q3 * A;
+            }
+        }
+        first[30][s] = p1;
+        first[31][s] = p1 * sj.pr * sj.pr;
+        orbit[0][s] = sj.r;
+        orbit[1][s] = sj.pr;
+        orbit[2][s] = sj.omega;
+        orbit[3][s] = sj.phi;
+        }
+}
+
+// A thread a (row, mode): the fits of the mode at the attachment from the samples of the row, and its ringdown.
+// pySEOBNR eob/waveform/compute_hlms.py: NQC_correction; eob/waveform/compute_MR.py: compute_MR_mode_free
+__global__ void __launch_bounds__(128)
+    merger_modes_kernel(int n, DynBuffers b, MergerBuffers mb, const int* skip) {
+    const int item = blockIdx.x * blockDim.x + threadIdx.x, row = item / kSym, k = item % kSym;
+    if (row >= n || (skip && skip[row])) return;
+    MergerRow& g = mb.rows[row];  // (a thread writes its mode's parts alone)
+    if (g.status) return;
+    const DynRow& d = b.rows[row];
+    const double nu = d.pn.nu, m1 = d.pn.m1, m2 = d.pn.m2;
+    constexpr double fit_x = kAsymAttach;
+    constexpr int kFitMost = kAsymFine;
+    const int fit_n = fine_samples(g), l = kSymL[k], m = kSymM[k];
+    double* fine = mb.fine + (size_t)row * kFineWords;
+    double (*first)[kFitMost] = reinterpret_cast<double (*)[kFitMost]>(fine);
+    const double (*orbit)[kFitMost] = reinterpret_cast<const double (*)[kFitMost]>(fine + kFineFirst * kFitMost);
+    const cplx (*modes)[kFitMost] = reinterpret_cast<const cplx (*)[kFitMost]>(fine + (kFineFirst + kFineOrbit) * kFitMost);
+    const double* fits = fine + kFineSamples;
+    const double hab = fits[k], hd = fits[kFitModes + k], hdd = fits[2 * kFitModes + k];
+    const double wf = fits[3 * kFitModes + k], wdf = fits[4 * kFitModes + k];
+    // A phase is taken within half a turn of that of the last sample, then has the carrier of the orbit taken out.
+    auto settle_phase = [&](double* values) {
+        const double last = values[fit_n - 1];
+        for (int s = 0; s < fit_n; ++s) values[s] = last + remainder(values[s] - last, 2.0 * kPi) - m * orbit[3][s];
+    };
+    double factors[10];
+    attachment_factors(fit_n, factors);  // (of all the splines of the mode)
+    // The mode's own of the first fits (its amplitude, its phase, its amplitude times the three functions of the NQC
+    // amplitude), then the two functions of the NQC phase, which every mode reads.
+    enum { kA, kPhase, kQ1, kQ2, kQ3, kP1, kP3, kOwn };
+    const int of[kOwn] = {k, 6 + k, 12 + k, 18 + k, 24 + k, 30, 31};
+    double value[kOwn], slope[kOwn], bend[kOwn];
+    settle_phase(first[6 + k]);
+    for (int i = 0; i < kOwn; ++i)
+        attachment_spline(first[of[i]], fit_n, fit_x, &value[i], &slope[i], &bend[i], factors);
+    if (k == 0) {  // (p1 and its rate at the attachment, for merger_last_kernel)
+        fine[kFineWords - 2] = value[kP1];
+        fine[kFineWords - 1] = slope[kP1];
+    }
+    const bool skip_mode =
+        (m & 1) && fabs(m1 - m2) < 1e-4
+        && ((fabs(g.chi1_att) < 1e-4 && fabs(g.chi2_att) < 1e-4) || fabs(g.chi1_att - g.chi2_att) < 1e-4);
+    double c[5] = {0, 0, 0, 0, 0};
+    if (!skip_mode) {
+        double Q[3][3] = {{value[kQ1], value[kQ2], value[kQ3]},
+                          {slope[kQ1], slope[kQ2], slope[kQ3]},
+                          {bend[kQ1], bend[kQ2], bend[kQ3]}};
+        double rhs[3] = {nu * hab - value[kA], nu * hd - slope[kA], nu * hdd - bend[kA]};
+        // Gaussian elimination with partial pivoting
+        int piv[3] = {0, 1, 2};
+        for (int col = 0; col < 3; ++col) {
+            int best = col;
+            for (int r = col + 1; r < 3; ++r)
+                if (fabs(Q[piv[r]][col]) > fabs(Q[piv[best]][col])) best = r;
+            const int t = piv[col];
+            piv[col] = piv[best];
+            piv[best] = t;
+            for (int r = col + 1; r < 3; ++r) {
+                const double fct = Q[piv[r]][col] / Q[piv[col]][col];
+                for (int cc = col; cc < 3; ++cc) Q[piv[r]][cc] -= fct * Q[piv[col]][cc];
+                rhs[piv[r]] -= fct * rhs[piv[col]];
+            }
+        }
+        double x[3];
+        for (int r = 2; r >= 0; --r) {
+            double sacc = rhs[piv[r]];
+            for (int cc = r + 1; cc < 3; ++cc) sacc -= Q[piv[r]][cc] * x[cc];
+            x[r] = sacc / Q[piv[r]][r];
+        }
+        c[0] = x[0];
+        c[1] = x[1];
+        c[2] = x[2];
+        const double P00 = -slope[kP1], P01 = -slope[kP3], P10 = -bend[kP1], P11 = -bend[kP3];
+        double om = slope[kPhase], omd = bend[kPhase];
+        if (om * omd > 0.0) {
+            om = fabs(om);
+            omd = fabs(omd);
+        } else {
+            om = fabs(om);
+            omd = -fabs(omd);
+        }
+        const double r0 = fabs(wf) - om, r1 = fabs(wdf) - omd;
+        const double det = P00 * P11 - P01 * P10;
+        c[3] = (r0 * P11 - P01 * r1) / det;
+        c[4] = (P00 * r1 - r0 * P10) / det;
+    }
+    for (int i = 0; i < 5; ++i) g.nqc[k][i] = c[i];
+    // the second fits: the mode with the NQC, at the samples (nqc_factor)
+    double amp[kFitMost], arg[kFitMost];
+    for (int s = 0; s < fit_n; ++s) {
+        const double r = orbit[0][s], pr = orbit[1][s], rO = r * orbit[2][s];
+        const double mc1 = pr * pr / (rO * rO), mc2 = 1.0 / r, mc3 = 1.0 / (r * sqrt(r));
+        const double along = pr / rO, cubed = pr * pr * pr / rO;
+        const double size = 1.0 + mc1 * (c[0] + c[1] * mc2 + c[2] * mc3);
+        const cplx h = modes[k][s] * (expi(c[3] * along + cubed * c[4]) * size);
+        amp[s] = cabs_(h);
+        arg[s] = carg_(h);
+    }
+    settle_phase(arg);
+    double A, Ad, ph, om_fit, unused;
+    attachment_spline(amp, fit_n, fit_x, &A, &Ad, &unused, factors);
+    attachment_spline(arg, fit_n, fit_x, &ph, &om_fit, &unused, factors);
+    const double om = (m & 1) ? wf : om_fit;
+    g.att[k][0] = A;
+    g.att[k][1] = Ad;
+    g.att[k][2] = ph;
+    g.att[k][3] = om;
+    g.mr[k] = mr_setup(l, m, A, Ad, om, ph, g.af, g.mf, fits[5 * kFitModes + k], fits[6 * kFitModes + k],
+                       fits[7 * kFitModes + k], fits[8 * kFitModes + k], g.qnm_rot, nu);
+}
+
+// A thread a row, after its modes: the mixed modes, what the fits of its antisymmetric modes take, and the length of
+// its ringdown.
+// asym [n]: what a row with antisymmetric modes keeps for their fits, which are not made here (the row has no such
+// mode until asym_fits_kernel).
+__global__ void __launch_bounds__(32)
+    merger_last_kernel(int n, DynBuffers b, MergerBuffers mb, const PhysRow* phys, const int* skip, AsymRow* asym) {
+    const int row = blockIdx.x * blockDim.x + threadIdx.x;
+    if (row >= n || (skip && skip[row])) return;
+    MergerRow& g = mb.rows[row];  // of this thread alone
+    if (g.status) return;
+    const DynRow& d = b.rows[row];
+    const double nu = d.pn.nu, m1 = d.pn.m1, m2 = d.pn.m2;
+    const double* fine = mb.fine + (size_t)row * kFineWords;
+    const double* fits = fine + kFineSamples;
+    const double* wf = fits + 3 * kFitModes;
+    const double *c1f = fits + 5 * kFitModes, *c2f = fits + 6 * kFitModes, *d1f = fits + 7 * kFitModes,
+                 *d2f = fits + 8 * kFitModes;
+    const double p1_att = fine[kFineWords - 2], p1d_att = fine[kFineWords - 1];
+    // pySEOBNR eob/waveform/compute_MR.py: the mixed modes as compute_mixed_mode
+    const int lm[2] = {3, 5}, mm[2] = {0, 2};
+    for (int i = 0; i < 2; ++i) {
+        const int k = lm[i], km = mm[i], l = kSymL[k], m = kSymM[k];
+        MixIn in;
+        in.h = g.att[k][0];
+        in.hm = g.att[km][0];
+        in.hd = g.att[k][1];
+        in.hdm = g.att[km][1];
+        in.om = g.att[k][3];
+        in.omm = g.att[km][3];
+        in.ph = g.att[k][2];
+        in.phm = g.att[km][2];
+        g.mix_zero[i] = in.h < 1e-8;
+        const MixOut o = mix_attach(l, m, g.af, in);
+        g.mix[i] =
+            mr_setup(l, m, o.h0, o.hd0, o.om0, o.ph0, g.af, g.mf, c1f[k], c2f[k], d1f[k], d2f[k], g.qnm_rot, nu);
+        g.mix_c[i][0] = conj(mix_mu(m, l, m, g.af)) / conj(mix_mu(m, m, m, g.af));
+        g.mix_c[i][1] = conj(mix_mu(m, l, l, g.af));
+    }
+    // The antisymmetric modes have no amplitude until their fits are made (asym_fits_kernel), with numbers of
+    // their ringdown that are finite. What those fits take from here: the times of the grid of the march
+    // (pySEOBNR eob/waveform/compute_antisymmetric.py: compute_time_for_asym), and what this kernel has of the
+    // attachment.
+    for (int k = 0; k < 3; ++k)
+        g.amr[k] = mr_setup(k + 2, k + 2, 0.0, 0.0, 0.0, 0.0, g.af, g.mf, 0.1, -1.0, 1.0, 1.0, g.qnm_rot, nu);
+    if (!d.symmetric_only) {
+        const double* ring = fine + kFineSamples + kFineFits;  // (merger_samples_kernel)
+        const int nearest = (int)ring[32], last = (int)ring[33];
+        AsymRow& a = asym[row];
+        a.fine = fine_samples(g);
+        a.grid = a.nearest = 0;
+        if (last >= 3) {  // (a cubic needs four times)
+            const int start = max(0, nearest - 12), stop = min(last, nearest + 12);
+            g.asym_n = a.grid = stop - start + 1;
+            g.asym_ia = a.nearest = nearest - start;
+            for (int j = 0; j < a.grid; ++j) g.asym_t[j] = ring[(start + j) & 31];
+        }
+        const double q = m1 / m2;
+        a.nu = (float)nu;
+        a.chi_eff = (float)((q * g.chi1_att + g.chi2_att) / (1.0 + q));
+        a.chi_a = (float)(0.5 * (g.chi1_att - g.chi2_att));
+        for (int k = 0; k < 3; ++k) {  // ((l, l) is mode 0, 2, 4)
+            a.fixed[0][k] = (float)c1f[2 * k];
+            a.fixed[1][k] = (float)c2f[2 * k];
+            a.fixed[2][k] = (float)d1f[2 * k];
+            a.fixed[3][k] = (float)d2f[2 * k];
+            a.wr[k] = (float)g.mr[2 * k].wr;
+            a.wi[k] = (float)g.mr[2 * k].wi;
+        }
+        a.omega33 = (float)wf[2];
+        a.p1 = (float)p1_att;
+        a.p1_rate = (float)p1d_att;
+    }
+    // pySEOBNR eob/waveform/compute_hlms.py: compute_IMR_modes, a ringdown of 30 damping times
+    {
+        const double dt = g.dt;
+        long long k0 = (long long)floor(g.t_attach / dt);
+        if (fabs((k0 + 1) * dt - g.t_attach) < fabs(k0 * dt - g.t_attach)) k0 = k0 + 1;
+        if (k0 * dt > g.t_attach) k0 -= 1;
+        g.idx_match = (int)k0;
+        const cplx w22 = conj(qnm_omega(2, 2, g.af, g.mf));
+        const double ringdown_time = (double)(long long)(30.0 * (1.0 / w22.im));
+        g.n_ring = (int)ceil(ringdown_time / dt);
+        g.n_total = g.idx_match + 2 + (int)floor(ringdown_time / dt) + 10;
+        if (g.n_total > phys[row].samples) g.status = 2;
+    }
 }
 
 // ---------------------------------------------------------------- peak time (warp per row)
@@ -1013,7 +1684,7 @@ __global__ void __launch_bounds__(32 * kMergerRows, 16 / kMergerRows)
 SEOB_DEV void estimate_peak(int row, MergerBuffers mb) {
     const int lane = threadIdx.x & 31;
     MergerRow& g = mb.rows[row];
-    const double* A = mb.amp + (size_t)row * kSampCap;
+    const double* A = mb.amp + (size_t)row * mb.samples;
     double best = -1.0;
     int bi = 0;
     for (int k = lane; k < g.n_total; k += 32)

@@ -1,5 +1,7 @@
 # gw-speed-limit
 
+For SEOBNRv5PHM, start with the [time-domain method](tb18.md) and the [run guide](tb18-run.md). The [frequency-edge fit](seobnr.md) documents the older branch.
+
 This code carries out Bayesian parameter estimation for gravitational-wave signals on CPUs and GPUs. The aim is to
 understand how fast a classical analysis (a likelihood, a prior and a nested sampler, with no neural networks) can be
 made whilst giving the same posteriors and evidences as the standard analyses. To do this, we start from an

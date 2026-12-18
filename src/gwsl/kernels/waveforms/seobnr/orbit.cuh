@@ -65,128 +65,85 @@ struct FluxHot {
     int equal_mass;
 };
 
-// The cubic splines of the knots. The sweeps are recurrences, but what they read of the knots is
-// not, and the knots are records in global memory. The values of kFitChunk knots are read first
-// and the recurrence then runs on registers, so the waits for the loads of a chunk are at the
-// same time. (With one load in each step the fits were 19% of the time of the kernel.)
+// The splines of the orbit: the second derivatives at the points 0 .. count of a row of the cubic spline through one
+// of its values, with not-a-knot ends, to M of the points. The sweeps are recurrences, but what they read of the
+// points is not, and the points are in global memory: those of kFitChunk knots are read first and the recurrence
+// then runs on registers, so the waits for the loads of a chunk are at the same time.
+//
+// Real: the real type of the sweeps. A second derivative is the small cubic part of a knot, so single precision,
+// 1e-6 of it, is enough where the orbit is one of the bins; the differences of the values are in double precision
+// whatever Real is. What the sweep back reads of the sweep forward is in the points, in single precision. Every
+// value of a row has the same factors (upper), so the threads of its values may make them at the same time.
+// A spin (chi1, chi2) has at the first point its value at the second: the orbit has none before its first knot.
 constexpr int kFitChunk = 8;
-// width(i): the interval i. value(i), i = 0 .. count: the function at the knots. moment(i),
-// upper(i), i = 1 .. count - 1: where the second derivatives and the factors of the sweep go.
-template <class Width, class Value, class Moment, class Upper>
-SEOB_DEV void col_curvatures(int count, Width width, Value value, Moment moment, Upper upper, double& first_M,
-                             double& last_M) {
-    first_M = last_M = 0.0;
+template <class Real>
+SEOB_DEV void knot_moments(OrbitPoint* points, int count, int value) {
+    if (count <= 0) return;
+    if (value >= kAtChi1) points[0].y[value] = points[1].y[value];
+    auto width = [&](int i) { return points[i + 1].t - points[i].t; };
+    auto at = [&](int i) { return points[i].y[value]; };
+    Real first_M = 0, last_M = 0;
     if (count == 2) {
-        const double s0 = (value(1) - value(0)) / width(0), s1 = (value(2) - value(1)) / width(1);
-        first_M = last_M = 2 * (s1 - s0) / (width(0) + width(1));
-        moment(1) = first_M;
+        const Real s0 = Real(at(1) - at(0)) / Real(width(0)), s1 = Real(at(2) - at(1)) / Real(width(1));
+        first_M = last_M = 2 * (s1 - s0) / Real(width(0) + width(1));
+        points[1].M[value] = (float)first_M;
     } else if (count > 2) {
-        double cp = 0.0, dp = 0.0, prev_slope = (value(1) - value(0)) / width(0);
+        Real cp = 0, dp = 0, prev_slope = Real(at(1) - at(0)) / Real(width(0));
         for (int i0 = 1; i0 < count; i0 += kFitChunk) {
-            double w[kFitChunk + 1], v[kFitChunk + 1];
+            // the times of the points i0 - 1 .. i0 + kFitChunk and the values of i0 .. i0 + kFitChunk
+            double time[kFitChunk + 2], v[kFitChunk + 1];
 #pragma unroll
-            for (int j = 0; j <= kFitChunk; ++j) {
-                w[j] = width(min(i0 - 1 + j, count - 1));
-                v[j] = value(min(i0 + j, count));
-            }
+            for (int j = 0; j <= kFitChunk + 1; ++j) time[j] = points[min(i0 - 1 + j, count)].t;
+#pragma unroll
+            for (int j = 0; j <= kFitChunk; ++j) v[j] = at(min(i0 + j, count));
 #pragma unroll
             for (int j = 0; j < kFitChunk; ++j) {
                 const int i = i0 + j;
                 if (i >= count) continue;
-                const double h0 = w[j], h1 = w[j + 1], next_slope = (v[j + 1] - v[j]) / h1;
-                double a = h0, b = 2 * (h0 + h1), c = h1;
+                const Real h0 = Real(time[j + 1] - time[j]), h1 = Real(time[j + 2] - time[j + 1]);
+                const Real next_slope = Real(v[j + 1] - v[j]) / h1;
+                Real a = h0, b = 2 * (h0 + h1), c = h1;
                 if (i == 1) {
                     b += h0 * (h0 + h1) / h1;
                     c -= h0 * h0 / h1;
-                    a = 0.0;
+                    a = 0;
                 }
                 if (i == count - 1) {
                     b += h1 * (h0 + h1) / h0;
                     a -= h1 * h1 / h0;
-                    c = 0.0;
+                    c = 0;
                 }
-                const double inv = 1.0 / (b - a * cp);
+                const Real inv = 1 / (b - a * cp);
                 cp = c * inv;
                 dp = (6 * (next_slope - prev_slope) - a * dp) * inv;
-                moment(i) = dp;
-                upper(i) = cp;
+                points[i].M[value] = (float)dp;
+                points[i].upper = (float)cp;
                 prev_slope = next_slope;
             }
         }
-        double next = moment(count - 1);
+        Real next = points[count - 1].M[value];
         for (int i0 = count - 2; i0 >= 1; i0 -= kFitChunk) {
-            double mv[kFitChunk], uv[kFitChunk];
+            Real mv[kFitChunk], uv[kFitChunk];
 #pragma unroll
             for (int j = 0; j < kFitChunk; ++j) {
-                mv[j] = moment(max(i0 - j, 1));
-                uv[j] = upper(max(i0 - j, 1));
+                mv[j] = points[max(i0 - j, 1)].M[value];
+                uv[j] = points[max(i0 - j, 1)].upper;
             }
 #pragma unroll
             for (int j = 0; j < kFitChunk; ++j) {
                 const int i = i0 - j;
                 if (i < 1) continue;
                 next = mv[j] - uv[j] * next;
-                moment(i) = next;
+                points[i].M[value] = (float)next;
             }
         }
-        const double h0 = width(0), h1 = width(1);
-        first_M = moment(1) + h0 / h1 * (moment(1) - moment(2));
-        const double a = width(count - 2), b = width(count - 1);
-        last_M = moment(count - 1) + b / a * (moment(count - 1) - moment(count - 2));
+        const Real m1 = points[1].M[value], m2 = points[2].M[value];
+        first_M = m1 + Real(width(0)) / Real(width(1)) * (m1 - m2);
+        const Real last = points[count - 1].M[value], before = points[count - 2].M[value];
+        last_M = last + Real(width(count - 1)) / Real(width(count - 2)) * (last - before);
     }
-}
-SEOB_DEV void col_fit_ode(double* nodes, int count, int col, double last, double first) {
-    if (count <= 0) return;
-    const bool anchored_right = col >= 4;
-    const int base = col == 6 ? 24 : col == 5 ? 22 : col == 4 ? 23 : 2 + col;
-    const int coeff = col == 6 ? 32 : col == 5 ? 29 : col == 4 ? 26 : 6 + 4 * col;
-    auto node = [&](int i) { return nodes + (size_t)i * kOdeNode; };
-    auto value = [&](int i) {
-        if (i == count) return last;
-        if (anchored_right) return i == 0 ? first : node(i - 1)[base];
-        return node(i)[base];
-    };
-    auto width = [&](int i) { return node(i)[1]; };
-    double first_M, last_M;
-    col_curvatures(
-        count, width, value, [&](int i) -> double& { return node(i)[coeff]; },
-        [&](int i) -> double& { return node(i)[coeff + 1]; }, first_M, last_M);
-    double M = first_M;
-    for (int i0 = 0; i0 < count; i0 += kFitChunk) {
-        double w[kFitChunk], v[kFitChunk + 1], nm[kFitChunk];
-#pragma unroll
-        for (int j = 0; j < kFitChunk; ++j) {
-            w[j] = width(min(i0 + j, count - 1));
-            nm[j] = i0 + j + 1 >= count ? last_M : node(i0 + j + 1)[coeff];
-        }
-#pragma unroll
-        for (int j = 0; j <= kFitChunk; ++j) v[j] = value(min(i0 + j, count));
-#pragma unroll
-        for (int j = 0; j < kFitChunk; ++j) {
-            const int i = i0 + j;
-            if (i >= count) continue;
-            double* nd = node(i);
-            const double next_M = nm[j];
-            const double h2 = w[j] * w[j], diff = v[j + 1] - v[j];
-            nd[coeff] = anchored_right ? diff + h2 * (M + 2 * next_M) / 6 : diff - h2 * (2 * M + next_M) / 6;
-            nd[coeff + 1] = h2 * (anchored_right ? next_M : M) / 2;
-            nd[coeff + 2] = h2 * (next_M - M) / 6;
-            if (col == 2 || col == 3) nd[coeff + 3] = 0.0;
-            M = next_M;
-        }
-    }
-}
-SEOB_DEV void col_fit_spin(double* nodes, int count, int component, double* moments) {
-    const int spin = component == 0 ? 25 : 35, scratch = component == 0 ? 9 : 13;
-    auto node = [&](int i) { return nodes + (size_t)i * kOdeNode; };
-    const double start = moments[kOdeCap];
-    double first_M, last_M;
-    col_curvatures(
-        count, [&](int i) { return node(i)[1]; }, [&](int i) { return i == 0 ? start : node(i - 1)[spin]; },
-        [&](int i) -> double& { return moments[i - 1]; }, [&](int i) -> double& { return node(i - 1)[scratch]; },
-        first_M, last_M);
-    moments[count - 1] = last_M;
-    for (int i = 0; i < count; ++i) node(i)[scratch] = 0.0;
+    points[0].M[value] = (float)first_M;
+    points[count].M[value] = (float)last_M;
 }
 
 // The spins of a row at an orbital frequency, with the constants of the Hamiltonian that depend on them.
@@ -195,13 +152,78 @@ SEOB_HD void row_spins(const DynBuffers& b, int row, double omega, StepSpins& o)
     step_spin_constants(b.rows[row], o);
 }
 
+// The same from the table in single precision (spin_history_kernel), with the constants made in single precision
+// too: about sixty double-precision operations where row_spins has several hundred. What a row gives its reads:
+struct SingleRow {
+    const float* spins;  // [kSpinKnots][kSpinWords], or null: the row reads the table in double precision
+    Single q, nu, X1, X2, per_m1, per_m2;  // per_m: one over a mass squared
+    Single R[kHamRow];
+};
+SEOB_DEV void single_row(const DynRow& d, const float* spins, SingleRow& c) {
+    c.spins = spins;
+    if (!spins) return;
+    c.q = Single(d.pn.m1 / d.pn.m2);
+    c.nu = Single(d.pn.nu);
+    c.X1 = Single(d.pn.X1);
+    c.X2 = Single(d.pn.X2);
+    c.per_m1 = Single(1.0 / (d.pn.m1 * d.pn.m1));
+    c.per_m2 = Single(1.0 / (d.pn.m2 * d.pn.m2));
+    for (int i = 0; i < kHamRow; ++i) c.R[i] = Single(d.R[i]);
+}
+// Of the result only the constants that the Hamiltonian reads (S [17] on), the two spins along the axis of the orbit
+// and their sum and difference are set. The place in the table is single precision too: it is right to some 3e-6
+// of a knot, over which the spins turn by a part of a radian (the cube root and the two divisions of the place in
+// double precision were a hundred instructions of the slow pipe a read).
+SEOB_DEV void row_spins(const SpinGrid& g, const SingleRow& c, double omega, StepSpins& o) {
+    const float v = cbrtf((float)omega), rho = 1.f / (v * v), rho_ref = (float)g.rho_ref;
+    const bool inner = rho <= rho_ref || g.first > kSpinDown - 3;
+    const float place = kSpinDown + (rho_ref - rho) / (float)(inner ? g.step_up : g.step_down);
+    const SpinPlaceOf<float> p = spin_place_at<float>(g, (double)place, inner);
+    const float* knot = c.spins + (size_t)p.knot * kSpinWords;
+    float x[kSpinState];
+#pragma unroll
+    for (int j = 0; j < kSpinState; ++j) {
+        float sum = 0.f;
+#pragma unroll
+        for (int k = 0; k < 4; ++k)
+            sum = fmaf(p.w[k], knot[k * kSpinWords + j], fmaf(p.u[k], knot[k * kSpinWords + kSpinState + j], sum));
+        x[j] = sum;
+    }
+    // pySEOBNR eob/dynamics/pn_evolution_opt.py: build_splines_PN (pn_from_series)
+    const vec3s L{x[0], x[1], x[2]}, S1{x[3], x[4], x[5]}, S2{x[6], x[7], x[8]};
+    const vec3s axis = L / sqrt(dot3(L, L)), chi1 = S1 * c.per_m1, chi2 = S2 * c.per_m2;
+    const Single chi1_LN = dot3(chi1, axis), chi2_LN = dot3(chi2, axis);
+    const vec3s Lvec = pn_Lvec(c.q, c.nu, c.X1, c.X2, Single(v), S1, S2, axis, dot3(S1, S1), dot3(S2, S2), dot3(S1, S2),
+                               dot3(S1, axis), dot3(S2, axis));
+    const vec3s Lhat = Lvec / sqrt(dot3(Lvec, Lvec));
+    const Single ap = chi1_LN * c.X1 + chi2_LN * c.X2, am = chi1_LN * c.X1 - chi2_LN * c.X2;
+    Single S[kHamSpin];
+    ham_spin(c.R, chi1.x, chi1.y, chi1.z, chi2.x, chi2.y, chi2.z, chi1_LN, chi2_LN, dot3(chi1, Lhat), dot3(chi2, Lhat),
+             dSO_fit(c.nu, ap, am), S);
+#pragma unroll
+    for (int i = 17; i < kHamSpin; ++i) o.S[i] = S[i].v;
+    o.st.chi1_LN = chi1_LN.v;
+    o.st.chi2_LN = chi2_LN.v;
+    o.chiS = 0.5 * (o.st.chi1_LN + o.st.chi2_LN);
+    o.chiA = 0.5 * (o.st.chi1_LN - o.st.chi2_LN);
+}
+
 // A thread a side of a row (grid (blocks of rows, 2): the blocks with y = 0 go towards the merger).
-__global__ void spin_history_kernel(int n, DynBuffers b) {
+// steps_up, steps_down: the steps of the table each way.
+// single [n][kSpinKnots][kSpinWords], or null: the steps are made in single precision and kept there as well, for a
+// stage that reads the spins at a few points and takes no slope of what it reads (the bins in radius). Their
+// rounding (1e-6 of a spin) is far below what the frame of the waveform and the small terms of the Hamiltonian
+// need; only the post-adiabatic expansion, which multiplies a point-to-point error, needs the steps in double.
+// skip [n], or null: a row with a value other than zero there is left as it is.
+// also [n][kSpinKnots][kSpinWords], or null: a copy in single precision of a table that is made in double
+// precision (single is null), for a reader of the single-precision table of every row.
+__global__ void spin_history_kernel(int n, DynBuffers b, int steps_up = kSpinUp, int steps_down = kSpinDown,
+                                    float* single = nullptr, const int* skip = nullptr, float* also = nullptr) {
     const int row = blockIdx.x * blockDim.x + threadIdx.x;
-    if (row >= n) return;
+    if (row >= n || (skip && skip[row])) return;
     const bool up = blockIdx.y == 0;
     const PnRowIn p = b.rows[row].pn;
-    const SpinGrid g = spin_grid(p);
+    const SpinGrid g = spin_grid(p, steps_up, steps_down);
     SpinReal* reference = b.spins.y + ((size_t)row * kSpinKnots + kSpinDown) * kSpinWords;
     int made = 0;
     if (!b.rows[row].status && g.step_up > 0.0 && (up || g.step_down > 0.0)) {
@@ -209,9 +231,29 @@ __global__ void spin_history_kernel(int n, DynBuffers b) {
         double mass[kPnMassTerms];
         pn_mass_terms(p, mass);
         pn_native_build(p.nu, p.m1, p.m2, p.X1, p.X2, mass, exact);
-        const PnNativeOf<SpinReal> c = pn_native_as<SpinReal>(exact);
-        made = up ? spin_side(p, c, g.rho_ref, -g.step_up, kSpinUp, 1, true, reference)
-                  : spin_side(p, c, g.rho_ref, g.step_down, kSpinDown, -1, false, reference);
+        if (single) {
+            float* knots = single + ((size_t)row * kSpinKnots + kSpinDown) * kSpinWords;
+            const PnNativeOf<float> c = pn_native_as<float>(exact);
+            made = up ? spin_side(p, c, g.rho_ref, -g.step_up, steps_up, 1, true, knots)
+                      : spin_side(p, c, g.rho_ref, g.step_down, steps_down, -1, false, knots);
+            // (the stages that read doubles have the same values)
+            const int toward = up ? 1 : -1;
+            for (int at = up ? 0 : 1; at <= made; ++at)
+                for (int j = 0; j < kSpinWords; ++j)
+                    reference[(ptrdiff_t)toward * at * kSpinWords + j] = knots[(ptrdiff_t)toward * at * kSpinWords + j];
+        } else {
+            const PnNativeOf<SpinReal> c = pn_native_as<SpinReal>(exact);
+            made = up ? spin_side(p, c, g.rho_ref, -g.step_up, steps_up, 1, true, reference)
+                      : spin_side(p, c, g.rho_ref, g.step_down, steps_down, -1, false, reference);
+            if (also) {
+                float* knots = also + ((size_t)row * kSpinKnots + kSpinDown) * kSpinWords;
+                const int toward = up ? 1 : -1;
+                for (int at = up ? 0 : 1; at <= made; ++at)
+                    for (int j = 0; j < kSpinWords; ++j)
+                        knots[(ptrdiff_t)toward * at * kSpinWords + j] =
+                            (float)reference[(ptrdiff_t)toward * at * kSpinWords + j];
+            }
+        }
     }
     // each side writes its own words of the grid
     SpinGrid& out = b.spins.grid[row];
@@ -226,11 +268,14 @@ __global__ void spin_history_kernel(int n, DynBuffers b) {
 }
 
 // ------------------------------------------------------------------------------------------------- the row
-// The energy flux of a state, over nu: from the generated amplitudes of a row with unequal masses (exact, with the
-// part of its flux table that they read), or by the direct formula for equal masses (exact is null).
-SEOB_DEV double orbit_flux(const FluxReal* exact, const FluxHot& hot, const FluxTable& table, double omega,
-                           double omega_circ, double H, double pphi, double nu, double chiS, double chiA) {
-    if (exact)
+// The energy flux of a state, over nu: from the generated amplitudes of a row with unequal masses (exact: an array of
+// them or what reads them where they are kept, with the part of its flux table that they read), or by the direct
+// formula for equal masses.
+template <class Amplitudes>
+SEOB_DEV double orbit_flux(const Amplitudes& exact, bool unequal, const FluxHot& hot, const FluxTable& table,
+                           double omega, double omega_circ, double H, double pphi, double nu, double chiS,
+                           double chiA) {
+    if (unequal)
         return (double)pa_flux_exact(exact, hot, (FluxReal)omega, (FluxReal)omega_circ, (FluxReal)(nu * H - 1.0),
                                      (FluxReal)pphi, (FluxReal)chiS, (FluxReal)chiA)
                / nu;
@@ -372,14 +417,17 @@ SEOB_HD double expansion_pphi(const HamPA& h, double nu, double flux, double r, 
 struct RadialPotentials {
     double Apm, dApm, Dbpm, dDbpm;
 };
-SEOB_DEV RadialPotentials radial_potentials(const double hrow[8][kHamDeg], double R29, double r) {
-    const double rs = ham_rsqrt(r), lg = log(r);
+// rs, lg: 1 / sqrt(r) and ln r.
+SEOB_DEV RadialPotentials radial_potentials(const double hrow[8][kHamDeg], double R29, double r, double rs, double lg) {
     double P[kHamPolys], D[kHamPolys];
 #pragma unroll
     for (int k = 0; k < 8; ++k) ham_poly_eval(hrow[k], r, &P[kHamPolyR + k], &D[kHamPolyR + k]);
     RadialPotentials g;
     ham_native_radial(r, lg, rs * rs, P, D, R29, &g.Apm, &g.dApm, &g.Dbpm, &g.dDbpm);
     return g;
+}
+SEOB_DEV RadialPotentials radial_potentials(const double hrow[8][kHamDeg], double R29, double r) {
+    return radial_potentials(hrow, R29, r, ham_rsqrt(r), log(r));
 }
 
 // pySEOBNR eob/dynamics/rhs_precessing.pyx: get_rhs_prec
@@ -389,7 +437,8 @@ SEOB_DEV RadialPotentials radial_potentials(const double hrow[8][kHamDeg], doubl
 struct PointSlopes {
     double f[4], H, omega, omega_circ, drdt, dprdt;
 };
-SEOB_DEV PointSlopes point_slopes(const HamFull& h, double flux, double prst, double pphi, double width) {
+template <class Ham>  // HamFull, or HamAt
+SEOB_DEV PointSlopes point_slopes(const Ham& h, double flux, double prst, double pphi, double width) {
     const RRForce force = rr_from_flux(flux, h.omega, prst, pphi);
     PointSlopes o;
     o.drdt = h.xi * h.dHdp;
@@ -404,13 +453,31 @@ SEOB_DEV PointSlopes point_slopes(const HamFull& h, double flux, double prst, do
     o.omega_circ = h.omega_circ;
     return o;
 }
+// The same from an evaluation of ham_at, in its real type: what it reads has the rounding of that type already.
+template <class F>
+SEOB_DEV PointSlopes point_slopes(const HamAtOf<F>& h, double flux, double prst, double pphi, double width) {
+    const F f = (F)flux / h.omega, radial_force = -(F)prst / (F)pphi * f;  // (rr_from_flux)
+    const F drdt = h.xi * h.dHdp, dprdt = -h.xi * h.dHdr + radial_force, per = -(F)width / drdt;
+    PointSlopes o;
+    o.drdt = drdt;
+    o.dprdt = dprdt;
+    o.f[0] = per;
+    o.f[1] = per * h.omega;
+    o.f[2] = per * dprdt;
+    o.f[3] = -per * f;
+    o.H = h.H;
+    o.omega = h.omega;
+    o.omega_circ = h.omega_circ;
+    return o;
+}
 SEOB_DEV PointSlopes point_slopes(const OrbitRow& sh, const FluxTable& table, const FluxReal* exact,
                                   const StepSpins& sp, const RadialPotentials& g, double r, double prst, double pphi,
                                   double width) {
     const HamFull h = ham_native_node(r, prst, pphi, sh.R, sp.S, g.Apm, g.dApm, g.Dbpm, g.dDbpm);
-    return point_slopes(h,
-                        orbit_flux(exact, sh.hot, table, h.omega, h.omega_circ, h.H, pphi, sh.R[0], sp.chiS, sp.chiA),
-                        prst, pphi, width);
+    return point_slopes(
+        h,
+        orbit_flux(exact, exact != nullptr, sh.hot, table, h.omega, h.omega_circ, h.H, pphi, sh.R[0], sp.chiS, sp.chiA),
+        prst, pphi, width);
 }
 
 // ------------------------------------------------------------------------------------------------- the kernel
@@ -420,6 +487,17 @@ constexpr int kPanelsInner = 6;                    // panels from 10 M in to the
 constexpr int kPanelsLast = 8;                     // at most, inside the last stable orbit
 constexpr int kNewtonSteps = 3;                    // of every panel
 constexpr int kNewtonMore = 5;                     // more, only for a panel whose third step is not small
+constexpr int kNewtonOn = 2;                       // of every panel of a row that goes on from a hand (see orbit_rows)
+// The real type of what does not cancel in the Hamiltonian of such a row (ham_at): its panels are the last few
+// turns of the orbit, where single precision moves the phase by 1e-6 rad.
+#ifndef GWSL_MARCH_SINGLE
+#define GWSL_MARCH_SINGLE 1
+#endif
+#if GWSL_MARCH_SINGLE
+using MarchReal = float;
+#else
+using MarchReal = double;
+#endif
 // A step this small (as a part of the momenta) leaves an error a hundred times smaller. The steps of a row stop
 // shrinking near 2e-6, the noise of the flux in single precision, so the bound is above that.
 constexpr double kNewtonSmall = 1e-5;
@@ -442,6 +520,26 @@ struct PanelShared {
     OrbitRow row;
     double hrow[8][kHamDeg];  // the polynomials in r of the Hamiltonian
 };
+// The same with what a read of the spins in single precision takes (a row that goes on from a hand).
+struct PanelSharedSingle {
+    PanelShared panel;
+    SingleRow single;
+};
+
+// What the kernel that began the orbit of a row leaves for the panels (radial_bins.cuh: the bins in radius).
+struct OrbitHand {
+    double state[4];     // t, phi, prst and pphi where the panels go on
+    double r, omega;     // the radius there and the frequency
+    double stable;       // the last stable orbit of the row
+    double guess[4][4];  // ln r, prst, pphi and omega of the row at four radii, from that one outwards
+    double shrink;       // the ratio of the radii of the two ends of a panel from there on (kPanelRatio, or less)
+    double log_start;    // of the kernel that began: the logarithm of the first radius, its first edge and its edges
+    int first_edge, edges;
+    int knots, knot_ten, knot_reference;  // the knots that it made (their points are in place, the last one where
+                                          // the panels go on) and the landmarks among them (-1: none)
+};
+// What the panels do for a row: nothing, its whole orbit, or its orbit on from a hand.
+enum OrbitMode { kOrbitNone, kOrbitWhole, kOrbitOn };
 
 // The lanes of a row and its place in the warp.
 struct RowLanes {
@@ -538,12 +636,17 @@ SEOB_DEV void panel_solve(const RowLanes& q, const float m[kPanelPoints][4], flo
     }
 }
 
-// The whole orbit of a row. Eight lanes a row, four rows a warp; a lane is a point of the panel at hand.
-__global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffers b) {
-    extern __shared__ __align__(16) double orbit_memory[];
+// The orbit of a row. Eight lanes a row, four rows a warp; a lane is a point of the panel at hand.
+// kHanded: the rows have a mode each (OrbitMode), and one that goes on starts at its hand, with its spins read in
+// single precision from single_spins (or in double, if that is null). Without it every row has its whole orbit.
+// orbit_memory: the shared memory of the rows of the block (PanelShared, or PanelSharedSingle if kHanded).
+template <bool kHanded>
+SEOB_DEV void orbit_rows(int n, const DynBuffers& b, double* orbit_memory, int mode, const OrbitHand* hand,
+                         const float* single_spins) {
     const RowLanes q = row_lanes();
     const int lane = q.lane, slot = q.base / kPanelPoints, row = blockIdx.x * kOrbitRows + slot;
-    if (row >= n) return;
+    if (row >= n || (kHanded && mode == kOrbitNone)) return;
+    const bool on = kHanded && mode == kOrbitOn, by_single = on && single_spins != nullptr;
     const DynRow& d = b.rows[row];
     double* info = b.ode_info + (size_t)row * 8;
     if (lane == 0) {
@@ -551,10 +654,12 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
         info[1] = -1.0;
     }
     if (d.status) return;
-    PanelShared& sh = reinterpret_cast<PanelShared*>(orbit_memory)[slot];
+    PanelSharedSingle* with_single = kHanded ? reinterpret_cast<PanelSharedSingle*>(orbit_memory) + slot : nullptr;
+    PanelShared& sh = kHanded ? with_single->panel : reinterpret_cast<PanelShared*>(orbit_memory)[slot];
     const OrbitAmplitudes amplitudes = stage_orbit_row(b, row, lane, kPanelPoints, sh.row);
     const FluxReal* exact = amplitudes.flux;
     if (lane == 0) {
+        if (by_single) single_row(d, single_spins, with_single->single);
         double T[kHamPolys][kHamDeg];
         for (int k = 0; k < kHamPolys; ++k)
             for (int j = 0; j < kHamDeg; ++j) T[k][j] = 0.0;
@@ -582,18 +687,25 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
     StepSpins sp;
     SpinNear near;
     auto spins_at = [&](double omega, bool read) {
+        if (by_single) {
+            row_spins(grid, with_single->single, omega, sp);
+            return;
+        }
         if (read) near = spin_near(grid, spin_table, omega);
         sp.st = spin_at(near, pn, omega);
         step_spin_constants(R, pn, sp);
     };
+    // whether a frequency is off the part of the table that the lane has (a read in single precision is of the
+    // frequency itself)
+    auto off_table = [&](double omega) { return !by_single && spin_far(near, omega); };
 
     // pySEOBNR eob/dynamics/initial_conditions_aligned_precessing.py: IC_cons_augm (the same two conditions)
     // The first radius: where the circular orbit turns at the frequency of the start of the waveform. Each lane
     // takes a radius near a centre, and the polynomial through the eight frequencies gives the radius: first around
     // the Keplerian radius, then around the result, a thousand times closer (to the last digits).
-    double r0 = 0.0;
-    row_spins(b, row, d.omega_start, sp);
-    {
+    double r0 = on ? hand->r : 0.0;
+    if (!on) row_spins(b, row, d.omega_start, sp);
+    if (!on) {
         const double v = cbrt(d.omega_start);
         double centre = 1.0 / (v * v), spread = 0.004;
 #pragma unroll
@@ -621,13 +733,20 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
         }
     }
     if (!isfinite(r0)) return;
-    // Which rows have the post-adiabatic stretch is the model's rule (sp has the spins at the start here).
-    const double rf = stretch_end(d, sp);
-    const bool expanded = has_inspiral(r0, rf);
+    // Which rows have the post-adiabatic stretch is the model's rule (sp has the spins at the start here). A row
+    // that goes on is on the slow orbit as they are: its panels have no ringing to follow.
+    const double rf = on ? 0.0 : stretch_end(d, sp);
+    const bool expanded = on || has_inspiral(r0, rf);
 
     // The start of the panel at hand, which every lane has: t, phi, prst, pphi, and the frequency and dr/dt there.
     double start[4] = {0.0, 0.0, 0.0, 0.0}, start_omega = d.omega_start, start_drdt = 0.0;
     double start_H = 0.0, start_circ = 0.0;  // the energy and the circular frequency at r0
+    double first_omega = d.omega_start;      // the frequency at the first point of the orbit
+    if (on) {
+#pragma unroll
+        for (int i = 0; i < 4; ++i) start[i] = hand->state[i];
+        start_omega = hand->omega;
+    }
     if (!expanded) {
         // pySEOBNR eob/dynamics/initial_conditions_aligned_precessing.py: computeIC_augm
         // The model's starting state: the circular orbit at r0, with the radial momentum that the flux gives it.
@@ -651,21 +770,35 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
 
     // The stretches of an orbit, each in panels of equal ratio of radii: 0, the post-adiabatic one, in to r_f; 1, in
     // to 10 M; 2, in to the last stable orbit; 3, on from there until the waveform is attached.
-    int stage = expanded ? 0 : r0 > 10.01 ? 1 : 2, in_stage = 0, panels = 0, count = 0, term = 0;
+    int stage = expanded && !on ? 0 : r0 > 10.01 ? 1 : 2, in_stage = 0, panels = 0, count = on ? hand->knots : 0;
+    int term = 0;
     bool enter = true;
     double ra = r0, to = 0.0, shrink = 1.0, t_cut = 1e300;
-    double end_state[4] = {0.0, 0.0, 0.0, 0.0};  // r, phi, prst, pphi where the orbit ends
     // Landmarks for the stage after this one: the knots that end at 10 M and at the last stable orbit, and the knot
     // in which the frequency passes the reference frequency of the spins (-1: the orbit has none).
-    int knot_ten = -1, knot_stable = -1, knot_reference = -1;
-    double* nodes = b.ode + (size_t)row * kOdeCap * kOdeNode;
+    int knot_ten = on ? hand->knot_ten : -1, knot_stable = -1, knot_reference = on ? hand->knot_reference : -1;
+    OrbitPoint* points = orbit_points(b, row);
     // The point of the lane: its radius (and logarithm), its state and what the model reads there.
     double r = r0, log_r = 0.0, t = 0.0, phi = 0.0, prst = 0.0, pphi = 0.0;
     PointSlopes e = {};
+    if (on) {
+        // What the guess of a panel reads of the panel before (its last four lanes): for the first panel, the row
+        // at four radii from its start outwards.
+        const double* at = hand->guess[kPanelPoints - 1 - max(lane, 4)];
+        log_r = at[0];
+        prst = at[1];
+        pphi = at[2];
+        e.omega = at[3];
+    }
     while (!term) {
         if (enter) {
             enter = false;
-            if (stage == 2) {
+            if (stage == 2 && on) {
+                // (the kernel that began the orbit has the last stable orbit)
+                to = hand->stable;
+                shrink = pow(to / ra, 1.0 / ceil(log(ra / to) / -log(hand->shrink)));
+                if (!(to < 0.999 * ra)) stage = 3;
+            } else if (stage == 2) {
                 // the last stable orbit, from the spins where the orbit comes to 10 M (or starts, inside it)
                 double isco = 0.0;
                 if (lane == kPanelPoints - 1) {
@@ -681,7 +814,7 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
             }
             if (stage == 3) {
                 to = 0.0;
-                shrink = kPanelRatio;
+                shrink = on ? hand->shrink : kPanelRatio;
             }
         }
         double rb = ra * shrink;
@@ -695,18 +828,74 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
         }
         if (edge) rb = to;
         const double width = ra - rb;
-        // what the guess of this panel reads of the one before: the logarithms of the lane's radius and momenta
-        const double log_r_before = log_r, log_prst_before = log(-prst), log_pphi_before = log(pphi),
-                     log_omega_before = log(e.omega);
+        // What the guess of this panel reads of the one before: the logarithms of the lane's radius, momenta and
+        // frequency. A row that goes on from its edges has the last three in single precision (see the guess).
+        const double log_r_before = log_r;
+        double log_prst_before = 0.0, log_pphi_before = 0.0, log_omega_before = 0.0;
+        float single_before[3] = {0.f, 0.f, 0.f};
+        if (on) {
+            single_before[0] = logf((float)-prst);
+            single_before[1] = logf((float)pphi);
+            single_before[2] = logf((float)e.omega);
+        } else {
+            log_prst_before = log(-prst);
+            log_pphi_before = log(pphi);
+            log_omega_before = log(e.omega);
+        }
         r = ra - c * width;
         log_r = log(r);
-        const RadialPotentials g = radial_potentials(sh.hrow, R[29], r);
+        const double root = ham_rsqrt(r);  // (with ln r: once a point, for the potentials and the Hamiltonian)
+        const RadialPotentials g = radial_potentials(sh.hrow, R[29], r, root, log_r);
+        // A row that goes on evaluates the model several times at each point, at one radius: what the Hamiltonian
+        // has of the radius and the spins is made when the spins are read (ham_point), and an evaluation is the
+        // rest (ham_at). The other rows have the whole Hamiltonian each time, as the model does.
+        HamPointOf<MarchReal> at_point;
+        auto read_spins = [&](double omega, bool read) {
+            spins_at(omega, read);
+            if (on) at_point = ham_point<MarchReal>(r, root, log_r, R, sp.S, g.Apm, g.dApm, g.Dbpm, g.dDbpm);
+        };
+        auto slopes_at = [&](double at_prst, double at_pphi) {
+            if (!on) return point_slopes(sh.row, table, exact, sp, g, r, at_prst, at_pphi, width);
+            const HamAtOf<MarchReal> h = ham_at(at_point, at_prst, at_pphi);
+            return point_slopes(h,
+                                orbit_flux(exact, exact != nullptr, sh.row.hot, table, h.omega, h.omega_circ, h.H,
+                                           at_pphi, R[0], sp.chiS, sp.chiA),
+                                at_prst, at_pphi, width);
+        };
         const PaRadial pg{g.Dbpm, g.dDbpm, g.Apm, g.dApm};
         // A guess of the state at the point, for every panel but the first of a row: the momenta and the frequency
         // are close to powers of r, so the cubic in ln r through their logarithms at the last four points of the
         // panel before.
-        double guess_prst = 0.0, guess_pphi = r / sqrt(r - 3.0), guess_omega = 1.0 / (r * sqrt(r));
-        if (panels) {
+        double guess_prst = 0.0, guess_pphi = 0.0, guess_omega = 0.0;
+        if (on) {
+            // A row that goes on from its edges: the same cubic in single precision, but for the differences of
+            // ln r, which are of close numbers. (Its panels are solved to a move of kNewtonSmall, far above the
+            // rounding of a guess; in double precision the three logarithms and exponentials of every point were
+            // a third of the double precision of the kernel.)
+            double x[4];
+            float gap[4], sums[3] = {0.f, 0.f, 0.f};
+#pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                x[k] = of_lane(q, log_r_before, 4 + k);
+                gap[k] = (float)(log_r - x[k]);
+            }
+#pragma unroll
+            for (int k = 0; k < 4; ++k) {
+                float weight = 1.f;
+#pragma unroll
+                for (int j = 0; j < 4; ++j)
+                    if (j != k) weight *= gap[j] / (float)(x[k] - x[j]);
+#pragma unroll
+                for (int i = 0; i < 3; ++i) sums[i] = fmaf(weight, of_lane(q, single_before[i], 4 + k), sums[i]);
+            }
+            guess_prst = -expf(sums[0]);
+            guess_pphi = expf(sums[1]);
+            guess_omega = expf(sums[2]);
+        } else {
+            guess_pphi = r / sqrt(r - 3.0);
+            guess_omega = 1.0 / (r * sqrt(r));
+        }
+        if (panels && !on) {
             double x[4], u = 0.0, v = 0.0, w = 0.0;
 #pragma unroll
             for (int k = 0; k < 4; ++k) x[k] = of_lane(q, log_r_before, 4 + k);
@@ -778,7 +967,7 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
                 start_circ = of_lane(q, at_start[1], 0);
             }
         } else {
-            if (panels == 0) {
+            if (panels == 0 && !on) {
                 // The first panel of a row without the stretch has no panel before it. A guess: the circular orbit
                 // of each radius, and the frequency and the radial momentum of the start carried on by their leading
                 // powers of r.
@@ -789,14 +978,14 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
             } else {
                 prst = guess_prst;
                 pphi = guess_pphi;
-                spins_at(guess_omega, true);
+                read_spins(guess_omega, true);
             }
-            e = point_slopes(sh.row, table, exact, sp, g, r, prst, pphi, width);
-            if (spin_far(near, e.omega)) {
+            e = slopes_at(prst, pphi);
+            if (off_table(e.omega)) {
                 // the guess of the frequency was off by enough to turn the spins: the table again, at the frequency
                 // that the guess of the state has
-                spins_at(e.omega, true);
-                e = point_slopes(sh.row, table, exact, sp, g, r, prst, pphi, width);
+                read_spins(e.omega, true);
+                e = slopes_at(prst, pphi);
             }
             // How the slopes of the momenta change with the momenta, by differences (the flux is in single
             // precision: a difference of less than a thousandth would be its noise). Then the blocks of the lane's
@@ -807,8 +996,7 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
 #pragma unroll
                 for (int moved = 0; moved < 2; ++moved) {
                     const double del = 1e-3 * (moved ? pphi : fmax(fabs(prst), 1e-4));
-                    const PointSlopes there = point_slopes(sh.row, table, exact, sp, g, r, prst + (moved ? 0.0 : del),
-                                                           pphi + (moved ? del : 0.0), width);
+                    const PointSlopes there = slopes_at(prst + (moved ? 0.0 : del), pphi + (moved ? del : 0.0));
                     change[moved] = (float)((there.f[2] - e.f[2]) / del);
                     change[2 + moved] = (float)((there.f[3] - e.f[3]) / del);
                 }
@@ -822,7 +1010,8 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
             }
             if (panel_eliminate(q, m)) term = -11;
             bool small = false;
-            for (int step = 0; step < kNewtonSteps + kNewtonMore && !(small && step >= kNewtonSteps) && !term; ++step) {
+            const int least = on ? kNewtonOn : kNewtonSteps;
+            for (int step = 0; step < kNewtonSteps + kNewtonMore && !(small && step >= least) && !term; ++step) {
                 // the residual of the lane's point, then the step of every point, which the lanes solve for together
                 float move[2];
 #pragma unroll
@@ -835,8 +1024,19 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
                 if (__any_sync(q.mask, !isfinite(move[0]) || !isfinite(move[1]))) term = -11;
                 prst += move[0];
                 pphi += move[1];
-                spins_at(e.omega, spin_far(near, e.omega));
-                e = point_slopes(sh.row, table, exact, sp, g, r, prst, pphi, width);
+                if (on) {
+                    // The spins stay as they are for an evaluation; after a step that was not small they are read
+                    // at the frequency of the new state, and the state is evaluated again. So the last step is
+                    // made with the spins of a frequency that is off by less than a small step.
+                    e = slopes_at(prst, pphi);
+                    if (!small) {
+                        read_spins(e.omega, off_table(e.omega));
+                        e = slopes_at(prst, pphi);
+                    }
+                } else {
+                    spins_at(e.omega, off_table(e.omega));
+                    e = slopes_at(prst, pphi);
+                }
             }
             if (!small) term = -11;
         }
@@ -861,36 +1061,38 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
         }
         const unsigned ended = (__ballot_sync(q.mask, rule != 0) >> q.base) & ((1u << kPanelPoints) - 1u);
         const int last = ended ? __ffs((int)ended) - 1 : kPanelPoints - 1;  // the last point of the orbit in this panel
-        // The knot of the lane, as the stages after this one read the orbit: the stretch that ends at its point,
-        // which starts at the point of the lane before (or at the start of the panel).
+        // The point of the lane, as the stages after this one read the orbit: the end of the knot that starts at
+        // the point of the lane before. A whole orbit has its start as its first point (a row that goes on has the
+        // points of its edges, and the last of them is where its panels start).
         {
-            const double shifted[4] = {of_lane(q, t, lane_before), of_lane(q, phi, lane_before),
-                                       of_lane(q, prst, lane_before), of_lane(q, pphi, lane_before)};
-            double before[4];
-#pragma unroll
-            for (int i = 0; i < 4; ++i) before[i] = lane ? shifted[i] : start[i];
-            double* nd = nodes + (size_t)(count + lane) * kOdeNode;
-            nd[0] = before[0];
-            nd[1] = t - before[0];
-            nd[2] = ra - (lane ? kColC[lane - 1] : 0.0) * width;
-            nd[3] = before[1];
-            nd[4] = before[2];
-            nd[5] = before[3];
-            nd[22] = e.H;
-            nd[23] = e.omega;
-            nd[24] = e.omega_circ;
-            nd[25] = sp.chiS + sp.chiA;
-            nd[35] = sp.chiS - sp.chiA;
+            if (!on && panels == 0 && lane == 0) {
+                OrbitPoint& first = points[0];
+                first.t = start[0];
+                first.y[kAtR] = ra;
+                first.y[kAtPhi] = start[1];
+                first.y[kAtPrst] = start[2];
+                first.y[kAtPphi] = start[3];
+                first.y[kAtOmega] = first_omega;
+                first.y[kAtH] = start_H;
+                first.y[kAtCirc] = start_circ;
+            }
+            OrbitPoint& mine = points[count + lane + 1];
+            mine.t = t;
+            mine.y[kAtR] = r;
+            mine.y[kAtPhi] = phi;
+            mine.y[kAtPrst] = prst;
+            mine.y[kAtPphi] = pphi;
+            mine.y[kAtOmega] = e.omega;
+            mine.y[kAtH] = e.H;
+            mine.y[kAtCirc] = e.omega_circ;
+            mine.y[kAtChi1] = sp.chiS + sp.chiA;
+            mine.y[kAtChi2] = sp.chiS - sp.chiA;
         }
         if (knot_reference < 0) {
             const unsigned passed = (__ballot_sync(q.mask, e.omega >= pn.omega_ref) >> q.base) & ((2u << last) - 1u);
             if (passed) knot_reference = count + __ffs((int)passed) - 1;
         }
         count += last + 1;
-        end_state[0] = ra - kColC[last] * width;
-        end_state[1] = of_lane(q, phi, last);
-        end_state[2] = of_lane(q, prst, last);
-        end_state[3] = of_lane(q, pphi, last);
         if (term) break;
         if (ended) {
             term = of_lane(q, rule, last);
@@ -927,7 +1129,7 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
         }
         if (stage == 3 && start[0] >= t_cut) term = 2;
         else if (stage == 3 && in_stage >= kPanelsLast) term = -1;
-        else if ((panels + 1) * kPanelPoints > kOdeCap) term = -1;
+        else if ((kHanded ? count : panels * kPanelPoints) + kPanelPoints > kOdeCap) term = -1;
     }
     // pySEOBNR eob/dynamics/integrate_ode_prec.py: compute_dynamics_prec_opt, the peak of omega (parabolaExtrema there)
     // The end: a frequency that turned has its peak inside the last panel (the largest value of the polynomial
@@ -942,48 +1144,52 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
             omegas[k + 1] = of_lane(q, e.omega, k);
             times[k + 1] = of_lane(q, t, k);
         }
-        if (lane == 0) {
-            auto along = [&](const double* values, double s) {
-                double above = 0.0, below = 0.0;
-                for (int k = 0; k <= kPanelPoints; ++k) {
-                    const double at = k ? kColC[k - 1] : 0.0;
-                    if (s == at) return values[k];
-                    const double weight = kColBary[k] / (s - at);
-                    above += weight * values[k];
-                    below += weight;
-                }
-                return above / below;
-            };
-            int top = 0;
-            for (int k = 1; k <= kPanelPoints; ++k)
-                if (omegas[k] > omegas[top]) top = k;
-            double lo = top > 1 ? kColC[top - 2] : 0.0, hi = top < kPanelPoints ? kColC[top] : 1.0;
-            for (int it = 0; it < 60; ++it) {
-                const double low = lo + (hi - lo) / 3.0, high = hi - (hi - lo) / 3.0;
-                if (along(omegas, low) < along(omegas, high)) lo = low;
-                else hi = high;
+        // The polynomial through nine values at s, times a constant above zero (values null: of ones, the constant):
+        // the sum over the points of weight times value times the product of s - x over the other points. It has
+        // no division, and a search compares its values as they are.
+        auto along = [&](const double* values, double s) {
+            double before[kPanelPoints + 1], product = 1.0, sum = 0.0;
+#pragma unroll
+            for (int k = 0; k <= kPanelPoints; ++k) {
+                before[k] = product;
+                product *= s - (k ? kColC[k - 1] : 0.0);
             }
-            t_peak = along(times, 0.5 * (lo + hi));
+            product = 1.0;
+#pragma unroll
+            for (int k = kPanelPoints; k >= 0; --k) {
+                sum = fma(kColBary[k] * (values ? values[k] : 1.0), before[k] * product, sum);
+                product *= s - (k ? kColC[k - 1] : 0.0);
+            }
+            return sum;
+        };
+        int top = 0;
+#pragma unroll
+        for (int k = 1; k <= kPanelPoints; ++k)
+            if (omegas[k] > omegas[top]) top = k;
+        double lo = top > 1 ? kColC[top - 2] : 0.0, hi = top < kPanelPoints ? kColC[top] : 1.0;
+        // Its largest value between the neighbours of the largest sample. Each lane has a place between the ends,
+        // and the places around the best one are the next ends: 4.5 times closer a round, to 1e-8 of a panel.
+        for (int round = 0; round < 12; ++round) {
+            const double step = (hi - lo) / (kPanelPoints + 1);
+            const double value = along(omegas, lo + step * (lane + 1));
+            const double best = largest_of_lanes(q, value);
+            const unsigned at = (__ballot_sync(q.mask, value == best) >> q.base) & ((1u << kPanelPoints) - 1u);
+            const double middle = lo + step * __ffs((int)at);
+            lo = middle - step;
+            hi = middle + step;
         }
+        t_peak = along(times, 0.5 * (lo + hi)) / along(nullptr, 0.5 * (lo + hi));
     }
     __syncwarp(q.mask);
-    // The fits of the knots that the stages after this one read, a lane a column.
-    if (term > 0 && count > 0) {
-        const double* end = nodes + (size_t)(count - 1) * kOdeNode;
-        if (lane < 7) {
-            const double last_value = lane < 4 ? end_state[lane] : lane == 4 ? end[23] : lane == 5 ? end[22] : end[24];
-            col_fit_ode(nodes, count, lane, last_value, lane == 4 ? d.omega_start : lane == 5 ? start_H : start_circ);
-        } else {
-            for (int spin = 0; spin < 2; ++spin) {
-                double* moments = b.spin_moments + ((size_t)row * 2 + spin) * kSpinMomentStride;
-                moments[kOdeCap] = nodes[spin == 0 ? 25 : 35];
-                col_fit_spin(nodes, count, spin, moments);
-            }
-        }
+    // The splines of the points that the stages after this one read, a lane a value (the last lane: the two spins).
+    // (The rows of the bins have theirs from a kernel of their own, knot_fits_kernel.)
+    if (!kHanded && term > 0 && count > 0) {
+        knot_moments<double>(points, count, lane);
+        if (lane == kPanelPoints - 1) knot_moments<double>(points, count, kAtChi2);
     }
     if (lane == 0) {
         b.ode_count[row] = term > 0 ? count : 0;
-        info[0] = count > 0 ? nodes[(size_t)(count - 1) * kOdeNode] + nodes[(size_t)(count - 1) * kOdeNode + 1] : 0.0;
+        info[0] = count > 0 ? points[count].t : 0.0;
         info[1] = term;
         info[2] = omega_last;
         info[3] = t_peak;
@@ -991,6 +1197,12 @@ __global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffe
         info[5] = knot_stable;
         info[6] = knot_reference;
     }
+}
+
+// The whole orbit of every row.
+__global__ void __launch_bounds__(32, kOrbitBlocks) orbit_kernel(int n, DynBuffers b) {
+    extern __shared__ __align__(16) double orbit_memory[];
+    orbit_rows<false>(n, b, orbit_memory, kOrbitWhole, nullptr, nullptr);
 }
 
 }  // namespace gwsl::seobnr

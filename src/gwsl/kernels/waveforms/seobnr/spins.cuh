@@ -166,13 +166,13 @@ SEOB_HD int spin_side(const PnRowIn& p, const PnNativeOf<Real>& c, double rho_re
     return made;
 }
 
-// The grid of a row, before its table is made.
-SEOB_HD SpinGrid spin_grid(const PnRowIn& p) {
+// The grid of a row, before its table is made. up, down: its steps each way (fewer than the table holds: coarser).
+SEOB_HD SpinGrid spin_grid(const PnRowIn& p, int up = kSpinUp, int down = kSpinDown) {
     SpinGrid g;
     const double v_ref = cbrt(p.omega_ref), v_lo = cbrt(p.omega_lo);
     g.rho_ref = 1.0 / (v_ref * v_ref);
-    g.step_up = (g.rho_ref - kSpinRhoEnd) / kSpinUp;
-    g.step_down = p.omega_lo < p.omega_ref ? (1.0 / (v_lo * v_lo) - g.rho_ref) / kSpinDown : 0.0;
+    g.step_up = (g.rho_ref - kSpinRhoEnd) / up;
+    g.step_down = p.omega_lo < p.omega_ref ? (1.0 / (v_lo * v_lo) - g.rho_ref) / down : 0.0;
     g.first = g.last = kSpinDown;
     return g;
 }
@@ -186,23 +186,23 @@ SEOB_HD double spin_last_omega(const SpinGrid& g) {
 // A place in the table of a row: the four knots around an orbital frequency, on its side of the reference, with the
 // weights of their states (w) and of their slopes (u) in the polynomial of degree seven through them, and the same
 // for the slope in rho of that polynomial (dw, du). Past an end of the table the place is that end.
-struct SpinPlace {
+// R: the real type of the weights (that of the table that is read with them).
+template <class R>
+struct SpinPlaceOf {
     int knot;
     bool past;  // the frequency is past an end of the table
-    SpinReal w[4], u[4], dw[4], du[4];
+    R w[4], u[4], dw[4], du[4];
 };
-// v: the cube root of the orbital frequency.
-SEOB_HD SpinPlace spin_place(const SpinGrid& g, double v) {
-    const double rho = 1.0 / (v * v);
-    const bool inner = rho <= g.rho_ref || g.first > kSpinDown - 3;
+using SpinPlace = SpinPlaceOf<SpinReal>;
+// place: in knots (kSpinDown is the reference). inner: on the knots from the reference towards the merger.
+template <class R = SpinReal>
+SEOB_HD SpinPlaceOf<R> spin_place_at(const SpinGrid& g, double place, bool inner) {
     const int lo = inner ? kSpinDown : g.first, hi = inner ? g.last : kSpinDown;
     const double step = inner ? g.step_up : g.step_down;
-    double place = kSpinDown + (g.rho_ref - rho) / step;
-    SpinPlace p;
+    SpinPlaceOf<R> p;
     p.past = !(place >= (double)lo && place <= (double)hi);
     place = fmin(fmax(place, (double)lo), (double)hi);
     p.knot = min(max((int)place - 1, lo), hi - 3);
-    using R = SpinReal;
     const R s = R(place - p.knot), sixth = R(1.0 / 6.0), half = R(0.5), back = R(-step);
     // the cubics that are one at a knot and zero at the three others, for knots one apart, and their slopes
     const R a0 = s, a1 = s - 1, a2 = s - 2, a3 = s - 3;
@@ -220,6 +220,13 @@ SEOB_HD SpinPlace spin_place(const SpinGrid& g, double v) {
         p.du[k] = q + at[k] * dq;
     }
     return p;
+}
+// v: the cube root of the orbital frequency.
+template <class R = SpinReal>
+SEOB_HD SpinPlaceOf<R> spin_place(const SpinGrid& g, double v) {
+    const double rho = 1.0 / (v * v);
+    const bool inner = rho <= g.rho_ref || g.first > kSpinDown - 3;
+    return spin_place_at<R>(g, kSpinDown + (g.rho_ref - rho) / (inner ? g.step_up : g.step_down), inner);
 }
 // The state of the model at a place. y: the table of the row.
 SEOB_HD PnState spin_at(const SpinPlace& p, const SpinReal* y, const PnRowIn& in, double v) {

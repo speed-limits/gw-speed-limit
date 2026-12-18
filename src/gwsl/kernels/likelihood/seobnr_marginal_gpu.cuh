@@ -30,29 +30,34 @@
 
 namespace gwsl::seobnr {
 
-constexpr int kCalN = 10, kCalInt = kCalN - 1, kDetN = 2;
+constexpr int kCalN = 10, kCalInt = kCalN - 1, kDetN = GWSL_EOB_DETECTORS;
+static_assert(kDetN >= 1 && kDetN <= 3);
 
 // ---------------------------------------------------------------------------------------------- the event
+// The band, the segment and the nodes of the calibration are those of the event. A detector has its own nodes (ten,
+// equally spaced in log f, so one node matrix for all), and a band that may start higher than the others': its
+// weights are zero below it.
 struct EventConst {
     double t_start, gmst0, gmst_rate, t_gmst;  // gmst = gmst0 + gmst_rate (t_geo - t_gmst)
     double Dt[kDetN][9], vtx[kDetN][3], c_light;
     double C[kCalN][kCalN];  // bilby's node matrix
     double sigA2[kDetN][kCalN], sigP2[kDetN][kCalN];
-    int k0, nb;     // first bin (f = k0 df) and the number of bins
-    int ib[kCalN];  // bins of interval i: [ib[i], ib[i+1]) (ib[kCalInt] = nb)
+    int k0, nb;            // first bin (f = k0 df) and the number of bins
+    int ib[kDetN][kCalN];  // bins of interval i of a detector: [ib[i], ib[i+1]) (ib[kCalInt] = nb)
+    int samples, combs;    // of the segment (a power of two), and its combs of 512 bins
     double df;
 };
 struct EventData {
     const double2* d;   // [det][nb] data with the mean calibration
     const double* w;    // [det][nb] weights 4 df |K_mu|^2 / S
-    const double* bas;  // [nb][4] the spline functions a, b, c, d of the bin's interval
+    const double* bas;  // [det][nb][4] the spline functions a, b, c, d of the bin's interval
 };
 // The same in single precision, with the factors of kStrainScale that keep the products in range, and with the
 // response of the high-pass filter of the conditioning.
 struct EventData32 {
     const float2* dw;  // [det][nb] d' w' r / kStrainScale
     const float* ww;   // [det][nb] w' r^2 / kStrainScale^2
-    const float* bas;  // [nb][4] as EventData::bas
+    const float* bas;  // [det][nb][4] as EventData::bas
 };
 struct LnlRow {  // where a row is in the sky and in time
     double ra, dec, psi, t_geo;
@@ -143,8 +148,8 @@ constexpr int kLikelihoodBlocks = GWSL_LIKELIHOOD_BLOCKS;
 
 struct LongRowSlots {
     float2* spectra;    // Optional detector spectra of the reference row.
-    float2* series;     // [count][kGroups][kSegment]
-    SeriesNode* nodes;  // [count][kNodeCap]
+    float2* series;     // [count][kGroups][samples of the segment]
+    SeriesNode* nodes;  // [count][the capacity of the nodes of a row]
     int* taken;         // [count]: 0 free, 1 taken
     int count;
 };
@@ -177,7 +182,7 @@ SEOB_DEV RowPlan plan_row(const DynBuffers& b, const MergerBuffers& mb, const No
     const PhysRow source = phys[row];
     const CondRow c = b.cond[row];
     const double total_mass = source.m1 + source.m2, dt = source.dt;
-    const SeriesLayout layout = series_layout(g.idx_match + g.n_ring + 1, filter.longest);
+    const SeriesLayout layout = series_layout(g.idx_match + g.n_ring + 1, filter.tail, source.samples);
     p.series.layout = layout;
     p.series.scale = (float)(-total_mass * kMrsunSI / (mb.ext[row].distance * 1e6 * kPcSI) * kStrainScale);
     // LALSimulation (LALSimInspiral.c): XLALSimInspiralTDConditionStage1, the taper over the extra time at the start
@@ -195,7 +200,7 @@ SEOB_DEV RowPlan plan_row(const DynBuffers& b, const MergerBuffers& mb, const No
     p.nodes = nb.count[row];
     p.nodes_in_slot = p.nodes > kWorkNodes;
     p.series_in_slot = layout.length * n_series > places;
-    p.series.capacity = p.series_in_slot ? kSegment : places / n_series;
+    p.series.capacity = p.series_in_slot ? source.samples : places / n_series;
     p.slot = -1;
     if (p.nodes_in_slot || p.series_in_slot) {
         int slot = row % slots.count;
@@ -210,18 +215,20 @@ SEOB_DEV RowPlan plan_row(const DynBuffers& b, const MergerBuffers& mb, const No
 SEOB_DEV float2* make_series(const NodeBuffers& nb, const MergerRow& g, const EdgeFilter& filter, const RowPlan& p,
                              const LongRowSlots& slots, int row, unsigned groups, float2* work, float2* store,
                              EdgeScratch& edge) {
-    SeriesNode* nodes = p.nodes_in_slot ? slots.nodes + (size_t)p.slot * kNodeCap : reinterpret_cast<SeriesNode*>(work);
-    float2* series = p.series_in_slot ? slots.series + (size_t)p.slot * kGroups * kSegment : store;
+    SeriesNode* nodes = p.nodes_in_slot ? slots.nodes + (size_t)p.slot * nb.cap : reinterpret_cast<SeriesNode*>(work);
+    float2* series =
+        p.series_in_slot ? slots.series + (size_t)p.slot * kGroups * p.series.layout.segment : store;
     stage_nodes(nb, g, row, p.nodes, nodes);
     __syncthreads();
     clear_tails(p.series, groups, series);
     inspiral_samples(nodes, p.nodes, g, p.series, groups, series);
     ringdown_samples(g, p.nu, p.series, groups, series);
     __syncthreads();
+    // (the samples are made: the memory of the transforms is free for the strips of the conditioning)
     for (int j = 0; j < kGroups; ++j)
         if (groups >> j & 1)
             condition_series(p.series.layout, p.condition, filter,
-                             series + (size_t)(j - p.series.first) * p.series.capacity, edge);
+                             series + (size_t)(j - p.series.first) * p.series.capacity, edge, work);
     return series;
 }
 
@@ -235,17 +242,21 @@ SEOB_DEV float2 detector_strain(float2 z, float2 zc, float dt, float fp, float f
 
 // The bins of comb r from bin lo of the band to bin hi: their first index in the comb and the index after the last.
 SEOB_DEV void comb_range(const EventConst& E, int r, int lo, int hi, int* m_lo, int* m_hi) {
-    *m_lo = max(E.k0 + lo - r + kCombs - 1, 0) / kCombs;
-    *m_hi = min(max(E.k0 + hi - r + kCombs - 1, 0) / kCombs, kCombBins);
+    *m_lo = max(E.k0 + lo - r + E.combs - 1, 0) / E.combs;
+    *m_hi = min(max(E.k0 + hi - r + E.combs - 1, 0) / E.combs, kCombBins);
 }
 
 // ---------------------------------------------------------------------------------------------- the best phase
-// The passes for one series: every comb of the one series of the block, eight a pass. kPhaseMirror: the slot of the
-// comb with the conjugate frequencies.
-constexpr int kPhasePasses = 2;
-SEOB_CONST signed char kPhaseComb[kPhasePasses][kCombSlots] = {{0, 8, 1, 15, 2, 14, 3, 13},
-                                                               {4, 12, 5, 11, 6, 10, 7, 9}};
-SEOB_CONST signed char kPhaseMirror[kPhasePasses][kCombSlots] = {{0, 1, 3, 2, 5, 4, 7, 6}, {1, 0, 3, 2, 5, 4, 7, 6}};
+// The passes for one series: every comb of the one series of the block, eight a pass. First comb 0 and the middle
+// one (each holds its own conjugate frequencies), then the others in pairs r, combs - r (each holds the other's):
+// for sixteen combs 0, 8, 1, 15, 2, 14, 3, 13, then 4, 12, 5, 11, 6, 10, 7, 9. -1: no comb (a segment of four combs).
+SEOB_DEV int phase_comb(int combs, int pass, int slot) {
+    const int q = pass * kCombSlots + slot, pair = q >> 1;
+    if (q >= combs) return -1;
+    return pair == 0 ? (q ? combs / 2 : 0) : (q & 1 ? combs - pair : pair);
+}
+// The slot of the comb with the conjugate frequencies.
+SEOB_DEV int phase_mirror(int pass, int slot) { return pass == 0 && slot < 2 ? slot : slot ^ 1; }
 
 // The phase that makes Re exp(-2 i x) Z_2 largest, in [0, pi), to phase [row]: series 2 alone, at the phase 0.
 // One block a row. places: samples that the shared memory after the transforms holds.
@@ -279,39 +290,42 @@ __global__ void __launch_bounds__(kCombBlock, kLikelihoodBlocks)
     __syncthreads();
     const float2* series = make_series(nb, g, filter, plan, slots, row, 2u, work, store, edge);
 
-    // Z_2 of a detector: half of the threads each, a thread every 256th bin of each comb
-    const int d = t >> 8, mine = t & 255;
-    const float fp = (float)resp[d][0], fx = (float)resp[d][1];
-    const double tau = (x.t_geo - E.t_start) - plan.attach_time + resp[d][2];
+    // Assign 256 threads to each detector after the 512-thread transform.
+    const int mine = t & 255;
     float zr = 0.f, zi = 0.f;
-    for (int pass = 0; pass < kPhasePasses; ++pass) {
+    for (int pass = 0; pass * kCombSlots < E.combs; ++pass) {
         CombPass combs;
 #pragma unroll
         for (int slot = 0; slot < kCombSlots; ++slot) {
-            combs.comb[slot] = kPhaseComb[pass][slot];
+            combs.comb[slot] = (short)phase_comb(E.combs, pass, slot);
             combs.series[slot] = 0;
         }
         comb_transforms(combs, plan.series.layout, series, plan.series.capacity, work);
+        for (int d = t >> 8; d < kDetN; d += 2) {
+            const float fp = (float)resp[d][0], fx = (float)resp[d][1];
+            const double tau = (x.t_geo - E.t_start) - plan.attach_time + resp[d][2];
 #pragma unroll
-        for (int slot = 0; slot < kCombSlots; ++slot) {
-            const int r = combs.comb[slot];
-            int m_lo, m_hi;
-            comb_range(E, r, 0, E.nb, &m_lo, &m_hi);
-            for (int m = m_lo + ((mine + 32 * slot) & 255); m < m_hi; m += 256) {
-                int rc, mc;
-                comb_mirror(r, m, &rc, &mc);
-                const float2 h =
-                    detector_strain(work[slot * kCombBins + comb_place(m)],
-                                    work[kPhaseMirror[pass][slot] * kCombBins + comb_place(mc)], plan.dt, fp, fx);
-                const int bin = r + kCombs * m - E.k0;
-                double sn, cs;
-                detector_sincos(-((E.k0 + bin) * E.df) * tau, &sn, &cs);
-                const float snf = (float)sn, csf = (float)cs;
-                const float hr = h.x * csf - h.y * snf, hi = h.x * snf + h.y * csf;
-                if (slots.spectra && row == 0) slots.spectra[d * (kGroups + 1) * E.nb + bin] = make_float2(hr, hi);
-                const float2 dd = ev32.dw[(size_t)d * E.nb + bin];
-                zr += hr * dd.x + hi * dd.y;
-                zi += hr * dd.y - hi * dd.x;
+            for (int slot = 0; slot < kCombSlots; ++slot) {
+                const int r = combs.comb[slot];
+                if (r < 0) continue;
+                int m_lo, m_hi;
+                comb_range(E, r, 0, E.nb, &m_lo, &m_hi);
+                for (int m = m_lo + ((mine + 32 * slot) & 255); m < m_hi; m += 256) {
+                    int rc, mc;
+                    comb_mirror(E.combs, r, m, &rc, &mc);
+                    const float2 h =
+                        detector_strain(work[slot * kCombBins + comb_place(m)],
+                                        work[phase_mirror(pass, slot) * kCombBins + comb_place(mc)], plan.dt, fp, fx);
+                    const int bin = r + E.combs * m - E.k0;
+                    double sn, cs;
+                    detector_sincos(-((E.k0 + bin) * E.df) * tau, &sn, &cs);
+                    const float snf = (float)sn, csf = (float)cs;
+                    const float hr = h.x * csf - h.y * snf, hi = h.x * snf + h.y * csf;
+                    if (slots.spectra && row == 0) slots.spectra[d * (kGroups + 1) * E.nb + bin] = make_float2(hr, hi);
+                    const float2 dd = ev32.dw[(size_t)d * E.nb + bin];
+                    zr += hr * dd.x + hi * dd.y;
+                    zi += hr * dd.y - hi * dd.x;
+                }
             }
         }
         __syncthreads();
@@ -335,11 +349,11 @@ __global__ void __launch_bounds__(kCombBlock, kLikelihoodBlocks)
 }
 
 // ---------------------------------------------------------------------------------------------- the sums of the bins
-// The passes for the four series: combs 0 and 8 hold their own conjugate frequencies, and combs r and 16 - r hold
-// each other's. Slots 0..3: the four series of the first comb; slots 4..7: of the second.
-constexpr int kMarginalPasses = 8;
-SEOB_DEV CombPass marginal_pass(int pass) {
-    const signed char a = (signed char)pass, b = (signed char)(pass == 0 ? 8 : kCombs - pass);
+// The passes for the four series, half as many as the segment has combs: comb 0 and the middle one hold their own
+// conjugate frequencies, and combs r and combs - r hold each other's. Slots 0..3: the four series of the first
+// comb; slots 4..7: of the second.
+SEOB_DEV CombPass marginal_pass(int combs, int pass) {
+    const short a = (short)pass, b = (short)(pass == 0 ? combs / 2 : combs - pass);
     return CombPass{{a, a, a, a, b, b, b, b}, {0, 1, 2, 3, 0, 1, 2, 3}};
 }
 
@@ -347,15 +361,15 @@ SEOB_DEV CombPass marginal_pass(int pass) {
 // b^0..b^3), or kSumsPower for the products of the series (G_d: kPower values, the powers b^0..b^6).
 constexpr int kDataMoments = 4, kPowerMoments = 7;
 constexpr int kSumsData = kGroups * 2 * kDataMoments, kSumsPower = kPower * kPowerMoments;
-constexpr int kSums = kSumsData + kSumsPower;  // of a detector and an interval
-constexpr int kSumThreads = kCombBlock / 4;    // threads of a detector and a kind of sum
+constexpr int kSums = kSumsData + kSumsPower;          // of a detector and an interval
+constexpr int kSumThreads = kCombBlock / (2 * kDetN);  // threads of a detector and a kind of sum
 
-// The first thread of each interval among the kSumThreads of a detector and a kind: in proportion to its bins,
-// and at least one.
-SEOB_DEV void interval_threads(const EventConst& E, int* first) {
+// The first thread of each interval of detector d among the kSumThreads of a detector and a kind: in proportion to
+// its bins, and at least one.
+SEOB_DEV void interval_threads(const EventConst& E, int d, int* first) {
     first[0] = 0;
     for (int iv = 1; iv < kCalInt; ++iv) {
-        const int fair = (int)(((long long)kSumThreads * E.ib[iv] + E.nb / 2) / E.nb);
+        const int fair = (int)(((long long)kSumThreads * E.ib[d][iv] + E.nb / 2) / E.nb);
         first[iv] = min(max(fair, first[iv - 1] + 1), kSumThreads - (kCalInt - iv));
     }
     first[kCalInt] = kSumThreads;
@@ -370,19 +384,19 @@ SEOB_DEV void sum_bins(const CombPass& pass, const EventConst& E, const EventDat
     for (int side = 0; side < 2; ++side) {
         const int r = pass.comb[4 * side];
         // a comb that holds its own conjugate frequencies has them in its own slots
-        const int mirror_slot = ((kCombs - r) & (kCombs - 1)) == r ? 4 * side : 4 * (1 - side);
+        const int mirror_slot = ((E.combs - r) & (E.combs - 1)) == r ? 4 * side : 4 * (1 - side);
         int m_lo, m_hi;
-        comb_range(E, r, E.ib[iv], E.ib[iv + 1], &m_lo, &m_hi);
+        comb_range(E, r, E.ib[d][iv], E.ib[d][iv + 1], &m_lo, &m_hi);
         for (int m = m_lo + place; m < m_hi; m += share) {
             int rc, mc;
-            comb_mirror(r, m, &rc, &mc);
-            const int at = comb_place(m), at_mirror = comb_place(mc), bin = r + kCombs * m - E.k0;
+            comb_mirror(E.combs, r, m, &rc, &mc);
+            const int at = comb_place(m), at_mirror = comb_place(mc), bin = r + E.combs * m - E.k0;
             float2 h[kGroups];
 #pragma unroll
             for (int j = 0; j < kGroups; ++j)
                 h[j] = detector_strain(work[(4 * side + j) * kCombBins + at],
                                        work[(mirror_slot + j) * kCombBins + at_mirror], dt, fp, fx);
-            const float bq = ev32.bas[(size_t)bin * 4 + 1];
+            const float bq = ev32.bas[((size_t)d * E.nb + bin) * 4 + 1];
             if (data) {
                 // the time shift of the detector goes to the data: one phasor for the four series
                 double sn, cs;
@@ -439,9 +453,9 @@ SEOB_DEV void sum_bins(const CombPass& pass, const EventConst& E, const EventDat
 
 // The sums of the threads become those of each detector and interval, in double precision: moments
 // [kDetN][kCalInt][kSums], the sums with the data first. A thread has at most kSumsPower sums; they go through
-// chunk (the shared memory of the transforms) kRound at a time.
+// chunk (the shared memory of the transforms) kRound at a time. first [kDetN][kCalInt + 1]: interval_threads.
 template <int kRound>
-SEOB_DEV void gather_sums(const float* sums, const int* first, float* chunk, double* moments) {
+SEOB_DEV void gather_sums(const float* sums, const int (*first)[kCalInt + 1], float* chunk, double* moments) {
     const int t = threadIdx.x;
     for (int round = 0; round * kRound < kSumsPower; ++round) {
 #pragma unroll
@@ -455,7 +469,7 @@ SEOB_DEV void gather_sums(const float* sums, const int* first, float* chunk, dou
             if (index >= (kind ? kSumsPower : kSumsData)) continue;
             const int threads = (kind * kDetN + d) * kSumThreads;  // the first thread of this kind and detector
             double v = 0.0;
-            for (int q = first[iv]; q < first[iv + 1]; ++q) v += (double)chunk[(threads + q) * kRound + i];
+            for (int q = first[d][iv]; q < first[d][iv + 1]; ++q) v += (double)chunk[(threads + q) * kRound + i];
             moments[(d * kCalInt + iv) * kSums + (kind ? kSumsData : 0) + index] = v;
         }
         __syncthreads();
@@ -477,8 +491,8 @@ constexpr int kSystems = 2 * kDetN * 2;                    // a peak, a detector
 // The doubles of the scratch of marginal_from_sums
 constexpr int kMarginalScratch =
     kCalInt * kCalN * 4 + kDetN * kGroups * 2 + kDetN * kPower + kDetN * kCalN * kGroups * 2 + kDetN * kCalN * kPower
-    + 2 * kDetN * kCalInt * kPowerMoments + 2 * kDetN * kCalN * kCalN + 8 * kCalN * kCalN + 16 + 16 * 4 + 5
-    + kDetN * 2 * kSeries * kCalN + 2 * kSystems * kSeries * kCalN + 2 * kSeriesPairs + kSystems * kCalN + 2;
+    + 2 * kDetN * kCalInt * kPowerMoments + 2 * kDetN * kCalN * kCalN + kSystems * kCalN * kCalN + 2 * kSystems + 16 * 4
+    + 5 + kDetN * 2 * kSeries * kCalN + 2 * kSystems * kSeries * kCalN + 2 * kSeriesPairs + kSystems * kCalN + 2;
 
 // The precessing GPU accumulator (sums_gpu.cuh, acct_sums) stores the four groups in order, after adding
 // both slots of harmonic 2. Its Z and G are conjugated relative to SEOBNR and its nonzero lags include the
@@ -526,8 +540,8 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
     double* pw = Gk + kDetN * kCalN * kPower;           // [2][kDetN][kCalInt][kPowerMoments]: the power at a peak
     double* Gn = pw + (EdgeOnly ? 0 : kPowerScratch);   // [2][kDetN][kCalN][kCalN]: the matrix F at each peak
     double* low = Gn + 2 * kDetN * kCalN * kCalN;       // [kSystems][kCalN][kCalN]: Cholesky factors
-    double* res = low + 8 * kCalN * kCalN;              // [8][2]: ln det, finite
-    double* red = res + 16;                             // [nw][4]: the values of the warps
+    double* res = low + kSystems * kCalN * kCalN;       // [kSystems][2]: ln det, finite
+    double* red = res + 2 * kSystems;                   // [nw][4]: the values of the warps
     double* glob = red + 16 * 4;                        // [5]: -, best ln L0, its phase, largest Lc, second peak
     double* cal = glob + 5;                             // [kDetN][2][kSeries][kCalN]: the parts of g
     // The barrier after forming cal retires all the fields from Z0 up to (but excluding) low.
@@ -597,16 +611,25 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
             double real[kGroups], imag[3];
 #pragma unroll
             for (int j = 0; j < kGroups; ++j) {
-                double a = Z0[2 * j] + Z0[8 + 2 * j];
-                double b = Z0[2 * j + 1] + Z0[9 + 2 * j];
-                if (j < 3) {
-                    a -= Gam[2 * j + 1] + Gam[kPower + 2 * j + 1];
-                    b -= Gam[2 * j + 2] + Gam[kPower + 2 * j + 2];
+                double a = 0., b = 0., ga = 0., gb = 0.;
+#pragma unroll
+                for (int d = 0; d < kDetN; ++d) {
+                    a += Z0[2 * (kGroups * d + j)];
+                    b += Z0[2 * (kGroups * d + j) + 1];
+                    if (j < 3) {
+                        ga += Gam[d * kPower + 2 * j + 1];
+                        gb += Gam[d * kPower + 2 * j + 2];
+                    }
                 }
+                a -= ga;
+                b -= gb;
                 real[j] = er[j] * a + ei[j] * b;
                 if (!(j & 1)) imag[j] = er[j] * b - ei[j] * a;
             }
-            const double even = real[3] - 0.5 * (Gam[0] + Gam[kPower]);
+            double power = 0.;
+#pragma unroll
+            for (int d = 0; d < kDetN; ++d) power += Gam[d * kPower];
+            const double even = real[3] - 0.5 * power;
             const double p = even + real[1], q = even - real[1];
             const double r = real[0] + real[2], u = imag[0] - imag[2];
             const double values[4] = {p + r, q + u, p - r, q - u};
@@ -743,10 +766,10 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
 
     // The Cholesky factor of F + Sigma^-1 for each peak, each detector, and the amplitude and the phase of the
     // calibration: one warp each, a lane owns one row.
-    if (w < 8) {
-        const int pk = w / 4, d = (w % 4) / 2;
-        const bool phase = w % 2;
-        double* lower = low + w * kCalN * kCalN;
+    for (int sys = w; sys < kSystems; sys += nw) {
+        const int pk = sys / (2 * kDetN), d = (sys / 2) % kDetN;
+        const bool phase = sys % 2;
+        double* lower = low + sys * kCalN * kCalN;
         const double variance = lane < kCalN ? (phase ? E.sigP2[d][lane] : E.sigA2[d][lane]) : 1.0;
         double ld;
         if constexpr (EdgeOnly) {
@@ -789,8 +812,8 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
             ld = warp_sum(2.0 * log(mine) + log(variance));
         }
         if (lane == 0) {
-            res[w * 2] = ld;
-            res[w * 2 + 1] = isfinite(ld) ? 1.0 : 0.0;
+            res[sys * 2] = ld;
+            res[sys * 2 + 1] = isfinite(ld) ? 1.0 : 0.0;
         }
     }
     __syncthreads();
@@ -864,11 +887,13 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
     __syncthreads();
     if constexpr (EdgeOnly) {
         // The triangle bound typically rules out most calibration shifts.
-        // Store the remaining 40 candidate nodes in one mask per peak.
+        // Use one mask per peak for amplitude and phase shifts at all nodes.
+        constexpr int nodes = 2 * kDetN * kCalN;
+        static_assert(nodes <= 64, "two ballots cover the calibration nodes");
         if (w < 2) {
-            const double* bounds = calr + w * 40;
-            const unsigned lo = __ballot_sync(0xffffffffu, !(bounds[lane] < 3.));
-            const unsigned hi = __ballot_sync(0xffffffffu, lane < 8 && !(bounds[32 + lane] < 3.));
+            const double* bounds = calr + w * nodes;
+            const unsigned lo = __ballot_sync(0xffffffffu, lane < nodes && !(bounds[lane] < 3.));
+            const unsigned hi = __ballot_sync(0xffffffffu, 32 + lane < nodes && !(bounds[32 + lane] < 3.));
             if (lane == 0) calb[w] = __longlong_as_double((static_cast<long long>(hi) << 32) | lo);
         }
     } else if (t < 2) {
@@ -885,8 +910,11 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
     for (int n = t; n < kPhaseGrid; n += blockDim.x) {
         double v = L0[n];
         const int pk = far(n) ? 1 : 0;
-        const double* rs = res + pk * 8;
-        if (v >= best - kPhasePrune && rs[1] != 0.0 && rs[3] != 0.0 && rs[5] != 0.0 && rs[7] != 0.0) {
+        const double* rs = res + pk * 4 * kDetN;
+        bool valid = v >= best - kPhasePrune;
+#pragma unroll
+        for (int i = 0; i < 2 * kDetN; ++i) valid = valid && rs[2 * i + 1] != 0.0;
+        if (valid) {
             double er[kGroups], ei[kGroups];
             phase_powers(n, er, ei);
             const double T[kSeries] = {1.0, er[0], ei[0], er[1], ei[1], er[2], ei[2], er[3], ei[3]};
@@ -919,7 +947,10 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
                     shift = fmax(shift, fabs(value));
                 }
             }
-            const double vc = v + 0.5 * quad - 0.5 * (rs[0] + rs[2] + rs[4] + rs[6]);
+            double logdet = 0.;
+#pragma unroll
+            for (int i = 0; i < 2 * kDetN; ++i) logdet += rs[2 * i];
+            const double vc = v + 0.5 * quad - 0.5 * logdet;
             if (shift < 3.0 && isfinite(vc)) v = vc;
             count += 1.0;
         }
@@ -971,9 +1002,9 @@ SEOB_DEV void marginal_from_sums(int row, const EventConst& E, const double* mom
     aux[(size_t)row * kMargAux + 3] = kept;
 }
 
-// Eight warps cover the eight calibration systems. After choosing both peaks, each
+// One warp solves each calibration system in up to two passes. After choosing both peaks, each
 // phase is read and overwritten by the same thread, and no posterior grid is saved.
-__global__ void __launch_bounds__(256, 3)
+__global__ void __launch_bounds__(256, kDetN == 3 ? 2 : 3)
     edge_only_marginal(const PhysRow* src, EventConst E, const float* acct, double* out, double* aux) {
     const int row = blockIdx.x;
     if (!(src[row].m1 > 0.0)) {
@@ -983,28 +1014,25 @@ __global__ void __launch_bounds__(256, 3)
         }
         return;
     }
-    static_assert(kSystems == 8 && kCombBlock == 512, "two logical warps per physical warp");
-    static_assert(sizeof(double) * (kPhaseGrid + kEdgeScratch) <= 32 * 1024, "edge marginal shared memory");
+    static_assert(kCombBlock == 512, "two logical warps per physical warp");
+    static_assert(sizeof(double) * (kPhaseGrid + kEdgeScratch) <= 48 * 1024, "edge marginal shared memory");
     __shared__ double values[kPhaseGrid], scratch[kEdgeScratch];
     marginal_from_sums<true>(row, E, nullptr, values, values, scratch, 0.0, 0.0, out, aux, nullptr,
                              acct + (size_t)row * kDetN * kAcctStride);
 }
 
-// The shared memory that gather_sums and marginal_from_sums need after the transforms, in the place of the series.
-constexpr size_t kMarginalBytes = sizeof(double) * (kDetN * kCalInt * kSums + kMarginalScratch);
-static_assert(sizeof(double) * 2 * kPhaseGrid <= kWorkBytes, "ln L of the grid fits in the memory of the transforms");
-// With more than one block an SM the series of a row are in device memory, and a block has only the memory of the
-// transforms and, after it, the scratch of the marginal. The sums then go to the second half of the memory of the
-// transforms (they are gathered eight at a time through its first half, which ln L of the grid takes afterwards).
+// After the transforms the first 16 KiB hold the reduction buffer, then both phase grids.
+// The moments start at 16 KiB, followed by the marginal scratch.
+constexpr size_t kMomentOffset = kWorkBytes / 2;
+constexpr size_t kMarginalBytes =
+    sizeof(double) * (kDetN * kCalInt * kSums + kMarginalScratch) + kMomentOffset - kWorkBytes;
 constexpr bool kSeriesInDevice = kLikelihoodBlocks > 1;
-static_assert(sizeof(double) * kDetN * kCalInt * kSums <= kWorkBytes / 2
-                  && sizeof(double) * 2 * kPhaseGrid <= kWorkBytes / 2
-                  && sizeof(float) * 8 * kCombBlock <= kWorkBytes / 2,
-              "the halves of the memory of the transforms hold what the marginal puts there");
+static_assert(sizeof(double) * 2 * kPhaseGrid <= kMomentOffset && sizeof(float) * 8 * kCombBlock <= kMomentOffset,
+              "the reduction buffer and the grids must fit before the moments");
 // The shared memory that a block of a likelihood kernel takes at its launch. places: the samples that it holds
 // after the transforms (0 with the series in device memory).
 SEOB_HD size_t likelihood_shared(int places) {
-    return kWorkBytes + (kSeriesInDevice ? sizeof(double) * kMarginalScratch : sizeof(float2) * (size_t)places);
+    return kWorkBytes + (kSeriesInDevice ? kMarginalBytes : sizeof(float2) * (size_t)places);
 }
 
 // The marginal ln L of a row, to out [row]: the four series at the phase base [row], their spectra comb by comb, the
@@ -1030,7 +1058,7 @@ __global__ void __launch_bounds__(kCombBlock, kLikelihoodBlocks)
     __shared__ RowPlan plan;
     __shared__ EdgeScratch edge;
     __shared__ double resp[kDetN][3];
-    __shared__ int first_thread[kCalInt + 1];
+    __shared__ int first_thread[kDetN][kCalInt + 1];
     {
         const double* from = reinterpret_cast<const double*>(&mb.rows[row]);
         for (int i = t; i < kRowWords; i += blockDim.x) row_words[i] = from[i];
@@ -1038,40 +1066,38 @@ __global__ void __launch_bounds__(kCombBlock, kLikelihoodBlocks)
     __syncthreads();
     const MergerRow& g = *reinterpret_cast<const MergerRow*>(row_words);
     const LnlRow x = sky[row];
-    if (t == 0) {
-        plan = plan_row(b, mb, nb, phys, filter, g, row, places, 0, kGroups, base[row], slots);
-        interval_threads(E, first_thread);
-    }
-    if (t < kDetN)
+    if (t == 0) plan = plan_row(b, mb, nb, phys, filter, g, row, places, 0, kGroups, base[row], slots);
+    if (t < kDetN) {
+        interval_threads(E, t, first_thread[t]);
         response(E, t, x.ra, x.dec, x.psi, E.gmst0 + E.gmst_rate * (x.t_geo - E.t_gmst), &resp[t][0], &resp[t][1],
                  &resp[t][2]);
+    }
     __syncthreads();
     const float2* series = make_series(nb, g, filter, plan, slots, row, 15u, work, store, edge);
 
-    // What this thread sums: a quarter of the block for each detector and kind, then its interval there
-    const int quarter = t / kSumThreads, mine = t % kSumThreads, d = quarter % kDetN;
-    const bool data = quarter < kDetN;
+    // One group for each detector and sum kind. Any remaining threads still take part in the transforms.
+    const int group = t / kSumThreads, mine = t % kSumThreads, d = group % kDetN;
+    const bool data = group < kDetN;
     int iv = 0;
-    while (iv + 1 < kCalInt && mine >= first_thread[iv + 1]) ++iv;
-    const int place = mine - first_thread[iv], share = first_thread[iv + 1] - first_thread[iv];
+    while (iv + 1 < kCalInt && mine >= first_thread[d][iv + 1]) ++iv;
+    const int place = mine - first_thread[d][iv], share = first_thread[d][iv + 1] - first_thread[d][iv];
     const float fp = (float)resp[d][0], fx = (float)resp[d][1];
     const double tau = (x.t_geo - E.t_start) - plan.attach_time + resp[d][2];
     float sums[kSumsPower];
 #pragma unroll
     for (int i = 0; i < kSumsPower; ++i) sums[i] = 0.f;
-    for (int pass = 0; pass < kMarginalPasses; ++pass) {
-        const CombPass combs = marginal_pass(pass);
+    for (int pass = 0; 2 * pass < E.combs; ++pass) {
+        const CombPass combs = marginal_pass(E.combs, pass);
         comb_transforms(combs, plan.series.layout, series, plan.series.capacity, work);
-        sum_bins(combs, E, ev32, work, data, d, iv, place, share, fp, fx, plan.dt, tau, sums,
-                 row == 0 ? slots.spectra : nullptr);
+        if (group < 2 * kDetN)
+            sum_bins(combs, E, ev32, work, data, d, iv, place, share, fp, fx, plan.dt, tau, sums,
+                     row == 0 ? slots.spectra : nullptr);
         __syncthreads();
     }
-    // The series are done: their memory takes the sums and the scratch of the marginal, and that of the transforms
-    // takes the grid of the phase.
-    double* moments = reinterpret_cast<double*>(kSeriesInDevice ? memory + kWorkBytes / 2 : memory + kWorkBytes);
-    gather_sums<kSeriesInDevice ? 8 : 16>(sums, first_thread, reinterpret_cast<float*>(work), moments);
+    double* moments = reinterpret_cast<double*>(memory + kMomentOffset);
+    gather_sums<8>(sums, first_thread, reinterpret_cast<float*>(work), moments);
     double* L0 = reinterpret_cast<double*>(work);
-    double* scratch = kSeriesInDevice ? reinterpret_cast<double*>(store) : moments + kDetN * kCalInt * kSums;
+    double* scratch = moments + kDetN * kCalInt * kSums;
     marginal_from_sums(row, E, moments, L0, L0 + kPhaseGrid, scratch, plan.attach_time, base[row], out, aux, grid);
     __syncthreads();
     if (t == 0 && plan.slot >= 0) atomicExch(&slots.taken[plan.slot], 0);

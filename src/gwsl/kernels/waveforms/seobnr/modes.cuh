@@ -38,15 +38,38 @@ SEOB_HD cplx cgamma(cplx z) {
     return cexp_(e) * x * 2.5066282746310002;
 }
 
+#include "waveforms/seobnr/gen/gamma_phase.inc"
+// The tail of a mode has Gamma(1 - 2 i k) with k = m H omega, and the factor exp(pi k). Its size is elementary,
+// |Gamma(1 + i y)|^2 = pi y / sinh(pi y), and its phase a smooth function of y that is read from a table of Taylor
+// sums: a few tens of operations where the Lanczos sum, a complex logarithm and a complex exponential take several
+// hundred, four times a state. y = 2 k.
+// size: |Gamma(1 - i y)| exp(pi y / 2). phase: arg Gamma(1 - i y).
+SEOB_HD void tail_gamma(double y, double* size, double* phase) {
+    if (!(y >= 0.0 && y < 0.25 * kGammaPhaseIntervals)) {  // (no orbit of the model is this fast)
+        const cplx gamma = cgamma(cplx(1.0, -y));
+        *size = cabs_(gamma) * exp(0.5 * kPi * y);
+        *phase = carg_(gamma);
+        return;
+    }
+    const double u = 2.0 * kPi * y;
+    *size = u > 0.0 ? sqrt(u / -expm1(-u)) : 1.0;
+    const int interval = (int)(4.0 * y);
+    const double t = y - (0.25 * interval + 0.125);
+    const double* c = kGammaPhase[interval];
+    double sum = c[kGammaPhaseTerms - 1];
+    for (int n = kGammaPhaseTerms - 2; n >= 0; --n) sum = fma(sum, t, c[n]);
+    *phase = -sum;
+}
+
 // The state the modes need at one instant (pySEOBNR dynamics columns): H is H_real = nu H_eob.
 struct ModeState {
     double phi, pphi, Hreal, omega, omega_circ, nu;
     double vs[11], vhs[11], mono[kMono];
     double vphi, heff, src2;
-    // For the tails of the modes: log(4 omega), and Gamma(1 - 2 i m H omega) for m = 1..4. The six modes have four
-    // values of m, and the logarithm and the Gamma function are among the longest float64 chains of a mode.
+    // For the tails of the modes: log(4 omega), and of Gamma(1 - 2 i m H omega) for m = 1..4 the size times
+    // exp(pi m H omega) and the phase (tail_gamma). The six modes have four values of m.
     double log4w;
-    cplx gamma1[4];
+    double tail_size[4], tail_phase[4];
 };
 SEOB_HD void mode_state(double phi, double pphi, double H_eob, double omega, double omega_circ, double nu,
                         double chi1_LN, double chi2_LN, ModeState& s) {
@@ -68,7 +91,7 @@ SEOB_HD void mode_state(double phi, double pphi, double H_eob, double omega, dou
     s.heff = (s.Hreal * s.Hreal - 1.0) / (2.0 * nu) + 1.0;
     s.src2 = v * pphi;
     s.log4w = log(4.0 * omega);
-    for (int m = 1; m <= 4; ++m) s.gamma1[m - 1] = cgamma(cplx(1.0, -2.0 * m * s.Hreal * omega));
+    for (int m = 1; m <= 4; ++m) tail_gamma(2.0 * m * s.Hreal * omega, &s.tail_size[m - 1], &s.tail_phase[m - 1]);
 }
 
 // pySEOBNR eob/waveform/waveform.pyx: compute_mode
@@ -76,15 +99,17 @@ SEOB_HD void mode_state(double phi, double pphi, double H_eob, double omega, dou
 SEOB_HD cplx mode_from_sums(const FluxTable& t, int k, const ModeState& s, cplx rho, cplx d) {
     const int l = kSymL[k], m = kSymM[k], eps = (l + m) & 1;
     const double hk = m * s.Hreal * s.omega;
-    // Gamma(l + 1 - 2 i hk) = Gamma(1 - 2 i hk) (1 - 2 i hk) .. (l - 2 i hk)
-    cplx gamma = s.gamma1[m - 1];
-    for (int j = 1; j <= l; ++j) gamma = gamma * cplx(j, -2.0 * hk);
+    // Gamma(l + 1 - 2 i hk) = Gamma(1 - 2 i hk) (1 - 2 i hk) .. (l - 2 i hk): the product here, the first factor
+    // as its size and its phase below
+    cplx gamma(1.0, -2.0 * hk);
+    for (int j = 2; j <= l; ++j) gamma = gamma * cplx(j, -2.0 * hk);
     const int mi = mode_index(l, m);
     double vp = 1.0;
     for (int i = 0; i < l + eps; ++i) vp *= s.vphi;
     // The phases of the tail, of delta and of the orbit are one carrier, and their exponents one factor.
-    const double phase = 2.0 * hk * (s.log4w + kLogM[m] - 0.5) + d.re - m * s.phi;
-    const double size = exp(kPi * hk - d.im) / factorial(l) * (vp * kSymY0[k]) * (eps ? s.src2 : s.heff);
+    const double phase = 2.0 * hk * (s.log4w + kLogM[m] - 0.5) + d.re - m * s.phi + s.tail_phase[m - 1];
+    const double damping = d.im != 0.0 ? exp(-d.im) : 1.0;
+    const double size = s.tail_size[m - 1] * damping / factorial(l) * (vp * kSymY0[k]) * (eps ? s.src2 : s.heff);
     return gamma * expi(phase) * rho * cplx(t.prefix_re[mi], t.prefix_im[mi]) * size;
 }
 // Mode k from the table of the row.
@@ -98,19 +123,40 @@ SEOB_HD cplx eob_mode(const FluxTable& t, int k, const ModeState& s, bool with_s
 // Mode K of a row with unequal masses from its amplitudes: the sums of rho_lm and delta_lm term by term, with no
 // table to decode (the decoding was more than half of the instructions of a node). t: for the prefix and the
 // special coefficient of the mode.
+// The sums of mode K: rho to the power l (rl), the two parts of f, and delta. pv: the powers of v.
+template <int K>
+SEOB_DEV void exact_sums(const double* coeff, const ModeState& s, RegPow& pv, double& rl, double& fre, double& fim,
+                         cplx& d) {
+    constexpr int ls[kSym] = {2, 2, 3, 3, 4, 4}, ms[kSym] = {2, 1, 3, 2, 4, 3};
+    constexpr int l = ls[K], m = ms[K];
+    pv = reg_pow(s.vs[1]);
+    const RegPow ph = reg_pow(s.vhs[1]), ps = reg_pow(s.mono[2]), pa = reg_pow(s.mono[1]);
+    const double eulerlog = kEulerGamma + log(2.0 * m * pv.z);
+    const double vh = s.vhs[1], vh3 = vh * vh * vh, vh6 = vh3 * vh3;
+    double rho = 1.0;
+    fre = fim = 0.0;
+    mode_sums(ModeIs<K>(), coeff, pv, ph, ps, pa, eulerlog, vh6, rho, fre, fim, d);
+    rl = reg_pow_at(reg_pow(rho), l);
+}
 template <int K>
 SEOB_DEV cplx eob_mode_exact(const double* coeff, const FluxTable& t, const ModeState& s, bool with_special) {
     constexpr int ls[kSym] = {2, 2, 3, 3, 4, 4}, ms[kSym] = {2, 1, 3, 2, 4, 3};
     constexpr int l = ls[K], m = ms[K], mi = l * (l - 1) / 2 - 1 + (m - 1);
-    const RegPow pv = reg_pow(s.vs[1]), ph = reg_pow(s.vhs[1]), ps = reg_pow(s.mono[2]), pa = reg_pow(s.mono[1]);
-    const double eulerlog = kEulerGamma + log(2.0 * m * pv.z);
-    const double vh = s.vhs[1], vh3 = vh * vh * vh, vh6 = vh3 * vh3;
-    double rho = 1.0, fre = 0.0, fim = 0.0;
+    RegPow pv;
+    double rl, fre, fim;
     cplx d;
-    mode_sums<K>(coeff, pv, ph, ps, pa, eulerlog, vh6, rho, fre, fim, d);
+    exact_sums<K>(coeff, s, pv, rl, fre, fim, d);
     if (with_special && t.special_power[mi]) fre += t.f_special[mi] * reg_pow_at(pv, t.special_power[mi]);
-    const double rl = reg_pow_at(reg_pow(rho), l);
     return mode_from_sums(t, K, s, cplx(rl + fre, fim), d);
+}
+// The real part of rho_lm of mode K without its special coefficient (what rho_lm gives from the table of the row).
+template <int K>
+SEOB_DEV double rho_exact(const double* coeff, const ModeState& s) {
+    RegPow pv;
+    double rl, fre, fim;
+    cplx d;
+    exact_sums<K>(coeff, s, pv, rl, fre, fim, d);
+    return rl + fre;
 }
 // The six modes at a state. coeff: the amplitudes of a row with unequal masses, or null (the table is read).
 SEOB_DEV void eob_modes(const double* coeff, const FluxTable& t, const ModeState& s, bool with_special, cplx* E) {
@@ -124,6 +170,88 @@ SEOB_DEV void eob_modes(const double* coeff, const FluxTable& t, const ModeState
     } else {
         for (int k = 0; k < kSym; ++k) E[k] = eob_mode(t, k, s, with_special);
     }
+}
+
+// ---------------------------------------------------------------- the modes in single precision
+// The modes of a row with unequal masses at a state, in single precision, without the orbital phase: for a result
+// that is single precision itself (an envelope of the bins in time is a spline of floats, and the phase of the
+// orbit is put back apart, in double precision). The terms and their order are those of eob_mode_exact.
+struct ModeStateSingle {
+    Single pphi, Hreal, omega, v, vh, vphi, heff, src2, log4w, chiS, chiA;
+    Single tail_size[4], tail_phase[4];  // (tail_gamma)
+};
+SEOB_DEV void mode_state_single(Single pphi, Single H_eob, Single omega, Single omega_circ, Single nu, Single chi1_LN,
+                                Single chi2_LN, ModeStateSingle& s) {
+    s.pphi = pphi;
+    s.Hreal = nu * H_eob;
+    s.omega = omega;
+    s.v = cbrt(omega);
+    s.vh = cbrt(s.Hreal * omega);
+    s.chiS = (chi1_LN + chi2_LN) * 0.5;
+    s.chiA = (chi1_LN - chi2_LN) * 0.5;
+    const Single c = cbrt(omega_circ);
+    s.vphi = omega / (c * c);
+    s.heff = (s.Hreal * s.Hreal - 1) / (nu * 2) + 1;
+    s.src2 = s.v * pphi;
+    s.log4w = log(omega * 4);
+#pragma unroll
+    for (int m = 1; m <= 4; ++m) {
+        const float y = (float)(2 * m) * s.Hreal.v * omega.v, u = 6.2831853f * y;
+        float size = 1.f, phase = 0.f;
+        if (y >= 0.f && y < 0.25f * kGammaPhaseIntervals) {
+            size = u > 0.f ? sqrtf(u / -expm1f(-u)) : 1.f;
+            const int interval = (int)(4.f * y);
+            const float t = y - (0.25f * interval + 0.125f);
+            const float* table = kGammaPhaseSingle[interval];
+            float sum = table[kGammaPhaseTerms - 1];
+#pragma unroll
+            for (int n = kGammaPhaseTerms - 2; n >= 0; --n) sum = fmaf(sum, t, table[n]);
+            phase = -sum;
+        } else {  // (no orbit of the model is this fast)
+            double exact_size, exact_phase;
+            tail_gamma((double)y, &exact_size, &exact_phase);
+            size = (float)exact_size;
+            phase = (float)exact_phase;
+        }
+        s.tail_size[m - 1] = size;
+        s.tail_phase[m - 1] = phase;
+    }
+}
+// Mode K (exact_sums and mode_from_sums, with the special coefficient of the mode). coeff: the amplitudes of the
+// row in the real type of the flux.
+template <int K>
+SEOB_DEV cplxs eob_mode_single(const FluxReal* coeff, const FluxTable& t, const ModeStateSingle& s) {
+    constexpr int ls[kSym] = {2, 2, 3, 3, 4, 4}, ms[kSym] = {2, 1, 3, 2, 4, 3};
+    constexpr int l = ls[K], m = ms[K], eps = (l + m) & 1, mi = l * (l - 1) / 2 - 1 + (m - 1);
+    constexpr double log_m[5] = {0.0, 0.0, 0.6931471805599453, 1.0986122886681098, 1.3862943611198906};
+    constexpr double per_factorial[5] = {1.0, 1.0, 0.5, 1.0 / 6.0, 1.0 / 24.0};
+    constexpr double y0[kSym] = {0.3862742020231896, 0.3454941494713355, 0.4172238236327842,
+                                 0.3862742020231896, 0.4425326924449826, 0.4172238236327842};  // kSymY0
+    const RegPowOf<Single> pv = reg_pow(s.v), ph = reg_pow(s.vh), ps = reg_pow(s.chiS), pa = reg_pow(s.chiA);
+    const Single eulerlog = log(pv.z * (2 * m)) + kEulerGamma;
+    const Single vh3 = s.vh * s.vh * s.vh, vh6 = vh3 * vh3;
+    Single rho = 1, fre = 0, fim = 0;
+    cplxs d(0, 0);
+    mode_sums(ModeIs<K>(), coeff, pv, ph, ps, pa, eulerlog, vh6, rho, fre, fim, d);
+    const Single rl = reg_pow_at(reg_pow(rho), l);
+    if (t.special_power[mi]) fre += reg_pow_at(pv, t.special_power[mi]) * (float)t.f_special[mi];
+    const Single hk = s.Hreal * s.omega * m, twice = hk * -2;
+    cplxs gamma(1, twice);
+#pragma unroll
+    for (int j = 2; j <= l; ++j) gamma = gamma * cplxs(j, twice);
+    Single vp = 1;
+#pragma unroll
+    for (int i = 0; i < l + eps; ++i) vp *= s.vphi;
+    const Single phase = hk * 2 * (s.log4w + (log_m[m] - 0.5)) + d.re + s.tail_phase[m - 1];
+    const Single size = s.tail_size[m - 1] * exp(-d.im) * (vp * (per_factorial[l] * y0[K])) * (eps ? s.src2 : s.heff);
+    return gamma * unit_single(phase) * cplxs(rl + fre, fim)
+           * cplxs((float)t.prefix_re[mi], (float)t.prefix_im[mi]) * size;
+}
+// The NQC multiplier of one mode (nqc_factor).
+SEOB_DEV cplxs nqc_factor_single(const double* c, Single r, Single pr, Single omega) {
+    const Single rO = r * omega, per = pr / rO, mc1 = per * per, mc2 = Single(1) / r, mc3 = mc2 / sqrt(r);
+    const Single mag = mc1 * (mc2 * (float)c[1] + mc3 * (float)c[2] + (float)c[0]) + 1;
+    return unit_single(per * (float)c[3] + pr * pr * per * (float)c[4]) * mag;
 }
 
 // pySEOBNR eob/fits/EOB_fits.py: EOBNonQCCorrectionImpl, as eob/waveform/compute_hlms.py: apply_nqc_corrections
@@ -262,14 +390,17 @@ SEOB_HD double nr_delta_t(double nu, double ap, double am) {
 
 // ---------------------------------------------------------------- antisymmetric modes
 // pySEOBNR eob/fits/antisymmetric_modes.py: PredictorSparseFits.predict
-SEOB_HD double sparse_predict(int n, int dim, double intercept, const double* coef, const double* mean,
-                              const unsigned char* pw, const double* X) {
-    double s = intercept;
+// Real: of the variables and of the sum. Single precision is 7e-7 from double precision at most over the range of the
+// seven fits (values of 0.1 to 0.9, whose own error is a hundredth).
+template <class Real>
+SEOB_HD Real sparse_predict(int n, int dim, double intercept, const double* coef, const double* mean,
+                            const unsigned char* pw, const Real* X) {
+    Real s = (Real)intercept;
     for (int k = 0; k < n; ++k) {
-        double p = 1.0;
+        Real p = 1;
         for (int v = 0; v < dim; ++v)
             for (int e = 0; e < pw[k * dim + v]; ++e) p *= X[v];
-        s += coef[k] * (p - mean[k]);
+        s += (Real)coef[k] * (p - (Real)mean[k]);
     }
     return s;
 }
@@ -294,6 +425,32 @@ SEOB_HD void asym_pn(double v, double phi, double nu, double delta, const AsymPr
     const cplx lo44 = cplx(delta * p.S_l + (1.0 - 3.0 * nu) * p.Sigma_l, delta * p.S_n + (1.0 - 3.0 * nu) * p.Sigma_n)
                       * (9.0 * sqrt(5.0 / 7.0) * v4 / 8.0);
     out[2] = expi(-4.0 * phi) * lo44 * prefac;
+}
+// The same modes by carrier and by power of v. The projections turn with the orbital phase, so with those at the
+// phase 0 (Sigma_n, Sigma_l, S_n, S_l) a mode at the phase phi is
+//   (2,2): (v^4 c[0] + v^6 c[1]) exp(-i phi) + v^6 c[2] exp(-3 i phi),
+//   (3,3): v^5 c[3] exp(-2 i phi),    (4,4): v^6 c[4] exp(-3 i phi),
+// and c (re, im) changes with neither: a caller with many phases, or with another v, makes it once.
+template <class Real>
+SEOB_HD void asym_parts(Real nu, Real delta, Real Sigma_n, Real Sigma_l, Real S_n, Real S_l, Real (*c)[2]) {
+    const Real prefac = Real(-6.341323676169617) * nu;  // -8 nu / sqrt(5 / pi)
+    const Real lo = Real(-0.5) * prefac, nlo = Real(0.5 / 84.0) * prefac;
+    c[0][0] = lo * Sigma_l;
+    c[0][1] = lo * Sigma_n;
+    // the next order of (2,2) has X_l + i Y_n with two vectors X, Y: half of X + Y turns one way, half of X - Y
+    // the other
+    const Real both_s = Real(201.0) * delta, both_sigma = Real(103.0) - Real(323.0) * nu;
+    const Real less_s = Real(-163.0) * delta, less_sigma = Real(237.0) * nu - Real(93.0);
+    c[1][0] = nlo * (both_s * S_l + both_sigma * Sigma_l);
+    c[1][1] = nlo * (both_s * S_n + both_sigma * Sigma_n);
+    c[2][0] = nlo * (less_s * S_l + less_sigma * Sigma_l);
+    c[2][1] = -nlo * (less_s * S_n + less_sigma * Sigma_n);
+    const Real three = Real(-0.6900655593423543) * prefac;  // -sqrt(10 / 21)
+    c[3][0] = three * (S_n + delta * Sigma_n);
+    c[3][1] = -three * (S_l + delta * Sigma_l);
+    const Real four = Real(0.9507985365695811) * prefac, light = Real(1.0) - Real(3.0) * nu;  // 9 sqrt(5 / 7) / 8
+    c[4][0] = four * (delta * S_l + light * Sigma_l);
+    c[4][1] = four * (delta * S_n + light * Sigma_n);
 }
 
 // ---------------------------------------------------------------- quaternions (w, x, y, z)

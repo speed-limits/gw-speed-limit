@@ -12,10 +12,8 @@ from ..detectors import OMEGA_EARTH, detector, sidereal_time
 from ..prior import PrecessingPrior, Prior, lvk_bounds
 from .sampling import chart_array
 
-DETECTORS = ("H1", "L1")
-F_MIN, F_MAX, DF = 20.0, 448.0, 0.125
-SAMPLES = 8192             # the samples of the segment (kSampCap)
-N_DETECTORS, N_NODES = len(DETECTORS), 10
+SAMPLES_LEAST = 2048       # of a segment: four combs of 512 bins (kCombsLeast)
+N_NODES = 10
 STRAIN_SCALE = 2.0 ** 70   # the factor of the strain in the single-precision sums (kStrainScale)
 EDGE_FOLDS = 12.0          # the e-folds of a mode of the high-pass filter that its sums and its correction reach
 EDGE_CONSTANTS = 278       # the doubles of the filter in the header (kEdgeConstants)
@@ -55,9 +53,30 @@ def highpass_sections(f_min, dt, order=8, attenuation=0.99):
     return np.array(sections)
 
 
-def edge_filter(f_min, dt):
+def segment_samples(df, f_top, sampling_frequency=None):
+    """The samples of the segment that the waveform is made on, a power of two: the duration times the sampling
+    frequency of the analysis (the LVK's, where the event has it), or the fewest that put the band at or below 7/8
+    of the Nyquist frequency (the LVK's rule)."""
+    if sampling_frequency is not None:
+        samples = round(float(sampling_frequency) / df)
+        if abs(samples * df - sampling_frequency) > 1e-6 * sampling_frequency:
+            raise NotImplementedError(f"a segment of {sampling_frequency / df} samples")
+    else:
+        samples = SAMPLES_LEAST
+        while 0.875 * samples * df / 2 < f_top:
+            samples *= 2
+    if samples < SAMPLES_LEAST or samples & (samples - 1):
+        raise NotImplementedError(f"a segment of {samples} samples: the kernels of SEOBNRv5PHM take a power of two, "
+                                  f"{SAMPLES_LEAST} at least")
+    if f_top > samples * df / 2:
+        raise NotImplementedError(f"the band reaches {f_top} Hz, above the Nyquist frequency of the {samples} samples "
+                                  f"of the segment ({samples * df / 2} Hz)")
+    return samples
+
+
+def edge_filter(f_min, dt, samples=8192):
     """LAL's high-pass filter in the form the kernels apply it in, without a pass over the series
-    (``condition_row_f`` of ``seobnr_marginal_gpu.cuh``).
+    (``condition_row_f`` of ``seobnr_marginal_gpu.cuh``). samples: of the segment (a mode reaches no further).
 
     On an endless line the forward and reverse passes of the four sections are a product with a real response in
     frequency: k[0] = kappa0 and k[j] = sum_i alpha_i p_i^|j| over the eight poles of the sections. A series is
@@ -95,7 +114,7 @@ def edge_filter(f_min, dt):
         return x
 
     folds = -1.0 / np.log(np.abs(upper))                  # the samples of an e-fold of each section
-    reach = np.minimum(np.ceil(EDGE_FOLDS * folds), SAMPLES).astype(int)
+    reach = np.minimum(np.ceil(EDGE_FOLDS * folds), samples).astype(int)
     # the passes on single samples at these places from an end: the modes that they leave there, against the sums
     fit = int(30 * folds.max())
     places = np.unique(np.round(folds.max() * np.array([0, .035, .08, .14, .2, .3, .41, .55, .71, .9, 1.1, 1.4, 1.7,
@@ -128,38 +147,56 @@ def _geometry(detectors):
     return np.stack([np.r_[d.tensor.ravel(), d.vertex, 0.0] for d in map(detector, detectors)])
 
 
-def event_tables(fd, detectors, trigger_time, f_ref, calibration, f_min=None, antisymmetric=True):
-    """Pack the SEOBNR header, calibrated data and frequency weights for the CUDA likelihood."""
-    if len(detectors) != N_DETECTORS:
-        raise NotImplementedError(f"the kernels of SEOBNRv5PHM are built for {N_DETECTORS} detectors")
+def header_size(nd):
+    """Number of doubles before the first detector spectrum in the CUDA input: the scalars, the geometry, the node
+    matrix, the variances of the nodes and the first bin of each interval of each detector, the filter."""
+    size = 8 + 13 * nd + N_NODES ** 2 + 3 * nd * N_NODES + EDGE_CONSTANTS
+    return size + size % 2
+
+
+def event_tables(fd, detectors, trigger_time, f_ref, calibration, f_min=None, antisymmetric=True, samples=None):
+    """Pack the SEOBNR header, calibrated data and frequency weights for the CUDA likelihood.
+
+    The band and the segment are the event's: any frequencies that are multiples of their step, and ``samples`` of
+    the segment (``segment_samples``; by default the fewest for the band). A detector has its own calibration nodes,
+    and no weight where its PSD is infinite (below its own lowest frequency)."""
+    nd = len(detectors)
+    if not 1 <= nd <= 3 or len(set(detectors)) != nd:
+        raise ValueError("SEOBNRv5PHM requires one to three distinct detectors")
     nodes = [np.asarray(calibration[det]["f"], float) for det in detectors]
-    if any(len(n) != N_NODES for n in nodes) or not np.allclose(nodes[0], nodes[1], rtol=1e-9, atol=0):
-        raise NotImplementedError(f"the kernels of SEOBNRv5PHM are built for the same {N_NODES} calibration nodes in "
-                                  "both detectors")
+    if any(len(n) != N_NODES for n in nodes):
+        raise NotImplementedError(f"the kernels of SEOBNRv5PHM are built for {N_NODES} calibration nodes a detector")
     f, df = np.asarray(fd.f, float), float(fd.df)
     if f.ndim != 1 or len(f) < 2 or not np.isfinite(df) or df <= 0 or not np.isfinite(f).all() or f[0] <= 0:
         raise ValueError("expected a positive, finite frequency grid")
     n_bins, first_bin = len(f), round(float(f[0]) / df)
     if not np.allclose(f, (first_bin + np.arange(n_bins)) * df, rtol=0, atol=1e-6 * df):
         raise ValueError("the frequencies are not multiples of the frequency step")
-    if first_bin + n_bins > SAMPLES // 2 + 1:
-        raise NotImplementedError(f"the band reaches {f[-1]} Hz, above the Nyquist frequency of the {SAMPLES} samples "
-                                  f"of the segment that the kernels of SEOBNRv5PHM are built for ({SAMPLES // 2 * df} Hz)")
-    dt = 1.0 / (SAMPLES * df)
+    if samples is None:
+        samples = segment_samples(df, float(f[-1]))
+    if samples < SAMPLES_LEAST or samples & (samples - 1) or first_bin + n_bins > samples // 2 + 1:
+        raise NotImplementedError(f"the band reaches {f[-1]} Hz, and the segment has {samples} samples: a power of two, "
+                                  f"{SAMPLES_LEAST} at least, with a Nyquist frequency at or above the band "
+                                  f"({samples // 2 * df} Hz)")
+    dt = 1.0 / (samples * df)
     f_min = float(f[0] if f_min is None else f_min)
     if not 0 < f_min <= f[0]:
         raise ValueError("the waveform must start at a positive frequency at or below the analysis band")
 
-    # The CUDA kernels need the four spline coefficients and the first bin of each interval.
-    log_nodes = np.linspace(np.log10(nodes[0][0]), np.log10(nodes[0][-1]), N_NODES)
-    if not np.allclose(log_nodes, np.log10(nodes[0]), rtol=0, atol=1e-6):
-        raise ValueError("the nodes are not equally spaced in log f")
-    x = (np.log10(within_nodes(f, nodes[0])) - log_nodes[0]) / (log_nodes[1] - log_nodes[0])
-    interval = np.clip(np.floor(x).astype(int), 0, N_NODES - 2)
-    b = x - interval
-    a = 1 - b
-    spline = np.stack([a, b, (a ** 3 - a) / 6, (b ** 3 - b) / 6], 1)
-    first = np.concatenate([np.searchsorted(interval, np.arange(N_NODES - 1)), [n_bins]])
+    # The CUDA kernels need, for each detector, the four spline coefficients of a bin and the first bin of each
+    # interval of its nodes. (The node matrix is that of ten nodes equally spaced in log f, whatever their ends.)
+    spline, first = [], []
+    for own in nodes:
+        log_nodes = np.linspace(np.log10(own[0]), np.log10(own[-1]), N_NODES)
+        if not np.allclose(log_nodes, np.log10(own), rtol=0, atol=1e-6):
+            raise ValueError("the nodes are not equally spaced in log f")
+        x = (np.log10(within_nodes(f, own)) - log_nodes[0]) / (log_nodes[1] - log_nodes[0])
+        interval = np.clip(np.floor(x).astype(int), 0, N_NODES - 2)
+        b = x - interval
+        a = 1 - b
+        spline.append(np.stack([a, b, (a ** 3 - a) / 6, (b ** 3 - b) / 6], 1))
+        first.append(np.concatenate([np.searchsorted(interval, np.arange(N_NODES - 1)), [n_bins]]))
+    spline, first = np.stack(spline), np.concatenate(first)
 
     # the data calibrated with the mean of the prior, and their weights 4 df / S (none where the PSD is infinite)
     mean = calibrated(fd, calibration)
@@ -173,24 +210,33 @@ def event_tables(fd, detectors, trigger_time, f_ref, calibration, f_min=None, an
                0.0 if antisymmetric else 1.0]
     # the high-pass filter of the conditioning: its response is a factor of the waveform at each frequency, so of the
     # single-precision arrays that the sums are made with
-    response, filter_constants, powers = edge_filter(f_min, dt)
+    response, filter_constants, powers = edge_filter(f_min, dt, samples)
     gain = response(f)
+    # Align the complex arrays after the header and after the real spline basis.
     header = np.concatenate([scalars, geometry.ravel(), _node_matrix(N_NODES).ravel(), *variances, first,
-                             filter_constants])
+                             filter_constants, np.zeros(nd % 2)])
+    assert header.size == header_size(nd)
     pairs = lambda z: np.stack([z.real, z.imag], -1)
     doubles = np.concatenate([header, pairs(data).ravel(), weights.ravel(), spline.ravel()])
     floats = np.concatenate([pairs(data * weights * gain / STRAIN_SCALE).ravel(),
-                             (weights * gain ** 2 / STRAIN_SCALE ** 2).ravel(), spline.ravel(), pairs(powers).ravel()])
+                             (weights * gain ** 2 / STRAIN_SCALE ** 2).ravel(), spline.ravel(),
+                             np.zeros(nd * n_bins % 2), pairs(powers).ravel()])
     return np.ascontiguousarray(doubles, np.float64), np.ascontiguousarray(floats, np.float32), first_bin
 
 
-def prepare(event, prior=None):
-    """Prepare the aligned and SEOBNR stages from the same catalogue event and prior."""
-    if sorted(event.detectors) != list(DETECTORS):
-        raise ValueError("the SEOBNR stages require H1 and L1")
+def prepare(event, prior=None, samples=None):
+    """Prepare the aligned and SEOBNR stages from the same catalogue event and prior. samples: of the segment that
+    the waveform is made on (by default the event's: its duration times the sampling frequency of its analysis)."""
+    if len(set(event.detectors)) != len(event.detectors):
+        raise ValueError("duplicate detector in the SEOBNR network")
     fd = frequency_domain(event)
+    antisymmetric = event.settings.get("antisymmetric", True)
+    if not isinstance(antisymmetric, bool):
+        raise TypeError("SEOBNR antisymmetric must be a boolean")
+    if samples is None:
+        samples = segment_samples(fd.df, float(fd.f[-1]), event.settings.get("sampling_frequency"))
     return _prepare(fd, event.settings["trigger_time"], event.settings["f_ref"], waveform_f_min(event, fd),
-                    event.priors, event_calibration(event), prior)
+                    event.priors, event_calibration(event), prior, antisymmetric=antisymmetric, samples=samples)
 
 
 def prepare_arrays(arrays):
@@ -198,33 +244,40 @@ def prepare_arrays(arrays):
     event = dict(arrays)
     priors = json.loads(str(event["priors"]))
     grid = np.asarray(event["f"], float)
-    band = (grid >= F_MIN) & (grid <= F_MAX)
-    if grid.ndim != 1 or not np.array_equal(grid[band], np.arange(F_MIN, F_MAX + DF, DF)):
-        raise ValueError("the SEOBNR edge model requires 20 to 448 Hz at 0.125 Hz spacing")
+    if grid.ndim != 1 or len(grid) < 2:
+        raise ValueError("expected a grid of frequencies")
+    # the band of the analysis within the saved grid (f_min and f_max, by default 20 to 448 Hz)
+    band = (grid >= float(event.get("f_min", 20.0))) & (grid <= float(event.get("f_max", 448.0)))
     data, psd = {}, {}
-    for det in DETECTORS:
+    detectors = tuple(sorted(k[2:] for k in event if k.startswith("d_")))
+    if not detectors or set(detectors) != {k[4:] for k in event if k.startswith("psd_")}:
+        raise ValueError("each detector requires strain and a PSD")
+    for det in detectors:
         d, p = event["d_" + det], event["psd_" + det]
         if d.shape != grid.shape or p.shape != grid.shape:
             raise ValueError(f"{det} strain and PSD must match the frequency grid")
         data[det], psd[det] = d[band], p[band]
-    fd = FrequencyData(grid[band], DF, data, psd, float(event["t_start"]))
+    fd = FrequencyData(grid[band], float(grid[1] - grid[0]), data, psd, float(event["t_start"]))
     return _prepare(fd, float(event["trigger"]), float(event["f_ref"]), float(event["f_wave"]), priors,
-                    calibration_prior(priors, DETECTORS))
+                    calibration_prior(priors, detectors), antisymmetric=bool(event.get("antisymmetric", True)),
+                    samples=int(event["samples"]) if "samples" in event else None)
 
 
-def _prepare(fd, trigger, f_ref, f_wave, priors, calibration, prior=None):
-    if fd.df != DF or not np.array_equal(fd.f, np.arange(F_MIN, F_MAX + DF, DF)):
-        raise ValueError("the SEOBNR edge model requires 20 to 448 Hz at 0.125 Hz spacing")
-    for det in DETECTORS:
-        if not np.isfinite(fd.data[det]).all() or not np.all(np.isfinite(fd.psd[det]) & (fd.psd[det] > 0)):
-            raise ValueError(f"{det} requires finite strain and positive finite PSD in the analysis band")
-    doubles, floats, first = event_tables(fd, DETECTORS, trigger, f_ref, calibration, f_wave)
+def _prepare(fd, trigger, f_ref, f_wave, priors, calibration, prior=None, *, antisymmetric=True, samples=None):
+    detectors = tuple(sorted(fd.data))
+    for det in detectors:
+        # (an infinite PSD: the detector has no weight there, as below its own lowest frequency)
+        if not np.isfinite(fd.data[det]).all() or np.isnan(fd.psd[det]).any() or not np.all(fd.psd[det] > 0):
+            raise ValueError(f"{det} requires finite strain and positive PSD in the analysis band")
+        if not np.isfinite(fd.psd[det]).any():
+            raise ValueError(f"{det} has no weight in the analysis band")
+    doubles, floats, first = event_tables(fd, detectors, trigger, f_ref, calibration, f_wave, antisymmetric, samples)
     bounds = lvk_bounds(priors, trigger) if prior is None else prior.bounds
     gmst = sidereal_time(trigger)
-    weights = network_weights(fd, DETECTORS)
-    if prior is None or prior.detectors != DETECTORS:
-        prior = PrecessingPrior(bounds, DETECTORS, gmst)
-    aligned = SamplingCoordinates(Prior(bounds, DETECTORS, gmst), weights, gmst)
+    weights = network_weights(fd, detectors)
+    if prior is None or prior.detectors != detectors:
+        prior = PrecessingPrior(bounds, detectors, gmst)
+    aligned = SamplingCoordinates(Prior(bounds, detectors, gmst), weights, gmst)
     eob = SamplingCoordinates(prior, weights, gmst)
     box = eob.box(2000.0)
     box["tau"] = prior.box["t_det"]  # The attachment time has no linear-free shift.
@@ -232,5 +285,5 @@ def _prepare(fd, trigger, f_ref, f_wave, priors, calibration, prior=None):
     return {"fd": fd, "calibration": calibration, "bounds": bounds, "trigger": trigger, "f_ref": f_ref,
             "chart_aligned": chart_array(aligned, aligned.box(2000.0)), "chart_eob": chart_array(eob, box),
             "mirrors": np.empty((0, 4), np.float32),
-            "geometry": _geometry(DETECTORS), "gmst": gmst, "doubles": doubles, "floats": floats,
+            "geometry": _geometry(detectors), "gmst": gmst, "doubles": doubles, "floats": floats,
             "first_bin": first, "n_bins": len(fd.f)}

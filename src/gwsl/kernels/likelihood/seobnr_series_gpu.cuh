@@ -17,35 +17,38 @@
 namespace gwsl::seobnr {
 
 constexpr int kGroups = 4;               // series of a row: the harmonics 1..4 of the reference phase
-constexpr int kSegment = kSampCap;       // samples of the segment: the length of the transform
 constexpr double kStrainScale = 0x1p70;  // the series are float32 and hold the strain times this
-constexpr int kEdgeTail = 384;           // samples kept outside a series for the tails of the high-pass filter
+// The samples of the segment are those of the event (a power of two: the length of the transform), and so is the
+// sample spacing. Two sizes of the conditioning are times, so samples of the event's spacing (EdgeFilter):
+constexpr double kEdgeTailTime = 0.375;   // kept outside a series for the tails of the high-pass filter [s]
+constexpr double kEdgeStripTime = 0.125;  // the longest taper of stage 2 that is made whole [s]
 
 // ---------------------------------------------------------------------------------------------- where samples are
 // Sample n of a series is sample shift + n of the segment: its last sample is the last of the segment.
-// Place i of the memory of a series holds sample (first + i) mod kSegment of the segment.
+// Place i of the memory of a series holds sample (first + i) mod segment of the segment.
 struct SeriesLayout {
     int samples;  // samples of the series, up to its last one that is not zero
-    int shift;    // kSegment - samples
+    int segment;  // samples of the segment
+    int shift;    // segment - samples
     int first;    // the sample of the segment at place 0
     int length;   // places in use
 };
 
-// reach: how far the slowest tail of the filter goes [samples]
-SEOB_DEV SeriesLayout series_layout(int samples, int reach) {
+// tail: the samples kept outside the series for the tails of the filter (EdgeFilter::tail)
+SEOB_DEV SeriesLayout series_layout(int samples, int tail, int segment) {
     SeriesLayout s;
     s.samples = samples;
-    s.shift = kSegment - samples;
-    const int tail = min(reach - 1, kEdgeTail);
-    const bool compact = samples + 2 * tail <= kSegment;
+    s.segment = segment;
+    s.shift = segment - samples;
+    const bool compact = samples + 2 * tail <= segment;
     s.first = compact ? s.shift - tail : 0;
-    s.length = compact ? samples + 2 * tail : kSegment;
+    s.length = compact ? samples + 2 * tail : segment;
     return s;
 }
 
 // The place of sample m of the segment, or -1 if the series keeps nothing there.
 SEOB_DEV int series_place(const SeriesLayout& s, int m) {
-    const int i = (m - s.first) & (kSegment - 1);
+    const int i = (m - s.first) & (s.segment - 1);
     return i < s.length ? i : -1;
 }
 
@@ -63,7 +66,7 @@ struct SeriesNode {
 // antisymmetric terms (ya) with the fit factors of the row as they are now.
 SEOB_DEV void stage_nodes(const NodeBuffers& nb, const MergerRow& g, int row, int count, SeriesNode* nodes) {
     for (int q = threadIdx.x; q < count; q += blockDim.x) {
-        const size_t at = (size_t)row * kNodeCap + q;
+        const size_t at = (size_t)row * nb.cap + q;
         const double* ys = nb.ys + at * kNodeSym;
         const double* ya = nb.ya + at * kNodeAsym;
         cplx D[9];  // D[4 + m'], m' = -4..4
@@ -236,18 +239,19 @@ SEOB_DEV void clear_tails(const SeriesRow& r, unsigned groups, float2* series) {
 constexpr int kEdgePoles = 8;
 constexpr int kEdgeConstants = 278;                                             // doubles of the header
 constexpr int kEdgePole = 5, kEdgeAlpha = 13, kEdgeEnd = 21, kEdgeStart = 149;  // places in constants
-constexpr int kEdgeStrip = 128;                                                 // samples of a taper of stage 2
 struct EdgeFilter {
     const double* constants;  // on the device: kappa0, the reaches, the poles, their alpha, and the two maps
     const float2* powers;     // on the device: p^d of the upper pole of each section for d < reach
     int reach[4], first[4];   // how far the mode of a section goes from an end [samples], and its first power
     int longest;              // the largest reach
+    int tail;                 // samples kept outside a series for the tails (kEdgeTailTime, the longest reach at most)
+    int strip;                // samples of a taper of stage 2 at most (kEdgeStripTime)
 };
-// Scratch of condition_series, in shared memory
+// Scratch of condition_series, in shared memory. The filtered samples of the four strips of stage 2 (4 strip
+// places) are apart: the caller has room for them.
 struct EdgeScratch {
     double2 sums[4 * kEdgePoles];
     float2 sizes[4 * kEdgePoles];
-    float2 strip[4 * kEdgeStrip];
 };
 
 SEOB_DEV double2 edge_times(double2 a, double2 b) { return make_double2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
@@ -289,14 +293,15 @@ struct ConditionRow {
 //
 // Nothing waits for another sample but in the two strips of stage 2 (some 100 samples), where a lane a pole runs
 // a recurrence.
+// strips [4 e.strip]: scratch for the filtered samples of the strips of stage 2.
 SEOB_DEV void condition_series(const SeriesLayout& s, const ConditionRow& c, const EdgeFilter& e, float2* xs,
-                               EdgeScratch& scratch) {
+                               EdgeScratch& scratch, float2* strips) {
     const int t = threadIdx.x, lane = t & 31, w = t >> 5, nt = blockDim.x, nw = nt >> 5;
     const int L2 = s.samples, base = s.shift - s.first;  // sample n of the series is xs [base + n]
     if (L2 < 1) return;
     const bool stage2 = L2 >= 8;
-    const int ns = c.start_taper, ne = c.end_taper;
-    const int n_start = stage2 ? min(ns, min(L2, kEdgeStrip)) : 0, n_end = stage2 ? min(ne, min(L2, kEdgeStrip)) : 1;
+    const int ns = c.start_taper, ne = c.end_taper, strip = e.strip;
+    const int n_start = stage2 ? min(ns, min(L2, strip)) : 0, n_end = stage2 ? min(ne, min(L2, strip)) : 1;
     const int anchor = L2 - n_end;  // the last sample before the strip at the end
 
     // The sums of x with the modes, a warp a sum with its lanes over the samples: from the strip at the end back
@@ -335,7 +340,7 @@ SEOB_DEV void condition_series(const SeriesLayout& s, const ConditionRow& c, con
         const float2 pole = make_float2((float)pole64.x, (float)pole64.y);
         const float2 alpha = lane < 16 ? make_float2((float)alpha64.x, (float)alpha64.y) : make_float2(0.f, 0.f);
         const float2 inner = edge_times(pole, make_float2((float)from64.x, (float)from64.y));
-        float2* out = scratch.strip + (at_start ? 0 : 2 * kEdgeStrip) + (back ? kEdgeStrip : 0);
+        float2* out = strips + (at_start ? 0 : 2 * strip) + (back ? strip : 0);
         float2 state = back == at_start ? inner : make_float2(0.f, 0.f);  // what comes from outside the strip
         for (int step = 0; step < count; ++step) {
             const int j = back ? count - 1 - step : step;
@@ -384,9 +389,9 @@ SEOB_DEV void condition_series(const SeriesLayout& s, const ConditionRow& c, con
 
     // The correction of each sample that the series keeps
     for (int place = t; place < s.length; place += nt) {
-        const int m = (s.first + place) & (kSegment - 1), n = m - s.shift;
+        const int m = (s.first + place) & (s.segment - 1), n = m - s.shift;
         // the tail after the end of the series starts at the start of the segment; the other ends at its start
-        const int after = m + 1, before = (s.shift - m + kSegment) % kSegment;
+        const int after = m + 1, before = (s.shift - m + s.segment) % s.segment;
         float vr = 0.f, vi = 0.f;
         // the modes of section k at the distance d, with the sizes of its pole and of the conjugate pole
         auto add = [&](int which, int k, int d) {
@@ -407,8 +412,8 @@ SEOB_DEV void condition_series(const SeriesLayout& s, const ConditionRow& c, con
                 float wk = 1.f;
                 if (n < n_start) wk *= 0.5f - 0.5f * cospif((float)n / ns);
                 if (n > anchor) wk *= 0.5f - 0.5f * cospif((float)(L2 - n) / ne);
-                const float2* part = scratch.strip + (n < n_start ? n : 2 * kEdgeStrip + n - anchor - 1);
-                const float Ix = part[0].x + part[kEdgeStrip].x, Iy = part[0].y + part[kEdgeStrip].y;
+                const float2* part = strips + (n < n_start ? n : 2 * strip + n - anchor - 1);
+                const float Ix = part[0].x + part[strip].x, Iy = part[0].y + part[strip].y;
                 vr = wk * (Ix + vr) - Ix;
                 vi = wk * (Iy + vi) - Iy;
             }

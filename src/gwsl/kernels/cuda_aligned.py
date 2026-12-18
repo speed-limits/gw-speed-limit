@@ -1,4 +1,4 @@
-"""CUDA PhenomD search, three calibrated DE stages and full refits for the two-detector likelihood."""
+"""CUDA PhenomD search, three calibrated DE stages and full refits for the SEOBNR pipeline."""
 
 import ctypes as ct
 from functools import cache
@@ -37,12 +37,12 @@ def _qnm():
 class Aligned:
     def __init__(self, lib, event):
         self.lib = lib
-        lib.gwsl_cuda_templates.restype = lib.gwsl_cuda_refit.restype = None
+        lib.gwsl_cuda_templates.restype = lib.gwsl_cuda_refit_network.restype = None
         self.rd, self.damp = _qnm()
         fd, calibration = event["fd"], event["calibration"]
         self.detectors = tuple(sorted(fd.data))
-        if len(self.detectors) != 2 or any(len(calibration[d]["f"]) != EXACT_NODES for d in self.detectors):
-            raise ValueError("the CUDA aligned stage requires two detectors with ten calibration nodes each")
+        if not 1 <= len(self.detectors) <= 3 or any(len(calibration[d]["f"]) != EXACT_NODES for d in self.detectors):
+            raise ValueError("the CUDA aligned stage requires one to three detectors with ten calibration nodes each")
         self.chart = event["chart_aligned"]
         self.geometry = np.ascontiguousarray(event["geometry"][:, :12], dtype=float)
         self.gmst, self.fref = float(event["gmst"]), float(event["f_ref"])
@@ -156,8 +156,8 @@ class Aligned:
         top = np.argsort(result.log_likelihood)[-64:]
         p = np.column_stack([result.samples[key][top] for key in KEYS])
         scores = np.empty(len(p))
-        arrivals = np.empty((len(p), 2))
-        self.lib.gwsl_cuda_refit(
+        arrivals = np.empty((len(p), len(self.detectors)))
+        self.lib.gwsl_cuda_refit_network(
             _ptr(self.f),
             len(self.f),
             _ptr(self.dw),
@@ -176,6 +176,7 @@ class Aligned:
             len(p),
             _ptr(scores),
             _ptr(arrivals),
+            len(self.detectors),
         )
         if not np.isfinite(scores).any():
             raise ValueError("no valid exact PhenomD refit")
@@ -185,11 +186,12 @@ class Aligned:
 
 def _stage(lib, arrays, chart, n_live, n_delete, n_steps, seed, *, max_iter=1000, dlogz=0.1):
     """Run a compiled DE stage and return physical samples, posterior weights and timing."""
-    entry = lib.gwsl_cuda_aligned
+    entry = lib.gwsl_cuda_aligned_network
     entry.restype = ct.c_char_p
     ptr, integer = ct.c_void_p, ct.c_int
     entry.argtypes = [
         ptr,
+        integer,
         integer,
         integer,
         ptr,
@@ -210,8 +212,9 @@ def _stage(lib, arrays, chart, n_live, n_delete, n_steps, seed, *, max_iter=1000
     arrays = [np.ascontiguousarray(a, dtype=np.float32) for a in arrays]
     chart = np.ascontiguousarray(chart, dtype=np.float32)
     nb, nq = arrays[1].size, arrays[6].size
-    lengths = [4 * (nb + 1), nb, 14 * nb, 26, 20 * nb, 40, nq, nq, 6]
-    if [a.size for a in arrays] != lengths or chart.shape != (CHART_SIZE,):
+    nd = arrays[3].shape[0]
+    lengths = [4 * (nb + 1), nb, 7 * nd * nb, 13 * nd, 10 * nd * nb, 20 * nd, nq, nq, 6]
+    if not 1 <= nd <= 3 or [a.size for a in arrays] != lengths or chart.shape != (CHART_SIZE,):
         raise ValueError("incorrect aligned chart or summary table size")
     inputs = (ptr * len(arrays))(*(a.ctypes.data for a in arrays))
     rng = np.random.default_rng(seed)
@@ -231,6 +234,7 @@ def _stage(lib, arrays, chart, n_live, n_delete, n_steps, seed, *, max_iter=1000
             inputs,
             nb,
             nq,
+            nd,
             chart.ctypes.data,
             len(draws),
             draws.ctypes.data,

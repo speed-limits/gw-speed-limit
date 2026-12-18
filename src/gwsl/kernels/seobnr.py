@@ -14,6 +14,12 @@ from .precessing import PRECESSING_PARAMETERS
 from .sampling import CHART_SIZE, MAX_DIMENSIONS
 
 LOG_VOLUME = 3 + 2 * MAX_DIMENSIONS  # Offset in density/chart.h.
+# The stages on the bins in time (sample_posterior), as gwsl.rungs has them for a precessing waveform: the rounds of
+# sampling, and the points of largest binned likelihood whose full likelihood picks the next fiducial. One round: on
+# eight events a second, around the refit of the first, kept no more of the effective sample size against the full
+# likelihood (98.2 to 99.9% against 98.5 to 99.9%) and took as long again.
+N_STAGES = 1
+N_REFIT = 8
 
 
 class _Input(ct.Structure):
@@ -30,6 +36,8 @@ class _Input(ct.Structure):
         ("count", ct.c_int),
         ("edge_table", ct.c_void_p),
         ("edge_size", ct.c_int),
+        ("bins", ct.c_void_p),
+        ("bins_size", ct.c_longlong),
     ]
 
 
@@ -48,7 +56,7 @@ def _chart(x):
 
 
 class EOB:
-    """CUDA SEOBNRv5PHM likelihood, projections and latent sampler of a two-detector event."""
+    """CUDA SEOBNRv5PHM likelihood, projections and latent sampler of one to three detectors."""
 
     def __init__(
         self,
@@ -61,8 +69,13 @@ class EOB:
         relative=(),
         count=0,
         edge_table=(),
+        n_detectors=2,
+        bins=None,
     ):
         self.lib = lib
+        if n_detectors not in (1, 2, 3):
+            raise ValueError("expected one to three detectors")
+        self.n_detectors = n_detectors
         self.n_bins = int(n_bins)
         self.first_bin = int(first_bin)
         self.rows = int(rows)
@@ -76,11 +89,18 @@ class EOB:
             if not isinstance(count, (int, np.integer)) or not 4 <= count <= 428:
                 raise ValueError("expected 4 to 428 frequency bins")
             n_edges = count + 1
-            if self.relative.size != 349 * count + 5330 + 24 * n_edges:
+            size = count + 5310 + n_detectors * (174 * count + 10 + 12 * n_edges)
+            if self.relative.size != size:
                 raise ValueError("invalid relative summary length")
             pitch = (n_edges + 15) // 16 * 16
+            size = 32 + 416 * 36 * pitch
+            if self.edge_table.ndim == 1 and self.edge_table.size >= 64 and self.edge_table[17] == 1:
+                counts = self.edge_table[38:43]
+                if not self.doubles[7] or not np.all((counts >= 16) & (counts <= 4096) & (counts % 16 == 0)):
+                    raise ValueError("invalid symmetric SEOBNR basis")
+                size = 64 + int(counts.sum()) * (1 + 4 * pitch)
             if (
-                self.edge_table.shape != (32 + 416 * 36 * pitch,)
+                self.edge_table.shape != (size,)
                 or not np.isfinite(self.edge_table).all()
                 or (self.edge_table[8:17] <= 0).any()
                 or n_edges == pitch
@@ -100,22 +120,35 @@ class EOB:
             self.edge_table.ctypes.data,
             self.edge_table.size,
         )
+        if bins is not None:
+            # the doubles of the time bins (seobnr_time_bins.time_bins) stay alive with the model; the device makes
+            # the tables of the sums from them at the first call and keeps them
+            self.bins = np.ascontiguousarray(bins["doubles"], dtype=np.float64)
+            self.args.bins, self.args.bins_size = self.bins.ctypes.data, self.bins.size
 
     @classmethod
-    def from_event(cls, event, prior):
-        """Prepare the full SEOBNR likelihood for an event and its precessing prior."""
+    def from_event(cls, event, prior, rows=None, samples=None):
+        """Prepare the full SEOBNR likelihood for an event and its precessing prior. rows: of the workspace (a call
+        of the sampler has 8192 places: with fewer rows it is made in parts, each a pass of the kernels); by default
+        8192 for a segment of up to 8 s and fewer for a longer one, whose rows have more nodes (1024 at least).
+        samples: of the segment that the waveform is made on (by default the event's, seobnr_tables.prepare)."""
         from .seobnr_tables import prepare
 
-        return cls.from_tables(prepare(event, prior))
+        tables = prepare(event, prior, samples)
+        if rows is None:
+            rows = max(1024, min(8192, int(8192 * 8.0 * tables["fd"].df)))
+        return cls.from_tables(tables, rows=rows)
 
     @classmethod
     def from_tables(cls, event, rows=4096):
         """Open the full likelihood with the data and calibration tables of one event."""
-        path = library("cuda_eob")
+        nd = len(event["geometry"])
+        path = library("cuda_eob" if nd == 2 else f"cuda_eob_{nd}")
         if not path.is_file():
             raise RuntimeError(f"SEOBNRv5PHM requires the CUDA library {path}. Build it with scripts/build_kernels.sh")
         lib = ct.CDLL(str(path))
-        model = cls(lib, event["doubles"], event["floats"], event["n_bins"], event["first_bin"], rows)
+        model = cls(lib, event["doubles"], event["floats"], event["n_bins"], event["first_bin"], rows,
+                    n_detectors=nd)
         model.tables = event
         return model
 
@@ -141,13 +174,87 @@ class EOB:
         self._call("likelihood", len(p), p, ll, None)
         return ll
 
+    def fiducial(self, point, f_min, kind, values):
+        """What the time bins are made from, of one physical point whose waveform starts at f_min (fiducial_kernel):
+        its orbit at times (kind 0), the equations at points (1), its waveform at samples (2), a header (3)."""
+        point = np.ascontiguousarray(point, np.float64)
+        values = np.zeros(1) if values is None else np.ascontiguousarray(values, np.float64).ravel()
+        n = 1 if kind == 3 else values.size // (5 if kind == 1 else 1)
+        out = np.empty((n, (10, 11, 16, 16)[kind]), np.float64)
+        self._call("fiducial", point, ct.c_double(f_min), int(kind), n, values, out)
+        return out
+
+    def with_time_bins(self, point, arrival_samples=None, stretches=None, log=None, bins=None, member_power=0.0):
+        """This likelihood from bins in time around the waveform of one point (seobnr_time_bins): tables for the
+        arrival samples and the members given, or for every row of the prior. A row that cannot be binned takes the
+        full likelihood. bins: tables made before (time_bins), which are then not made. member_power: which
+        carrier a row has (seobnr_time_bins.member_stretch)."""
+        from .seobnr_time_bins import time_bins
+
+        if bins is None:
+            bins = time_bins(self.fiducial, self.tables, point, arrival_samples, stretches, log=log,
+                             member_power=member_power)
+        model = type(self)(self.lib, self.doubles, self.floats, self.n_bins, self.first_bin, self.rows,
+                           n_detectors=self.n_detectors, bins=bins)
+        model.tables = self.tables
+        return model
+
+    def bin_tables(self):
+        """The tables of the sums of the bins as the device made them (floats; seobnr_time_bins.float_count has
+        where each starts), to check them."""
+        from .seobnr_time_bins import float_count
+
+        h = self.bins
+        size = int(float_count(int(h[9]), self.n_detectors, int(h[7]), int(h[20]), int(h[13]))[-1])
+        out = np.empty(size, np.float32)
+        self._call("bin_tables", ct.c_longlong(size), out)
+        return out
+
+    def bins_state(self, points):
+        """ln L of the points from the bins in time (at most the rows of the workspace), and what the kernels left
+        of them on the way (gwsl_cuda_eob_bins_state), to check a stage against the tables."""
+        from .seobnr_time_bins import PRODUCT_ROWS, SPLIT_ROWS, SPLIT_WIDTH
+
+        p = _points(points, np.float64)
+        n, nd, h = len(p), self.n_detectors, self.bins
+        padded = (2 * int(h[7]) + 15) // 16 * 16
+        members = int(h[9])
+        slots = (self.rows + SPLIT_ROWS * members * int(h[20]) + SPLIT_ROWS - 1) // SPLIT_ROWS * SPLIT_ROWS
+        pair_slots = (self.rows + PRODUCT_ROWS * members + PRODUCT_ROWS - 1) // PRODUCT_ROWS * PRODUCT_ROWS
+        ll, ints = np.empty(n, np.float64), np.empty(n * (4 + 2 * nd), np.int32)
+        rest = np.empty((n, nd), np.float32)
+        values = np.empty((nd, 4, pair_slots, padded), np.float32)
+        terms = np.empty(nd * 10 * 2 * padded * slots, np.float32)
+        power = np.empty((nd, 4, slots, SPLIT_WIDTH), np.float32)
+        self._call("bins_state", n, p, ll, ints, rest, values, terms, power)
+        return {
+            "ln_l": ll, "place": ints[:n], "failure": ints[n : 2 * n], "member": ints[2 * n : 3 * n],
+            "pair_slot": ints[3 * n : 4 * n], "slot": ints[4 * n : (4 + nd) * n].reshape(n, nd),
+            "arrival": ints[(4 + nd) * n :].reshape(n, nd), "rest": rest, "values": values, "terms": terms,
+            "power": power, "slots": slots,
+        }
+
+    def timed(self, points, repeats=3):
+        """ln L of the points (at most the rows of the workspace), the time of a pass on the device [ms] and why
+        each point was not binned (0: it was)."""
+        p = _points(points, np.float64)
+        ll, ms, failures = np.empty(len(p), np.float64), ct.c_double(), np.zeros(len(p), np.int32)
+        self._call("likelihood_timed", len(p), p, int(repeats), ll, ct.byref(ms), failures)
+        return ll, ms.value, failures
+
     def reference(self, points):
         """Return full likelihoods and the flattened spectra of the first point."""
         if self.relative.size:
             raise ValueError("reference capture requires the full SEOBNR model")
         p = _points(points, np.float64)
         ll = np.empty(len(p), np.float64)
-        raw = np.empty(2 * 5 * self.n_bins, np.complex64)
+        # The library writes all five spectra per detector. Check the size before it sees the output pointer.
+        from .seobnr_tables import header_size
+
+        nd = self.n_detectors
+        if self.doubles.size != header_size(nd) + 7 * nd * self.n_bins:
+            raise ValueError("SEOBNR reference and network sizes differ")
+        raw = np.empty(nd * 5 * self.n_bins, np.complex64)
         self._call("likelihood", len(p), p, ll, raw)
         return ll, raw
 
@@ -275,6 +382,17 @@ class EOB:
         end = len(u0) + it.value * int(n_delete)
         return u[:end].copy(), l[:end].copy(), it.value
 
+    def edge_gram(self, x, y):
+        """Compute X* [X,Y] for the complex envelope fit on the device."""
+        x = np.ascontiguousarray(x, dtype=np.complex64)
+        y = np.ascontiguousarray(y, dtype=np.complex64)
+        n, k = x.shape
+        if y.ndim != 2 or len(y) != n:
+            raise ValueError("inconsistent edge fit row counts")
+        gram = np.empty((k, k + y.shape[1]), np.complex64)
+        self._call("edge_gram", n, k, y.shape[1], x, y, gram)
+        return gram
+
     def spectral_edges(self, points, phases, stride=8, *, edges=None):
         """Conditioned source helicities at fixed phases, with attachment at time zero.
 
@@ -282,6 +400,7 @@ class EOB:
         multiply Fplus + i Fcross and Fplus - i Fcross, respectively. They
         retain the supplied distance, inclination and scaled strain units.
         The detector delay and geocentric arrival time have been removed.
+        For symmetric modes, phases=None sets the orbital origin at attachment.
         Invalid SEOBNR solutions produce rows of NaNs.
         """
         p = _points(points, np.float64)
@@ -294,8 +413,8 @@ class EOB:
             raise ValueError("stride must span the frequency band exactly")
         if self.relative.size:
             raise ValueError("spectral edge capture requires the full SEOBNR model")
-        base = np.ascontiguousarray(np.broadcast_to(phases, (len(p),)), dtype=np.float64)
-        if not np.isfinite(base).all():
+        base = None if phases is None else np.ascontiguousarray(np.broadcast_to(phases, (len(p),)), dtype=np.float64)
+        if base is not None and not np.isfinite(base).all():
             raise ValueError("expected finite base phases")
         idx = np.ascontiguousarray([] if edges is None else edges, dtype=np.int32)
         if edges is not None and (
@@ -313,15 +432,36 @@ class EOB:
         self._call("spectral_edges", len(p), p, base, int(stride), out, idx, len(idx))
         return out
 
-    def sample_posterior(self, seed=1, log=print, *, direct=False):
-        """Use the same full likelihood for each refit, the posterior correction and the direct control."""
+    def sample_posterior(self, seed=1, log=print, *, direct=False, time_bins=True, n_stages=N_STAGES, n_refit=N_REFIT):
+        """The posterior and the evidence of the event.
+
+        time_bins (the default): the scheme of the precessing rung (gwsl.rungs.precessing_rung2). The aligned-spin
+        analysis of IMRPhenomD runs first (run_aligned: the search and its stages), and the central point of its
+        posterior, with the spins along the orbital angular momentum, is the first fiducial (the rung takes the
+        best point; the bins in time are faster around a central one, see central_row). Then come n_stages stages
+        of nested sampling on the likelihood from bins in time around the fiducial (with_time_bins), which is
+        refitted after each stage but the last: the full likelihood is computed at the n_refit points of largest
+        binned likelihood, and the best becomes the next fiducial. The posterior and the evidence are those of the
+        last stage: no other point has its full likelihood (on eight events the full likelihood of every point
+        would have moved ln Z by 0.09 at most, under its error, and no posterior by more than 1.6 mbit). The
+        aligned-spin analysis, the fiducial of each stage and the stages are timed separately, and their sum is the
+        time of the analysis. The time of a sample (t_c) is that of the attachment, which a stage samples: the peak
+        of the waveform, the t_c of other codes, is 0.04 to 0.2 ms later (score_and_draw and posterior_at_phase
+        give it).
+
+        Without time_bins: two stages on refits of the edge model, then the full likelihood of every point
+        (reweight_rows) and the peak time and a phase of each. direct: one stage on the full likelihood itself, the
+        control."""
         from .cuda_aligned import run_aligned
         from .seobnr_edges import refit, reweight_rows, reweighting_ess
 
+        if time_bins and not direct:
+            return self._sample_time_bins(seed, log, n_stages, n_refit)
         start = time.perf_counter()
         tables = self.tables
         chart = tables["chart_eob"]
-        info = {"seed": seed, "direct": direct, "rows": self.rows, "adaptive": None if direct else 60, "stages": []}
+        info = {"seed": seed, "direct": direct, "rows": self.rows, "time_bins": False,
+                "adaptive": None if direct else 60, "stages": []}
         physical = None
         if not direct:
             t = time.perf_counter()
@@ -339,6 +479,7 @@ class EOB:
             result, physical, stats = cuda_stage(model, chart, tables["mirrors"], PRECESSING_PARAMETERS,
                                                  seed + offset, log=log)
             info["stages"].append({**stage, **stats})
+            del model
 
         if not direct:
             result.pre_correction = {"weights": result.weights, "log_weights": result.log_weights,
@@ -369,6 +510,68 @@ class EOB:
             pre = result.pre_correction
             info["reweighting"] = reweighting_ess(pre["weights"], pre["log_likelihood"], result.log_likelihood)
         info["time_total"] = time.perf_counter() - start
+        return result, info
+
+    def _sample_time_bins(self, seed, log, n_stages, n_refit):
+        """sample_posterior on the bins in time (the scheme is told there)."""
+        from .cuda_aligned import run_aligned
+        from .seobnr_edges import _align_time, _aligned_rows, central_row, tightest_mass_power
+
+        say = log or (lambda line: None)
+        tables = self.tables
+        t0 = time.perf_counter()
+        found, aligned = run_aligned(tables, seed)
+        time_aligned = time.perf_counter() - t0
+        say(f"IMRPhenomD search and three stages in {time_aligned:.2f} s")
+        # The first fiducial: the central point of the posterior of the aligned-spin analysis, at the time that the
+        # full likelihood has it (a stage's time is the attachment's, not IMRPhenomD's t_c: one translation, found
+        # for this point).
+        t0 = time.perf_counter()
+        rows = _aligned_rows(found.samples, slice(None))
+        point = rows[central_row(rows, found.log_weights)].copy()
+        registration = _align_time(self, point[None, :], np.ones(1), tables["bounds"].t_c)
+        point[-1] += registration["offset_seconds"]
+        # the carriers follow the mass that the posterior of the stage before holds tightest
+        power = tightest_mass_power(rows, found.log_weights)
+        stages, times_fiducial = [], []
+        for stage in range(n_stages):
+            model = self.with_time_bins(point, log=log, member_power=power)
+            at_fiducial = float(model.log_likelihood(point[None, :])[0])  # (the device makes the tables at this call)
+            times_fiducial.append(time.perf_counter() - t0)
+            result, physical, stats = cuda_stage(model, tables["chart_eob"], tables["mirrors"], PRECESSING_PARAMETERS,
+                                                 seed + 3000 + 1000 * stage, log=log)
+            h = model.bins
+            record = {**stats, "fiducial": point.tolist(), "fiducial_log_likelihood": at_fiducial,
+                      "member_power": power, "members": int(h[9]), "arrivals": int(h[13]), "radial_edges": int(h[0]),
+                      "edges": int(h[7])}
+            del model  # (the tables of the bins go with it; how many rows were binned is in the log)
+            if stage < n_stages - 1:
+                t0 = time.perf_counter()
+                top = np.argsort(result.log_likelihood)[-n_refit:]
+                values = np.asarray(self.log_likelihood(physical[top]), float)
+                values[~np.isfinite(values)] = -np.inf
+                if not np.isfinite(values).any():
+                    raise ValueError("no point of the refit has a full likelihood")
+                point = np.array(physical[top[values.argmax()]], float)
+                power = tightest_mass_power(physical, result.log_weights)
+                record["refit_log_likelihood"] = float(values.max())
+                times_fiducial[-1] += time.perf_counter() - t0
+                t0 = time.perf_counter()
+            stages.append(record)
+            say(f"stage {stage}: {result.n_iterations} iterations in {result.time_sampling:.1f} s, "
+                f"ln Z {result.log_evidence:.2f}")
+
+        settings = result.settings
+        counts = live_counts(settings["n_live"], settings["n_delete"], result.n_iterations)
+        result.log_evidence_error = volume_error(result.log_weights, counts, settings["seed"] + 1, stats["log_x0_error"])
+        result.settings = {**settings, "seed": seed, "waveform": "SEOBNRv5PHM", "n_stages": n_stages,
+                           "n_refit": n_refit, "dlogz": 0.1}
+        time_stages = sum(s["time_sampling"] for s in stages)
+        result.time_sampling = time_stages
+        info = {"seed": seed, "direct": False, "rows": self.rows, "time_bins": True, "stages": stages,
+                "aligned": {**aligned, "seconds": time_aligned}, "registration": registration,
+                "time_total": time_aligned + sum(times_fiducial) + time_stages, "time_aligned": time_aligned,
+                "time_fiducial": times_fiducial}
         return result, info
 
 

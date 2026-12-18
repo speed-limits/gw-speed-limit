@@ -1,4 +1,6 @@
-# SEOBNRv5PHM
+# SEOBNRv5PHM with frequency-edge fits
+
+This page documents the earlier `time_bins=False, direct=False` path. Its benchmarks refer to that implementation. The default is [time-domain relative binning](tb18.md). Use `direct=True` for a full-likelihood control.
 
 The CUDA implementation follows [pySEOBNR 0.3.5](https://pypi.org/project/pyseobnr/0.3.5/), `SEOBNRv5PHM_opt` in
 `models/SEOBNRv5HM.py`. For GW250114 [relative binning](relbin.md) needs the waveform at only 61 frequencies.
@@ -25,6 +27,8 @@ count the spacing that minimises $\int g w^4\,df$ is $w\propto g^{-1/5}$. For GW
 wide at 20 Hz and 12 Hz wide from 286 to 370 Hz (`gwsl.kernels.seobnr_moments`).
 
 ## Heterodyning at the bin edges
+
+### With antisymmetric modes
 
 Changing the chirp mass can shift the Fourier phase at an edge by several cycles. It also changes the
 orientation of the binary at merger. The antisymmetric parts of the $(2,2)$, $(3,3)$ and $(4,4)$ modes depend on
@@ -69,6 +73,33 @@ $$
 We project these four harmonics into each detector to get the ratios for the
 [bin sums](relbin.md#the-binned-likelihood). We hold the antisymmetric terms fixed at $b$ while
 [marginalising over phase](xphm_st.md#the-likelihood).
+
+### Without antisymmetric modes
+
+Set `antisymmetric` to `false` in the event settings for this model. The default is `true`. The same setting applies
+to the full likelihood and to both binned stages.
+
+A shift $b$ of the orbital phase multiplies the positive-frequency part of harmonic $m$ by $e^{imb}$.
+For the fit we set the orbital phase at attachment to zero. This removes the accumulated phase from all four
+harmonics before the Fourier transform. A common shift of the phase origin drops out of the phase integral.
+The fit neglects the change in leakage from the opposite frequency. The final full likelihood retains it.
+
+At each stage we use the 64 reference binaries to place 16,384 trial binaries across the mass and spin range
+of the signal (`gwsl.kernels.seobnr_fit`). We evaluate SEOBNRv5PHM at these points once. For each binary we
+combine the two circular polarisations of the second harmonic with weights $(1\pm\cos\iota)^2$. We unwrap
+the phase relative to the mean unit phasor at each frequency. We select the branch at the frequency where
+the magnitude of that mean is largest.
+
+We fit this phase in $\mathcal M^{-5/3}$, mass asymmetry, aligned spins and rotation invariants of the spins in the
+orbital plane. We interpolate the fit in $f^{-5/3}$ to get $P_m(f)$ at the orbital frequency of each harmonic.
+We hold the phase fixed above the last edge where the mean quadrupole amplitude exceeds 1.9% of its initial value.
+We retain the complex residual at every edge, including those above this limit.
+
+For the envelope we fit the two polarisations together. Each product of transverse spin components has an
+azimuthal order $k$. Its inclination factors are Wigner functions with indices $m+k$ and $\pm2$.
+This fixes the angular dependence of each term and allows a different inclination at each trial point.
+During sampling we evaluate $C_m e^{iP_m}$ at the bin edges, apply the detector response and time delay,
+then divide by the fiducial harmonic. The sampler uses the same bin sums as above.
 
 ## The check on GW250114
 

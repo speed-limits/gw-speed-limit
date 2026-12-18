@@ -13,19 +13,102 @@
 
 namespace gwsl::seobnr {
 
-constexpr int kOdeCap = 768;                    // knots of the orbital evolution (a row has at most some 300)
-constexpr int kSpinMomentStride = kOdeCap + 1;  // endpoint moments, then the initial spin
-// ODE node: t0, h, y0[4], dense[4][4], H, omega, omega_circ (at t0 + h),
-// chi1_LN, right-anchored omega[3], H[3], omega_circ[3], chi2_LN
-constexpr int kOdeNode = 2 + 4 + 16 + 3 + 11;
+constexpr int kOdeCap = 768;  // knots of the orbital evolution (a row has at most some 300)
+constexpr int kOrbitPoints = kOdeCap + 1;
+// A point of the orbit: its start, then the end of every knot. Between two points each value is the cubic of the
+// spline through the points of the row. The second derivatives (M) are single precision: they give the cubic part
+// of a knot, some 1e-2 of the change of the value over it at most, and a knot still ends exactly where the next one
+// starts. A point is 128 bytes, one line of the cache: a reader of a knot has two lines, and the fits of a row pass
+// its points twice and nothing else.
+constexpr int kOrbitValues = 9;
+enum OrbitValue { kAtR, kAtPhi, kAtPrst, kAtPphi, kAtOmega, kAtH, kAtCirc, kAtChi1, kAtChi2 };
+struct alignas(32) OrbitPoint {
+    double t;
+    double y[kOrbitValues];
+    float M[kOrbitValues];
+    float upper;  // of the sweep that makes M (knot_moments)
+    double spare;
+};
+static_assert(sizeof(OrbitPoint) == 128, "a point of the orbit is one line of the cache");
 
-// The quartic dense output of a step: its value at th in [0, 1] from the value at the start of the
-// step and the coefficients c, and its time derivative for a step of length h.
-SEOB_HD double dense_eval(double y0, const double* c, double th) {
-    return y0 + th * (c[0] + th * (c[1] + th * (c[2] + th * c[3])));
+// The spline between two points at the part th of the knot (0 at `from`, 1 at `to`): the weights of the two values
+// and of the two second derivatives.
+struct KnotWeights {
+    double left, right, bend_left, bend_right;
+};
+SEOB_HD KnotWeights knot_weights(double h, double th) {
+    const double a = 1.0 - th, sixth = h * h / 6.0;
+    return {a, th, (a * a * a - a) * sixth, (th * th * th - th) * sixth};
 }
-SEOB_HD double dense_deriv(const double* c, double th, double h) {
-    return (c[0] + th * (2.0 * c[1] + th * (3.0 * c[2] + th * 4.0 * c[3]))) / h;
+SEOB_HD KnotWeights knot_weights(const OrbitPoint& from, const OrbitPoint& to, double t) {
+    const double h = to.t - from.t;
+    return knot_weights(h, (t - from.t) / h);
+}
+SEOB_HD double knot_value(const OrbitPoint& from, const OrbitPoint& to, const KnotWeights& w, int value) {
+    return w.left * from.y[value] + w.right * to.y[value]
+           + (w.bend_left * (double)from.M[value] + w.bend_right * (double)to.M[value]);
+}
+// Its slope in th, and in time.
+SEOB_HD double knot_slope(const OrbitPoint& from, const OrbitPoint& to, double th, int value) {
+    const double h = to.t - from.t, a = 1.0 - th;
+    const double bends = (1.0 - 3.0 * a * a) * (double)from.M[value] + (3.0 * th * th - 1.0) * (double)to.M[value];
+    return to.y[value] - from.y[value] + bends * (h * h / 6.0);
+}
+SEOB_HD double knot_rate(const OrbitPoint& from, const OrbitPoint& to, double t, int value) {
+    const double h = to.t - from.t;
+    return knot_slope(from, to, (t - from.t) / h, value) / h;
+}
+// The knot of a time: the last one that starts at or before it (the first knot for a time before the orbit).
+// near: a knot close to it, from which the points are walked (a reader that knows about where its time is reads the
+// points around it and no others); negative: none is known, and the knot is found by halving.
+SEOB_HD int knot_of(const OrbitPoint* points, int count, double t, int near = -1) {
+    if (near < 0) {
+        int lo = 0, hi = count - 1;
+        while (lo < hi) {
+            const int mid = (lo + hi + 1) >> 1;
+            if (points[mid].t <= t) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
+    int knot = min(max(near, 0), count - 1);
+    while (knot > 0 && points[knot].t > t) --knot;
+    while (knot + 1 < count && points[knot + 1].t <= t) ++knot;
+    return knot;
+}
+
+// The time, the orbital phase and the second derivative of its spline at the points of the orbits of a chunk of
+// rows, side by side, each [rows][kOrbitPoints]: what a reader reads that walks an orbit or looks a time up in it.
+// A point of the orbit is two lines of the cache, and the points of the rows of a call are more than the cache
+// holds, so a walk of the points waits for the memory at every point; these are a line for eight points.
+// h, dphi: the length of the knot that starts at a point and the change of the phase over it, in single precision
+// (a reader of a knot then has no difference of doubles to make). (knot_fits_kernel makes them from the points.)
+struct KnotTrack {
+    double* t;
+    double* phi;
+    float* h;
+    float* dphi;
+    float* bend;
+};
+SEOB_HD KnotTrack row_track(const KnotTrack& track, int row) {
+    const size_t first = (size_t)row * kOrbitPoints;
+    return {track.t + first, track.phi + first, track.h + first, track.dphi + first, track.bend + first};
+}
+// (knot_of, from the times alone)
+SEOB_HD int knot_of(const double* times, int count, double t, int near = -1) {
+    if (near < 0) {
+        int lo = 0, hi = count - 1;
+        while (lo < hi) {
+            const int mid = (lo + hi + 1) >> 1;
+            if (times[mid] <= t) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    }
+    int knot = min(max(near, 0), count - 1);
+    while (knot > 0 && times[knot] > t) --knot;
+    while (knot + 1 < count && times[knot + 1] <= t) ++knot;
+    return knot;
 }
 
 // The amplitudes that the generated flux reads: the terms of the flux table of the row, in their fixed order.
@@ -37,6 +120,7 @@ struct PhysRow {
     double f_min, f_ref;
     double dt;
     int symmetric_only;  // the model without its antisymmetric modes (pySEOBNR's default)
+    int samples;         // of the segment of the event: a waveform with more has no place in it
 };
 struct CondRow {
     double fstart, f_min_eff, textra1, f_isco6;
@@ -65,11 +149,11 @@ struct DynBuffers {
     FluxEntry* scratch;
     double* amplitudes;         // [rows][kPaAmplitudes]: of the flux of a row with unequal masses
     FluxReal* amplitudes_flux;  // the same, in the real type of the flux
-    double* ode;                // [rows][kOdeCap][kOdeNode]
-    int* ode_count;
-    double* ode_info;      // [rows][8]
-    double* spin_moments;  // [rows][2][kSpinMomentStride]: the spline moments of the two spins at the knots
+    OrbitPoint* ode;            // [rows][kOrbitPoints]: the points of the orbit of a row
+    int* ode_count;             // [rows]: its knots (one less than its points)
+    double* ode_info;           // [rows][8]
 };
+SEOB_HD OrbitPoint* orbit_points(const DynBuffers& b, int row) { return b.ode + (size_t)row * kOrbitPoints; }
 
 // LAL: G_SI and C_SI. The five bounds below are LALSimulation's (LALSimInspiral.c).
 constexpr double kGSI = 6.67430e-11, kCSI = 299792458.0;
@@ -240,7 +324,27 @@ SEOB_HD double ic_pr2(double r, double L, const double* R, const StepSpins& sp, 
 // The constants of a row from its source: the masses in units of the total mass, the frequencies where the waveform
 // and the spins start, the constants of the Hamiltonian and the table of the flux. A row without a binary (a
 // padding row of the sampler's batch) gets status 1 and no work downstream.
-SEOB_HD void setup_row(PhysRow p, DynRow& d, CondRow& c, FluxTable& flux, FluxEntry* scratch) {
+// The amplitudes of a row as they come, in double precision and in the real type of the flux: a place for the
+// entries of flux_entries_unequal that keeps their values alone.
+struct AmplitudesOnly {
+    double* values;
+    FluxReal* flux_values;
+    struct Slot {
+        double* value;
+        FluxReal* flux_value;
+        SEOB_HD void operator=(const FluxEntry& e) const {
+            *value = e.val;
+            *flux_value = (FluxReal)e.val;
+        }
+    };
+    SEOB_HD Slot operator[](int i) const { return {values + i, flux_values + i}; }
+};
+// amplitudes, flux_amplitudes [kPaAmplitudes]: of the row. table: the table of the flux is made whatever the
+// masses. Without it a row with unequal masses has its amplitudes and the head of its table only, which is all that
+// its flux and its modes read (the sorted entries are for equal masses and for the start of a whole orbit, whose
+// rows get them from flux_table_kernel): a tenth of the memory that the row writes with the table.
+SEOB_HD void setup_row(PhysRow p, DynRow& d, CondRow& c, FluxTable& flux, FluxEntry* scratch, double* amplitudes,
+                       FluxReal* flux_amplitudes, bool table) {
     memset(&d, 0, sizeof(d));
     d.status = 1;
     if (!(p.m1 > 0.0 && p.m2 > 0.0)) return;
@@ -293,41 +397,35 @@ SEOB_HD void setup_row(PhysRow p, DynRow& d, CondRow& c, FluxTable& flux, FluxEn
     d.pn.omega_lo = 0.9 * om_start;
     ham_row(nu, a6_fit(nu), m1, m2, m1 - m2, 0.0, d.R);
     d.status = 0;
+    const double dm = (m1 - m2) / (m1 + m2);  // (as flux_table_build has it)
+    if (!table && dm * dm != 0.0) {
+        flux_entries_unequal(m1 * m2 / ((m1 + m2) * (m1 + m2)), dm, AmplitudesOnly{amplitudes, flux_amplitudes});
+        flux_table_head(m1, m2, flux);
+        return;
+    }
     flux_table_build(m1, m2, flux, scratch);
+    for (int j = 0; j < kPaAmplitudes; ++j) {
+        amplitudes[j] = scratch[j].val;
+        flux_amplitudes[j] = (FluxReal)scratch[j].val;
+    }
 }
-__global__ void setup_kernel(const PhysRow* in, int n, DynBuffers b) {
+// skip [n], or null: a row with a value other than zero there is left as it is. table: see setup_row.
+__global__ void setup_kernel(const PhysRow* in, int n, DynBuffers b, const int* skip = nullptr, bool table = true) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= n) return;
+    if (i >= n || (skip && skip[i])) return;
     DynRow d;
     CondRow c;
-    setup_row(in[i], d, c, b.flux[i], b.scratch + (size_t)i * kFluxCap);
-    if (!d.status) {
-        b.cond[i] = c;
-        for (int j = 0; j < kPaAmplitudes; ++j) {
-            const double amplitude = b.scratch[(size_t)i * kFluxCap + j].val;
-            b.amplitudes[(size_t)i * kPaAmplitudes + j] = amplitude;
-            b.amplitudes_flux[(size_t)i * kPaAmplitudes + j] = (FluxReal)amplitude;
-        }
-    }
+    setup_row(in[i], d, c, b.flux[i], b.scratch + (size_t)i * kFluxCap, b.amplitudes + (size_t)i * kPaAmplitudes,
+              b.amplitudes_flux + (size_t)i * kPaAmplitudes, table);
+    if (!d.status) b.cond[i] = c;
     b.rows[i] = d;
 }
-
-// The values of a knot of the orbital evolution (kOdeNode words) between its start and its end.
-SEOB_HD double saved_right_at(double end, const double* c, double th) {
-    const double q = th - 1.0;
-    return end + q * (c[0] + q * (c[1] + q * c[2]));
-}
-
-SEOB_HD double saved_omega_at(const double* nd, double th) { return saved_right_at(nd[23], nd + 26, th); }
-
-SEOB_HD double mode_spin_at(const double* nd, int i, int count, int component, const double* moments, double th) {
-    const int spin = component == 0 ? 25 : 35;
-    const double right = nd[spin], left = i == 0 ? moments[kOdeCap] : (nd - kOdeNode)[spin];
-    const double Mr = moments[i], Ml = i > 0       ? moments[i - 1]
-                                       : count > 1 ? Mr + nd[1] / nd[kOdeNode + 1] * (Mr - moments[1])
-                                                   : 0.0;
-    const double a = 1.0 - th;
-    return a * left + th * right + nd[1] * nd[1] / 6 * ((a * a * a - a) * Ml + (th * th * th - th) * Mr);
+// The table of the flux of the rows that setup_kernel left without one. skip [n]: a row with a value other than
+// zero there is left as it is.
+__global__ void flux_table_kernel(int n, DynBuffers b, const int* skip) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n || skip[i] || b.rows[i].status) return;
+    flux_table_build(b.rows[i].pn.m1, b.rows[i].pn.m2, b.flux[i], b.scratch + (size_t)i * kFluxCap);
 }
 
 // ---------------------------------------------------------------- the flux of a row with unequal masses
@@ -351,5 +449,6 @@ SEOB_DEV Real pa_mode_power(const Table& t, const FluxSharedOf<Real>& f, Real rh
     return (Real)(M * M) * tail * S * S * hN2 * rho2;
 }
 #include "waveforms/seobnr/gen/pa_flux_exact.inc"
+#include "waveforms/seobnr/gen/pa_flux_slots.inc"
 
 }  // namespace gwsl::seobnr

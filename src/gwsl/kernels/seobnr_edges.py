@@ -240,20 +240,25 @@ def edge_model(full, points, count=60):
     scores, raw = full.reference(points[:1])
     if not np.isfinite(scores[0]):
         raise ValueError("invalid SEOBNR fiducial")
-    fd = raw.reshape(2, 5, full.n_bins)
+    fd = raw.reshape(full.n_detectors, 5, full.n_bins)
     edges = adaptive_edges(full, points, count) if count else np.arange(0, full.n_bins, 32)
     summary = pack_relative(fd, full.floats, full.doubles, edges)
-    origin = points[0].copy()
-    # Average over the arbitrary in-plane azimuth for the differentiation
-    # point only. Every proposal retains both individual spin vectors.
-    origin[[2, 3, 5, 6]] = 0.0
-    origin[4] = origin[7] = np.median([coordinates(p)[2] for p in points])
-    origin[:2] = points[:, :2].mean(axis=0)
-    d = coordinates(origin)[1]
-    if d <= STEPS[1]:
-        total = origin[0] + origin[1]
-        origin[:2] = 0.5 * total * np.array([1.02, 0.98])
-    table = fit_rotated(full, origin, edges)
+    if full.doubles[7]:
+        from .seobnr_fit import fit_symmetric
+
+        table = fit_symmetric(full, points, edges)
+    else:
+        origin = points[0].copy()
+        # Average over the arbitrary in-plane azimuth for the differentiation
+        # point only. Every proposal retains both individual spin vectors.
+        origin[[2, 3, 5, 6]] = 0.0
+        origin[4] = origin[7] = np.median([coordinates(p)[2] for p in points])
+        origin[:2] = points[:, :2].mean(axis=0)
+        d = coordinates(origin)[1]
+        if d <= STEPS[1]:
+            total = origin[0] + origin[1]
+            origin[:2] = 0.5 * total * np.array([1.02, 0.98])
+        table = fit_rotated(full, origin, edges)
     model = EOB(
         full.lib,
         full.doubles,
@@ -264,6 +269,7 @@ def edge_model(full, points, count=60):
         summary,
         len(edges) - 1,
         edge_table=table,
+        n_detectors=full.n_detectors,
     )
     return model, edges, scores
 
@@ -365,6 +371,31 @@ def _align_time(full, rows, weights, bounds):
         "n_scored": int(evaluations),
         "seconds": time.perf_counter() - started,
     }
+
+
+def central_row(rows, log_weights):
+    """The index of the row nearest to the weighted mean of what an orbit depends on (the total mass, the mass ratio
+    and the spins), among the 4096 rows of most weight: where the bins in time are made. (Not the best row, which is
+    at an edge of the posterior: the orbits of more rows then do not settle from its edges and are made whole.)"""
+    w = np.exp(log_weights - logsumexp(log_weights))
+    keep = np.argsort(w)[-4096:]
+    rows, w = rows[keep], w[keep]
+    x = np.column_stack([rows[:, 0] + rows[:, 1], rows[:, 1] / rows[:, 0], rows[:, 2:8]])
+    mean = w @ x / w.sum()
+    spread = np.sqrt(w @ (x - mean) ** 2 / w.sum()) + 1e-12
+    return int(keep[np.argmin((((x - mean) / spread) ** 2).sum(axis=1))])
+
+
+def tightest_mass_power(rows, log_weights):
+    """The power p, from 0 to 0.6, for which the rows of a posterior agree best on (total mass) nu^p: the total
+    mass for a short heavy signal, the chirp mass (0.6) for a long one. The carriers of the bins in time are
+    stretched by this combination (seobnr_time_bins.member_stretch), so that rows of the posterior share a carrier."""
+    w = np.exp(log_weights - logsumexp(log_weights))
+    total = rows[:, 0] + rows[:, 1]
+    x, y = np.log(rows[:, 0] * rows[:, 1] / total**2), np.log(total)
+    x, y = x - w @ x, y - w @ y
+    spread = w @ x**2
+    return float(np.clip(-(w @ (x * y)) / spread, 0.0, 0.6)) if spread > 0.0 else 0.6
 
 
 def reweight_rows(full, result, project, *, final=False, align_bounds=None, draw_seed=None):

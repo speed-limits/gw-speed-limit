@@ -5,13 +5,15 @@
 // the same terms in the same order, read from the amplitudes of the row (coeff: the values of its flux table before
 // the table is packed) and not decoded from the packed table. pv, ph, ps, pa: the powers of v, of v_h, of chi_S and
 // of chi_A. rho starts at 1, the other sums at 0.
+// (By hand, 2026-12-15: a function for each mode, chosen by ModeIs, with the real type of its sums a parameter:
+// double, or Single with the amplitudes of the row in single precision. The terms are as they were generated.)
 template <int K>
-SEOB_DEV void mode_sums(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                        double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d);
+struct ModeIs {};
 
-template <>
-SEOB_DEV void mode_sums<0>(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                           double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d) {  // (2, 2)
+template <class Amp, class Real, class Cplx>
+SEOB_DEV void mode_sums(ModeIs<0>, const Amp* coeff, const RegPowOf<Real>& pv, const RegPowOf<Real>& ph,
+                        const RegPowOf<Real>& ps, const RegPowOf<Real>& pa, Real eulerlog, Real vh6, Real& rho, Real& fre,
+                        Real& fim, Cplx& d) {  // (2, 2)
   rho += coeff[9] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 2);
   rho += coeff[10] * reg_mono(ps, pa, 2) * reg_pow_at(pv, 3);
   rho += coeff[11] * reg_mono(ps, pa, 1) * reg_pow_at(pv, 3);
@@ -56,9 +58,10 @@ SEOB_DEV void mode_sums<0>(const double* coeff, const RegPow& pv, const RegPow& 
   rho += coeff[277] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 10);
 }
 
-template <>
-SEOB_DEV void mode_sums<1>(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                           double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d) {  // (2, 1)
+template <class Amp, class Real, class Cplx>
+SEOB_DEV void mode_sums(ModeIs<1>, const Amp* coeff, const RegPowOf<Real>& pv, const RegPowOf<Real>& ph,
+                        const RegPowOf<Real>& ps, const RegPowOf<Real>& pa, Real eulerlog, Real vh6, Real& rho, Real& fre,
+                        Real& fim, Cplx& d) {  // (2, 1)
   rho += coeff[0] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 1);
   rho += coeff[1] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 2);
   rho += coeff[2] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 3);
@@ -98,9 +101,10 @@ SEOB_DEV void mode_sums<1>(const double* coeff, const RegPow& pv, const RegPow& 
   rho += coeff[282] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 10);
 }
 
-template <>
-SEOB_DEV void mode_sums<2>(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                           double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d) {  // (3, 3)
+template <class Amp, class Real, class Cplx>
+SEOB_DEV void mode_sums(ModeIs<2>, const Amp* coeff, const RegPowOf<Real>& pv, const RegPowOf<Real>& ph,
+                        const RegPowOf<Real>& ps, const RegPowOf<Real>& pa, Real eulerlog, Real vh6, Real& rho, Real& fre,
+                        Real& fim, Cplx& d) {  // (3, 3)
   rho += coeff[62] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 2);
   rho += coeff[63] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 3);
   rho += coeff[64] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 4);
@@ -132,9 +136,10 @@ SEOB_DEV void mode_sums<2>(const double* coeff, const RegPow& pv, const RegPow& 
   rho += coeff[279] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 10);
 }
 
-template <>
-SEOB_DEV void mode_sums<3>(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                           double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d) {  // (3, 2)
+template <class Amp, class Real, class Cplx>
+SEOB_DEV void mode_sums(ModeIs<3>, const Amp* coeff, const RegPowOf<Real>& pv, const RegPowOf<Real>& ph,
+                        const RegPowOf<Real>& ps, const RegPowOf<Real>& pa, Real eulerlog, Real vh6, Real& rho, Real& fre,
+                        Real& fim, Cplx& d) {  // (3, 2)
   rho += coeff[45] * reg_mono(ps, pa, 2) * reg_pow_at(pv, 1);
   rho += coeff[46] * reg_mono(ps, pa, 5) * reg_pow_at(pv, 2);
   rho += coeff[47] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 2);
@@ -164,9 +169,10 @@ SEOB_DEV void mode_sums<3>(const double* coeff, const RegPow& pv, const RegPow& 
   rho += coeff[292] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 10) * eulerlog;
 }
 
-template <>
-SEOB_DEV void mode_sums<4>(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                           double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d) {  // (4, 4)
+template <class Amp, class Real, class Cplx>
+SEOB_DEV void mode_sums(ModeIs<4>, const Amp* coeff, const RegPowOf<Real>& pv, const RegPowOf<Real>& ph,
+                        const RegPowOf<Real>& ps, const RegPowOf<Real>& pa, Real eulerlog, Real vh6, Real& rho, Real& fre,
+                        Real& fim, Cplx& d) {  // (4, 4)
   rho += coeff[86] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 2);
   rho += coeff[87] * reg_mono(ps, pa, 2) * reg_pow_at(pv, 3);
   rho += coeff[88] * reg_mono(ps, pa, 1) * reg_pow_at(pv, 3);
@@ -190,9 +196,10 @@ SEOB_DEV void mode_sums<4>(const double* coeff, const RegPow& pv, const RegPow& 
   rho += coeff[285] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 10);
 }
 
-template <>
-SEOB_DEV void mode_sums<5>(const double* coeff, const RegPow& pv, const RegPow& ph, const RegPow& ps, const RegPow& pa,
-                           double eulerlog, double vh6, double& rho, double& fre, double& fim, cplx& d) {  // (4, 3)
+template <class Amp, class Real, class Cplx>
+SEOB_DEV void mode_sums(ModeIs<5>, const Amp* coeff, const RegPowOf<Real>& pv, const RegPowOf<Real>& ph,
+                        const RegPowOf<Real>& ps, const RegPowOf<Real>& pa, Real eulerlog, Real vh6, Real& rho, Real& fre,
+                        Real& fim, Cplx& d) {  // (4, 3)
   rho += coeff[81] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 1);
   rho += coeff[82] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 2);
   rho += coeff[83] * reg_mono(ps, pa, 0) * reg_pow_at(pv, 4);

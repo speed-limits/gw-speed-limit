@@ -19,6 +19,9 @@ struct EdgeRatios {
     const float* table;
     float *x, *coeff, *delta;
     int count, pitch;
+    int terms[5]{};
+    const float* codes[5]{};
+    float* input[5]{};
     const float2 *inverse, *summary;
 };
 
@@ -115,22 +118,22 @@ __device__ __forceinline__ float2 edge_strain(const float* p, const float* q, in
 
 template <bool Correct>
 __global__ void project_edge_ratios(const PhysRow* src, const ExtRow* ext, const LnlRow* sky, EventConst E,
-                                    const int* active, EdgeRatios edge, double* phase, float2* ratios) {
+                                    const int* active, EdgeRatios edge, double* phase, float2* ratios, int batch = 0) {
     const int row = blockIdx.x, tid = threadIdx.x, lane = tid & 31;
     if (row >= *active) return;
     const int n = edge.count, pitch = edge.pitch;
-    if constexpr (Correct) ratios += (size_t)row * 10 * n;
+    if constexpr (Correct) ratios += (size_t)row * 5 * kDetN * n;
     if (!(src[row].m1 > 0.)) {
         if constexpr (Correct) {
-            for (int i = tid; i < 10 * n; i += blockDim.x) ratios[i] = make_float2(0, 0);
+            for (int i = tid; i < 5 * kDetN * n; i += blockDim.x) ratios[i] = make_float2(0, 0);
         } else if (!tid) phase[row] = 0.;
         return;
     }
     const float* p = edge.coeff + (size_t)row * 20 * pitch;
-    const float* q = edge.delta + (size_t)row * 16 * pitch;
+    const float* q = batch ? nullptr : edge.delta + (size_t)row * 16 * pitch;
     const LnlRow x = sky[row];
-    __shared__ double geom[2][3], part[8][2];
-    if (tid < 2) {
+    __shared__ double geom[kDetN][3], part[8][2];
+    if (tid < kDetN) {
         double fp, fx, delay;
         response(E, tid, x.ra, x.dec, x.psi, E.gmst0 + E.gmst_rate * (x.t_geo - E.t_gmst), &fp, &fx, &delay);
         const double scale = edge.table[16] / ext[row].distance;
@@ -140,8 +143,8 @@ __global__ void project_edge_ratios(const PhysRow* src, const ExtRow* ext, const
     }
     __syncthreads();
     float zr = 0.f, zi = 0.f;
-    for (int i = tid; i < 2 * n; i += blockDim.x) {
-        int d = i >= n, k = i - d * n;
+    for (int i = tid; i < kDetN * n; i += blockDim.x) {
+        int d = i / n, k = i - d * n;
         double sn, cs;
         // The unused second m=2 slot holds the frequency offsets.
         const int offset = (int)edge.inverse[2 * n + k].x;
@@ -158,7 +161,16 @@ __global__ void project_edge_ratios(const PhysRow* src, const ExtRow* ext, const
 #pragma unroll
             for (int j = 0; j < 4; j++) {
                 const int idx = (5 * d + j + (j >= 2)) * n + k;
-                float2 h = edge_strain<true>(p, q, pitch, k, j, fp, fx, delay, (float)phase[row]);
+                float2 h;
+                if (batch) {
+                    const float* pair = edge.coeff + ((size_t)batch * j + row) * 4 * pitch + k;
+                    float a = pair[0], b = pair[pitch], c = pair[2 * pitch], v = pair[3 * pitch];
+                    float arg = edge.coeff[((size_t)batch * 16 + row * 4 + j) * pitch + k];
+                    float2 amp = make_float2(fp * (a + c) - fx * (b - v), fp * (b + v) + fx * (a - c));
+                    h = er_mul(er_mul(amp, er_exp(arg)), delay);
+                } else {
+                    h = edge_strain<true>(p, q, pitch, k, j, fp, fx, delay, (float)phase[row]);
+                }
                 ratios[idx] = er_mul(h, edge.inverse[idx]);
             }
         }

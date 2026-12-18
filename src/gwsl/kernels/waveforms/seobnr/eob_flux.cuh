@@ -85,7 +85,13 @@ SEOB_HD cplx multipole_prefix(double m1, double m2, int l, int m) {
     const int sign = (m % 2 == 0) ? 1 : -1;
     double c;
     if (m1 != m2 || sign == 1) {
-        c = pow(x2, l + eps - 1) + sign * pow(x1, l + eps - 1);
+        // (whole powers by products: the library's pow was 80 calls a row of the set-up, half its double precision)
+        double p1 = 1.0, p2 = 1.0;
+        for (int i = 0; i < l + eps - 1; ++i) {
+            p1 *= x1;
+            p2 *= x2;
+        }
+        c = p2 + sign * p1;
     } else {
         c = (l == 2 || l == 3) ? -1.0 : ((l == 4 || l == 5) ? -0.5 : 0.0);
     }
@@ -141,14 +147,46 @@ SEOB_HD void gsf_terms(double nu, int* l, int* m, int* j, int* lg, double* val) 
     }
 }
 
-// Build the table of one row (one thread). scratch holds kFluxCap entries.
-SEOB_HD SEOB_BIG void flux_table_build(double m1, double m2, FluxTable& t, FluxEntry* scratch) {
-    const double M = m1 + m2, nu = m1 * m2 / (M * M), dm = (m1 - m2) / M;
-    int n = (dm * dm != 0.0) ? flux_entries_dm(nu, dm, scratch) : flux_entries_equal(nu, dm, scratch);
+// What a table has besides its entries: the prefixes of the modes, no special coefficients yet, and the mass ratio.
+SEOB_HD void flux_table_head(double m1, double m2, FluxTable& t) {
+    const double M = m1 + m2, nu = m1 * m2 / (M * M);
+    for (int l = 2; l <= 8; ++l)
+        for (int m = 1; m <= l; ++m) {
+            const cplx p = multipole_prefix(m1 / M, m2 / M, l, m);
+            const int i = mode_index(l, m);
+            t.prefix_re[i] = p.re;
+            t.prefix_im[i] = p.im;
+            t.prefix_abs[i] = cabs_(p);
+            t.f_special[i] = 0.0;
+            t.special_power[i] = 0;
+        }
+    t.nu = nu;
+    t.equal_mass = fabs(nu - 0.25) < 1e-14;
+}
+// The entries of a row with unequal masses and the 21 terms after them, in their order, to a place for entries
+// (flux_entries_dm). Returns their count.
+template <class Entries>
+SEOB_HD int flux_entries_unequal(double nu, double dm, Entries entries) {
+    int n = flux_entries_dm(nu, dm, entries);
     int gl[21], gm[21], gj[21], glg[21];
     double gv[21];
     gsf_terms(nu, gl, gm, gj, glg, gv);
-    for (int i = 0; i < 21; ++i) scratch[n++] = FluxEntry{glg[i] ? 1 : 0, gl[i], gm[i], gj[i], 0, 0, gv[i]};
+    for (int i = 0; i < 21; ++i) entries[n++] = FluxEntry{glg[i] ? 1 : 0, gl[i], gm[i], gj[i], 0, 0, gv[i]};
+    return n;
+}
+// Build the table of one row (one thread). scratch holds kFluxCap entries.
+SEOB_HD SEOB_BIG void flux_table_build(double m1, double m2, FluxTable& t, FluxEntry* scratch) {
+    const double M = m1 + m2, nu = m1 * m2 / (M * M), dm = (m1 - m2) / M;
+    int n;
+    if (dm * dm != 0.0) {
+        n = flux_entries_unequal(nu, dm, scratch);
+    } else {
+        n = flux_entries_equal(nu, dm, scratch);
+        int gl[21], gm[21], gj[21], glg[21];
+        double gv[21];
+        gsf_terms(nu, gl, gm, gj, glg, gv);
+        for (int i = 0; i < 21; ++i) scratch[n++] = FluxEntry{glg[i] ? 1 : 0, gl[i], gm[i], gj[i], 0, 0, gv[i]};
+    }
     int count[kFluxModes] = {0};
     for (int i = 0; i < n; ++i)
         if (scratch[i].l <= 8 && scratch[i].val != 0.0) count[mode_index(scratch[i].l, scratch[i].m)]++;
@@ -163,18 +201,7 @@ SEOB_HD SEOB_BIG void flux_table_build(double m1, double m2, FluxTable& t, FluxE
         t.code[at] = (uint16_t)(e.aid | (e.j << 4) | (e.k << 8) | (e.part << 13));
         t.val[at] = e.val;
     }
-    for (int l = 2; l <= 8; ++l)
-        for (int m = 1; m <= l; ++m) {
-            const cplx p = multipole_prefix(m1 / M, m2 / M, l, m);
-            const int i = mode_index(l, m);
-            t.prefix_re[i] = p.re;
-            t.prefix_im[i] = p.im;
-            t.prefix_abs[i] = cabs_(p);
-            t.f_special[i] = 0.0;
-            t.special_power[i] = 0;
-        }
-    t.nu = nu;
-    t.equal_mass = fabs(nu - 0.25) < 1e-14;
+    flux_table_head(m1, m2, t);
 }
 
 template <class Real>
@@ -191,28 +218,35 @@ SEOB_HD void spin_monomials(Real chiS, Real chiA, Real* mono) {
 // a monomial come from two constants (4 bits a monomial, as kMonoS and kMonoA). A power is chosen among them, with
 // one product at most: a term of a table had twelve float64 products for its powers, the slow pipe of a consumer
 // GPU (a fifth of the float64 work of the nodes), and has four now. The values are the same to the last bit.
-struct RegPow {
-    double z, z2, z3, z4, z8, z12;
+// Real: double, or Single for the modes of a result that is single precision (the envelopes of the bins in time).
+template <class Real>
+struct RegPowOf {
+    Real z, z2, z3, z4, z8, z12;
 };
-SEOB_HD RegPow reg_pow(double z) {
-    const double z2 = z * z, z4 = z2 * z2, z8 = z4 * z4;
+using RegPow = RegPowOf<double>;
+template <class Real>
+SEOB_HD RegPowOf<Real> reg_pow(Real z) {
+    const Real z2 = z * z, z4 = z2 * z2, z8 = z4 * z4;
     return {z, z2, z * z2, z4, z8, z4 * z8};
 }
-SEOB_HD double reg_pow_at(const RegPow& p, int n) {  // z^n, 0 <= n < 16
+template <class Real>
+SEOB_HD Real reg_pow_at(const RegPowOf<Real>& p, int n) {  // z^n, 0 <= n < 16
     const int low = n & 3, high = n >> 2;
-    return (low == 0   ? 1.0
+    return (low == 0   ? Real(1.0)
             : low == 1 ? p.z
             : low == 2 ? p.z2
                        : p.z3)
-           * (high == 0   ? 1.0
+           * (high == 0   ? Real(1.0)
               : high == 1 ? p.z4
               : high == 2 ? p.z8
                           : p.z12);
 }
-SEOB_HD double reg_small_at(const RegPow& p, int n) {  // z^n, 0 <= n <= 4: no product
-    return n == 0 ? 1.0 : n == 1 ? p.z : n == 2 ? p.z2 : n == 3 ? p.z3 : p.z4;
+template <class Real>
+SEOB_HD Real reg_small_at(const RegPowOf<Real>& p, int n) {  // z^n, 0 <= n <= 4: no product
+    return n == 0 ? Real(1.0) : n == 1 ? p.z : n == 2 ? p.z2 : n == 3 ? p.z3 : p.z4;
 }
-SEOB_HD double reg_mono(const RegPow& s, const RegPow& a, int k) {  // chiS^kMonoS[k] chiA^kMonoA[k]
+template <class Real>
+SEOB_HD Real reg_mono(const RegPowOf<Real>& s, const RegPowOf<Real>& a, int k) {  // chiS^kMonoS[k] chiA^kMonoA[k]
     constexpr unsigned long long kS = 0x432103210210100ULL, kA = 0x012340123012010ULL;
     return reg_small_at(s, (int)((kS >> (4 * k)) & 15)) * reg_small_at(a, (int)((kA >> (4 * k)) & 15));
 }

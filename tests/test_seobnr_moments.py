@@ -6,42 +6,45 @@ import pytest
 from gwsl.kernels.seobnr_moments import _curvature_edges, adaptive_edges, pack_relative
 
 
-def event():
+def event(nd=2):
     rng = np.random.default_rng(31)
     nf = 129
-    h = rng.uniform(0.2, 1.5, (2, 5, nf)) * np.exp(1j * rng.uniform(-np.pi, np.pi, (2, 5, nf)))
-    dw = (rng.normal(size=(2, nf)) + 1j * rng.normal(size=(2, nf))).astype(np.complex64)
-    w = rng.uniform(0.1, 1, (2, nf)).astype(np.float32)
-    header = np.zeros(184)
+    h = rng.uniform(0.2, 1.5, (nd, 5, nf)) * np.exp(1j * rng.uniform(-np.pi, np.pi, (nd, 5, nf)))
+    dw = (rng.normal(size=(nd, nf)) + 1j * rng.normal(size=(nd, nf))).astype(np.complex64)
+    w = rng.uniform(0.1, 1, (nd, nf)).astype(np.float32)
+    header = np.zeros(108 + 43 * nd)
     header[6] = 0.125
-    header[34:134] = rng.normal(size=100)
+    offset = 8 + 13 * nd
+    header[offset : offset + 100] = rng.normal(size=100)
     bounds = np.array([0, 1, 4, 5, 12, 21, 43, 48, 90, nf])
-    header[174:184] = bounds
+    header[-10 * nd:] = np.tile(bounds, nd)      # (the same nodes in every detector)
     b = np.concatenate([np.arange(n) / n for n in np.diff(bounds)])
     a = 1 - b
     phi = np.column_stack((a, b, (a**3 - a) / 6, (b**3 - b) / 6))
-    floats = np.r_[dw.ravel().view(np.float32), w.ravel(), phi.ravel()].astype(np.float32)
+    floats = np.r_[dw.ravel().view(np.float32), w.ravel(), np.tile(phi.ravel(), nd)].astype(np.float32)
     return h, floats, header, dw, w
 
 
 @pytest.mark.parametrize("stride", [8, 16, None])
-def test_piecewise_affine_ratios(stride):
-    h, floats, header, dw, w = event()
+@pytest.mark.parametrize("nd", [1, 2, 3])
+def test_piecewise_affine_ratios(stride, nd):
+    h, floats, header, dw, w = event(nd)
     nf = h.shape[-1]
     edges = np.array([0, 8, 24, 32, 56, 64, 88, 120, 128]) if stride is None else np.arange(0, nf, stride)
     n, e = len(edges) - 1, len(edges)
     packed = pack_relative(h, floats, header, edges)
     assert packed.dtype == np.float32 and packed.flags.c_contiguous
-    assert packed.shape == (349 * n + 5330 + 24 * e,)
+    assert packed.shape == (n + 5310 + nd * (174 * n + 10 + 12 * e),)
     with pytest.raises(ValueError, match="double-precision"):
         pack_relative(h, floats, header.astype(np.float32), edges)
-    lengths = [n, 20 * n, 20 * n, 100 * n, 100 * n, 100 * n, 8 * n, 20, 360, 4950, 20 * e]
+    dn = nd * n
+    lengths = [n, 10 * dn, 10 * dn, 50 * dn, 50 * dn, 50 * dn, 4 * dn, 10 * nd, 360, 4950, 10 * nd * e]
     widths, a0, a1, b0, b1, b2, phi, ranges, k1, kk, inv, seed = np.split(packed, np.cumsum(lengths))
     np.testing.assert_array_equal(widths, np.diff(edges) * header[6])
-    a0, a1 = [v.view(np.complex64).reshape(2, 5, n) for v in (a0, a1)]
-    b0, b1, b2 = [v.view(np.complex64).reshape(2, 5, 5, n) for v in (b0, b1, b2)]
-    inv = inv.view(np.complex64).reshape(2, 5, e)
-    seed = seed.view(np.complex64).reshape(2, e)
+    a0, a1 = [v.view(np.complex64).reshape(nd, 5, n) for v in (a0, a1)]
+    b0, b1, b2 = [v.view(np.complex64).reshape(nd, 5, 5, n) for v in (b0, b1, b2)]
+    inv = inv.view(np.complex64).reshape(nd, 5, e)
+    seed = seed.view(np.complex64).reshape(nd, e)
     np.testing.assert_array_equal(inv[0, 2], edges)
     inv[0, 2] = 0
     for v in (a0, a1, b0, b1, b2, inv):
@@ -52,7 +55,7 @@ def test_piecewise_affine_ratios(stride):
     # Distinct complex slopes in every bin and channel exercise both the phase
     # convention and the quadratic term in the products of two linear ratios.
     rng = np.random.default_rng(51)
-    values = rng.normal(size=(10, e)) + 1j * rng.normal(size=(10, e))
+    values = rng.normal(size=(nd * 5, e)) + 1j * rng.normal(size=(nd * 5, e))
     dense = h * np.array([np.interp(np.arange(nf), edges, y) for y in values]).reshape(h.shape)
     phase_sum = (dense[:, 0, edges].conj() * seed).sum(-1)
     np.testing.assert_allclose(phase_sum, (dense[:, 0].conj() * dw).sum(-1), atol=3e-6, rtol=1e-6)
@@ -78,10 +81,10 @@ def test_piecewise_affine_ratios(stride):
 
     # Calibration intervals may be empty or start precisely at a bin centre.
     centers = (edges[:-1] + edges[1:]) // 2
-    expected = floats[6 * nf :].reshape(nf, 4)[centers]
-    np.testing.assert_array_equal(phi.reshape(2, n, 4), np.stack([expected, expected]))
-    start = np.searchsorted(centers, header[174:184])
-    np.testing.assert_array_equal(ranges, np.tile(start, 2))
+    expected = floats[3 * nd * nf : (3 * nd + 4) * nf].reshape(nf, 4)[centers]
+    np.testing.assert_array_equal(phi.reshape(nd, n, 4), np.stack([expected] * nd))
+    start = np.searchsorted(centers, header[-10:])
+    np.testing.assert_array_equal(ranges, np.tile(start, nd))
     iv = np.repeat(np.arange(9), np.diff(start))
     basis = np.einsum("bm,bmj->bj", expected, k1.reshape(9, 4, 10)[iv])
     p, q = np.triu_indices(4)
@@ -133,6 +136,7 @@ def test_curvature_density():
 
 def test_adaptive_projection():
     class Mock:
+        n_detectors = 2
         first_bin = 160
         n_bins = 3425
         doubles = np.zeros(184)

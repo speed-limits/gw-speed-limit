@@ -30,8 +30,12 @@ if command -v "$nvcc" > /dev/null; then
         "$nvcc" "${flags[@]}" -use_fast_math -Xcompiler=-fopenmp -shared "$kernels/gpu/cuda_aligned.cu" \
             "$out/aligned_host.o" -lgomp -o "$out/libgwsl_cuda_aligned.so"
         "$nvcc" "${flags[@]}" -use_fast_math -c "$kernels/gpu/cuda_stage.cu" -o "$out/cuda_stage.o"
-        "$nvcc" "${flags[@]}" --expt-relaxed-constexpr -shared "$kernels/gpu/seobnr.cu" "$out/cuda_stage.o" \
-            -o "$out/libgwsl_cuda_eob.so"
+        for detectors in 1 2 3; do
+            suffix="_$detectors"
+            if [[ $detectors == 2 ]]; then suffix=""; fi
+            "$nvcc" "${flags[@]}" --expt-relaxed-constexpr -DGWSL_EOB_DETECTORS="$detectors" -shared \
+                "$kernels/gpu/seobnr.cu" "$out/cuda_stage.o" -o "$out/libgwsl_cuda_eob$suffix.so"
+        done
     ) &
 else
     echo "nvcc not found: the GPU library is not built" >&2

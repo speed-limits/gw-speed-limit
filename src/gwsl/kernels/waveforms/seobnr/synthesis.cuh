@@ -22,7 +22,9 @@
 
 namespace gwsl::seobnr {
 
-constexpr int kNodeCap = 1024;
+// The nodes that a row has at least room for (NodeBuffers::cap): a waveform of 8 s from 13 Hz has some 85 orbits, at
+// eight nodes an orbit. An event with a longer segment has more room (seobnr_rows).
+constexpr int kNodeCapLeast = 1024;
 constexpr int kNodeFun = 19;              // D_{+1..+4}, D_{-1..-4} as (re, im), S, C (re, im)
 constexpr int kNodeSym = 16;              // D_{+1..+4}, D_{-1..-4} as (re, im)
 constexpr int kNodeAsym = 18;             // 8 complex terms (see node_eval), v^6, p1
@@ -32,26 +34,26 @@ constexpr double kNodeDtMin = 0.25;       // ... but not below this (M)
 constexpr int kNodeSplitMax = 64;         // parts of one knot interval
 
 struct NodeBuffers {
-    double* t;   // [n][kNodeCap]
+    int cap;     // the nodes that a row has room for
+    double* t;   // [n][cap]
     int* count;  // [n]
     // For the waveform of a posterior point (null in the workspace of a density):
-    double* y;  // [n][kNodeCap][kNodeFun] (node-major: a sample reads its two nodes' 19 values together)
-    double* M;  // [n][kNodeCap][kNodeFun]: second derivatives
-    double* c;  // [n][kNodeCap]: Thomas scratch
+    double* y;  // [n][cap][kNodeFun] (node-major: a sample reads its two nodes' 19 values together)
+    double* M;  // [n][cap][kNodeFun]: second derivatives
+    double* c;  // [n][cap]: Thomas scratch
     // For the likelihood, which makes the fits of the antisymmetric modes two times: the parts of a node that do
     // not change with those fits (node_eval), which the series of a row are made from (seobnr_series_gpu.cuh).
-    double* ys;  // [n][kNodeCap][kNodeSym]: D_m' without the antisymmetric modes
-    double* ya;  // [n][kNodeCap][kNodeAsym]: the antisymmetric terms of D_m' without their fit factors, v^6, p1
-    double* p;   // [n][kNodeCap][2]: the orbital phase (less the shift of the reference) and frequency at the node
+    double* ys;  // [n][cap][kNodeSym]: D_m' without the antisymmetric modes
+    double* ya;  // [n][cap][kNodeAsym]: the antisymmetric terms of D_m' without their fit factors, v^6, p1
+    double* p;   // [n][cap][2]: the orbital phase (less the shift of the reference) and frequency at the node
 };
 
-// The knots of a row: knot 0 is the start of the orbit, then the end of every stretch of it. Knot j: its time and
-// the orbital frequency there (om is not needed at the start).
+// Point j of the orbit of a row: its time and the orbital frequency there (at the start: that of the next point,
+// which no caller reads).
 SEOB_DEV void knot_at(const DynBuffers& b, int row, int j, double* t, double* om) {
-    const int s = j - 1;  // the stretch that ends at knot j
-    const double* nd = b.ode + ((size_t)row * kOdeCap + max(s, 0)) * kOdeNode;
-    *t = s < 0 ? nd[0] : nd[0] + nd[1];
-    *om = nd[23];
+    const OrbitPoint* points = orbit_points(b, row);
+    *t = points[j].t;
+    *om = points[max(j, 1)].y[kAtOmega];
 }
 
 __global__ void __launch_bounds__(128) node_plan_kernel(int n, DynBuffers b, MergerBuffers mb, NodeBuffers nb) {
@@ -64,7 +66,7 @@ __global__ void __launch_bounds__(128) node_plan_kernel(int n, DynBuffers b, Mer
     }
     const int nk = 1 + b.ode_count[row];
     const double ta = g.t_attach;
-    double* T = nb.t + (size_t)row * kNodeCap;
+    double* T = nb.t + (size_t)row * nb.cap;
     int carry = 0;
     bool over = false;
     // interval j joins knots j - 1 and j; the part after t_attach is dropped
@@ -90,12 +92,12 @@ __global__ void __launch_bounds__(128) node_plan_kernel(int n, DynBuffers b, Mer
             if (lane >= o) inc += v;
         }
         const int off = carry + inc - nj;
-        if (off + nj >= kNodeCap) over = true;
+        if (off + nj >= nb.cap) over = true;
         else
             for (int q = 0; q < nj; ++q) T[off + q] = t0 + (t1 - t0) * q / nj;
         carry += __shfl_sync(0xffffffffu, inc, 31);
     }
-    over = __any_sync(0xffffffffu, over) || carry + 1 > kNodeCap || carry < 3;
+    over = __any_sync(0xffffffffu, over) || carry + 1 > nb.cap || carry < 3;
     __syncwarp();
     if (lane == 0) {
         if (over) {
@@ -118,11 +120,14 @@ SEOB_CONST double kQuarterTurns[3][2] = {
 // out [kNodeFun] (the waveform of a posterior point; split is null): D_m' (m' = 1..4, -1..-4), S and C.
 // phase: the orbital phase and frequency at t. ft: a copy of b.flux [row] in shared memory. coeff: a copy of the
 // amplitudes of the row there, or null for a row with equal masses (whose modes come from the table).
+// state: the nine values of the orbit at t (OrbitValue), or null: they are read from the points of the orbit.
 SEOB_DEV SEOB_BIG void node_eval(const DynBuffers& b, const MergerBuffers& mb, int row, const MergerRow& g, double t,
-                                 double* out, double* split, const FluxTable& ft, const double* coeff, double* phase) {
+                                 double* out, double* split, const FluxTable& ft, const double* coeff, double* phase,
+                                 const double* state = nullptr) {
     const DynRow& d = b.rows[row];
     const double nu = d.pn.nu, m1 = d.pn.m1, m2 = d.pn.m2;
-    const Sample s = sample_at(b, mb, row, g, t);
+    // (without the antisymmetric modes a node reads of the spins only the axis of the orbit, for its frame)
+    const Sample s = sample_at(b, mb, row, g, t, d.symmetric_only ? kSpinsAxis : kSpinsAll, -1, nullptr, state);
     phase[0] = s.phi;
     phase[1] = s.omega;
     ModeState ms;
@@ -144,9 +149,10 @@ SEOB_DEV SEOB_BIG void node_eval(const DynBuffers& b, const MergerBuffers& mb, i
     // pySEOBNR eob/waveform/compute_antisymmetric.py: compute_asymmetric_PN, at two phases
     // antisymmetric modes at phi = 0 and phi = pi/2: a(phi) = A e^{-i (l-1) phi} + B e^{-i (l+1) phi}
     cplx a0[3], a1[3];
-    {
-        const AsymProj pr0 = asym_proj(g, s.pn, 0.0, m1, m2, qj, nullptr, nullptr, d.symmetric_only);
-        const AsymProj pr1 = asym_proj(g, s.pn, 0.5 * kPi, m1, m2, qj, nullptr, nullptr, d.symmetric_only);
+    for (int k = 0; k < 3; ++k) a0[k] = a1[k] = cplx(0.0, 0.0);
+    if (!d.symmetric_only) {
+        const AsymProj pr0 = asym_proj(g, s.pn, 0.0, m1, m2, qj, nullptr, nullptr, false);
+        const AsymProj pr1 = asym_proj(g, s.pn, 0.5 * kPi, m1, m2, qj, nullptr, nullptr, false);
         asym_pn(v, 0.0, nu, m1 - m2, pr0, a0);
         asym_pn(v, 0.5 * kPi, nu, m1 - m2, pr1, a1);
     }
@@ -227,7 +233,7 @@ SEOB_DEV SEOB_BIG void node_eval(const DynBuffers& b, const MergerBuffers& mb, i
     out[18] = C.im;
 }
 
-// grid (ceil(kNodeCap / 128), rows), 128 threads: thread = node.
+// grid (1, rows), 128 threads: thread = node.
 // 8: at most 64 registers a thread (188 without a limit), so an SM of an A100 holds 8 blocks and
 // not 2. The kernel waits for memory, and is 26% shorter; 32 registers make it longer.
 constexpr int kNodeMinBlocks = 8;
@@ -267,17 +273,17 @@ __global__ void __launch_bounds__(128, kNodeMinBlocks)
     if (g.status) return;
     for (int q = blockIdx.x * blockDim.x + threadIdx.x; q < N; q += gridDim.x * blockDim.x) {
         double out[kNodeFun], parts[kNodeSym + kNodeAsym], phase[2];
-        node_eval(b, mb, row, g, nb.t[(size_t)row * kNodeCap + q], out, split ? parts : nullptr,
+        node_eval(b, mb, row, g, nb.t[(size_t)row * nb.cap + q], out, split ? parts : nullptr,
                   *reinterpret_cast<const FluxTable*>(fbuf), coeff, phase);
         if (split) {
-            double* Ys = nb.ys + ((size_t)row * kNodeCap + q) * kNodeSym;
-            double* Ya = nb.ya + ((size_t)row * kNodeCap + q) * kNodeAsym;
+            double* Ys = nb.ys + ((size_t)row * nb.cap + q) * kNodeSym;
+            double* Ya = nb.ya + ((size_t)row * nb.cap + q) * kNodeAsym;
             for (int f = 0; f < kNodeSym; ++f) Ys[f] = parts[f];
             for (int f = 0; f < kNodeAsym; ++f) Ya[f] = parts[kNodeSym + f];
-            nb.p[2 * ((size_t)row * kNodeCap + q)] = phase[0];
-            nb.p[2 * ((size_t)row * kNodeCap + q) + 1] = phase[1];
+            nb.p[2 * ((size_t)row * nb.cap + q)] = phase[0];
+            nb.p[2 * ((size_t)row * nb.cap + q) + 1] = phase[1];
         } else {
-            double* Y = nb.y + ((size_t)row * kNodeCap + q) * kNodeFun;
+            double* Y = nb.y + ((size_t)row * nb.cap + q) * kNodeFun;
             for (int f = 0; f < kNodeFun; ++f) Y[f] = out[f];
         }
     }
@@ -290,12 +296,12 @@ __global__ void __launch_bounds__(128) node_spline_kernel(int n, MergerBuffers m
     if (row >= n || mb.rows[row].status) return;
     const int N = nb.count[row];
     if (N < 4) return;
-    const double* T = nb.t + (size_t)row * kNodeCap;
-    double* Cs = nb.c + (size_t)row * kNodeCap;
+    const double* T = nb.t + (size_t)row * nb.cap;
+    double* Cs = nb.c + (size_t)row * nb.cap;
     const int f = min(lane, kNodeFun - 1);
     // node r of function f at [r kNodeFun + f]
-    const double* Y0 = nb.y + (size_t)row * kNodeFun * kNodeCap + f;
-    double* M0 = nb.M + (size_t)row * kNodeFun * kNodeCap + f;
+    const double* Y0 = nb.y + (size_t)row * kNodeFun * nb.cap + f;
+    double* M0 = nb.M + (size_t)row * kNodeFun * nb.cap + f;
     auto Y = [&](int r) { return Y0[(size_t)r * kNodeFun]; };
     auto M = [&](int r) -> double& { return M0[(size_t)r * kNodeFun]; };
     const bool act = lane < kNodeFun;
@@ -370,13 +376,13 @@ SEOB_DEV void wave_samples(int row, DynBuffers b, MergerBuffers mb, NodeBuffers 
     const DynRow& d = b.rows[row];
     const double nu = d.pn.nu;
     const int N = nb.count[row];
-    const double* T = nb.t + (size_t)row * kNodeCap;
-    const double* Yr = nb.y + (size_t)row * kNodeFun * kNodeCap;
-    const double* Mr = nb.M + (size_t)row * kNodeFun * kNodeCap;
+    const double* T = nb.t + (size_t)row * nb.cap;
+    const double* Yr = nb.y + (size_t)row * kNodeFun * nb.cap;
+    const double* Mr = nb.M + (size_t)row * kNodeFun * nb.cap;
     for (int k = start; k < g.n_total; k += stride) {
         const double t = k * g.dt;
         double2* hout = samples + k;
-        double* aout = mb.amp ? mb.amp + (size_t)row * kSampCap + k : nullptr;  // only where a peak is wanted
+        double* aout = mb.amp ? mb.amp + (size_t)row * mb.samples + k : nullptr;  // only where a peak is wanted
         if (k <= g.idx_match) {
             int lo = 0, hi = N - 2;
             while (lo < hi) {
@@ -458,7 +464,7 @@ __global__ void __launch_bounds__(256) wave_kernel(int n, DynBuffers b, MergerBu
     const MergerRow& g = *reinterpret_cast<const MergerRow*>(gbuf);
     if (g.status) return;
     wave_samples(row, b, mb, nb, g, blockIdx.x * blockDim.x + threadIdx.x, gridDim.x * blockDim.x,
-                 mb.hpc + (size_t)row * kSampCap);
+                 mb.hpc + (size_t)row * mb.samples);
 }
 
 }  // namespace gwsl::seobnr

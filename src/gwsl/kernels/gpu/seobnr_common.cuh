@@ -11,27 +11,35 @@ namespace gwsl {
 static const char* seobnr_unpack(cudaStream_t stream, const double* device_doubles, size_t nd,
                                  const float* device_floats, size_t nf, int n_bins, int first_bin, SeobnrTables* t) {
     using namespace seobnr;
-    const size_t in_bins = (size_t)(3 * kDetN + 4) * (n_bins > 0 ? n_bins : 0);
-    if (n_bins < 1 || first_bin < 0 || first_bin + n_bins > kSegment / 2 + 1 || nd != SEOBNR_HEADER + in_bins
-        || nf < in_bins)
+    // (of a detector and a bin: the data (2), the weight and the four spline functions)
+    const size_t in_bins = (size_t)7 * kDetN * (n_bins > 0 ? n_bins : 0);
+    if (n_bins < 1 || first_bin < 0 || nd != SEOBNR_HEADER + in_bins || nf < in_bins)
         return "the tables of SEOBNRv5PHM have the wrong size";
     double header[SEOBNR_HEADER];
     cudaMemcpyAsync(header, device_doubles, sizeof(header), cudaMemcpyDeviceToHost, stream);
     cudaStreamSynchronize(stream);
+    if (!(header[5] > 0.0) || !(header[6] > 0.0) || !(header[5] * header[6] * kCombsLeast * kCombBins <= 1.0))
+        return "the tables of SEOBNRv5PHM are not those of an event";
     *t = seobnr_tables(header, device_doubles, device_floats, n_bins, first_bin);
+    // the segment: a power of two of samples, 2048 at least, that holds the band
+    const int samples = t->event.samples;
+    if (samples < kCombsLeast * kCombBins || (samples & (samples - 1)) || std::fabs(samples * t->dt * t->event.df - 1.0) > 1e-9
+        || first_bin + n_bins > samples / 2 + 1)
+        return "the segment of SEOBNRv5PHM is a power of two of samples that holds the band";
     size_t powers = 0;  // of the poles of the filter: a pair of floats each
     for (int s = 0; s < 4; s++) {
-        if (t->filter.reach[s] < 1 || t->filter.reach[s] > kSegment)
+        if (t->filter.reach[s] < 1 || t->filter.reach[s] > samples)
             return "the tables of SEOBNRv5PHM are not those of an event";
         powers += t->filter.reach[s];
     }
-    const size_t full = in_bins + 2 * powers;
+    const size_t full = in_bins + (in_bins & 1) + 2 * powers;
     if (nf != full) return "the tables of SEOBNRv5PHM have the wrong size";
-    const int* first = t->event.ib;  // the first bin of each interval of the spline, then the number of bins
-    bool ordered = first[0] == 0 && first[kCalInt] == n_bins;
-    for (int i = 0; i < kCalInt; i++) ordered = ordered && first[i] <= first[i + 1];
-    if (!ordered || !(t->dt > 0.0) || !(t->event.df > 0.0))
-        return "the tables of SEOBNRv5PHM are not those of an event";
+    for (int d = 0; d < kDetN; d++) {
+        const int* first = t->event.ib[d];  // the first bin of each interval of the spline, then the number of bins
+        bool ordered = first[0] == 0 && first[kCalInt] == n_bins;
+        for (int i = 0; i < kCalInt; i++) ordered = ordered && first[i] <= first[i + 1];
+        if (!ordered) return "the tables of SEOBNRv5PHM are not those of an event";
+    }
     // exp(2 pi i k / 1024), which the phasors of the detectors start from
     static bool phasors_made = false;
     if (!phasors_made) {
@@ -61,6 +69,7 @@ static bool seobnr_rows(cudaStream_t stream, const SeobnrTables& t, int rows, bo
     const size_t n = rows;
     SeobnrRows r = {};
     r.active = t.rb.active;
+    r.samples = t.event.samples;
     if (t.edges.table) {
         if (posterior) return false;
         // Sampling only requires the physical coordinates and likelihood scratch.
@@ -106,33 +115,45 @@ static bool seobnr_rows(cudaStream_t stream, const SeobnrTables& t, int rows, bo
         b.cond = static_cast<CondRow*>(zeroed(sizeof(CondRow) * n));
         b.flux = static_cast<FluxTable*>(place(sizeof(FluxTable) * n));
         b.scratch = static_cast<FluxEntry*>(place(sizeof(FluxEntry) * n * kFluxCap));
-        b.ode = static_cast<double*>(place(sizeof(double) * n * kOdeCap * kOdeNode));
+        place((128 - used % 128) % 128);  // (a point of an orbit is a line of the cache)
+        b.ode = static_cast<OrbitPoint*>(place(sizeof(OrbitPoint) * n * kOrbitPoints));
         b.ode_count = static_cast<int*>(zeroed(sizeof(int) * n));
         b.ode_info = static_cast<double*>(zeroed(sizeof(double) * 8 * n));
-        b.spin_moments = static_cast<double*>(place(sizeof(double) * n * 2 * kSpinMomentStride));
         MergerBuffers& m = r.merger;
+        const size_t samples = t.event.samples;
+        m.samples = t.event.samples;
         m.rows = static_cast<MergerRow*>(zeroed(sizeof(MergerRow) * n));
         m.ext = static_cast<ExtRow*>(zeroed(sizeof(ExtRow) * n));
         m.hg = static_cast<double*>(zeroed(sizeof(double) * n * kSpinKnots * 2));
-        m.hpc = posterior ? static_cast<double2*>(zeroed(sizeof(double2) * n * kSampCap)) : nullptr;
-        m.amp = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kSampCap)) : nullptr;
+        m.fine = static_cast<double*>(zeroed(sizeof(double) * n * kFineWords));
+        m.hpc = posterior ? static_cast<double2*>(zeroed(sizeof(double2) * n * samples)) : nullptr;
+        m.amp = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * samples)) : nullptr;
+        // The nodes of a row: eight an orbit, and a waveform that the segment holds has at most 0.8 orbits a second
+        // for each Hz of the frequency it starts at (1.6 f t cycles of the wave to its merger). Half as many again.
         NodeBuffers& nodes = r.nodes;
-        nodes.t = static_cast<double*>(place(sizeof(double) * n * kNodeCap));
-        nodes.y = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeFun * kNodeCap)) : nullptr;
-        nodes.M = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeFun * kNodeCap)) : nullptr;
-        nodes.c = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeCap)) : nullptr;
+        const size_t cap = std::max(kNodeCapLeast, ((int)std::ceil(9.6 * t.f_min / t.event.df) + 127) / 128 * 128);
+        nodes.cap = (int)cap;
+        nodes.t = static_cast<double*>(place(sizeof(double) * n * cap));
+        nodes.y = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeFun * cap)) : nullptr;
+        nodes.M = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * kNodeFun * cap)) : nullptr;
+        nodes.c = posterior ? static_cast<double*>(zeroed(sizeof(double) * n * cap)) : nullptr;
         nodes.count = static_cast<int*>(zeroed(sizeof(int) * n));
-        nodes.ys = static_cast<double*>(place(sizeof(double) * n * kNodeSym * kNodeCap));
-        nodes.ya = static_cast<double*>(place(sizeof(double) * n * kNodeAsym * kNodeCap));
-        nodes.p = static_cast<double*>(place(sizeof(double) * n * 2 * kNodeCap));
+        nodes.ys = static_cast<double*>(place(sizeof(double) * n * kNodeSym * cap));
+        nodes.ya = static_cast<double*>(place(sizeof(double) * n * kNodeAsym * cap));
+        nodes.p = static_cast<double*>(place(sizeof(double) * n * 2 * cap));
         r.source = static_cast<PhysRow*>(zeroed(sizeof(PhysRow) * n));
         r.sky = static_cast<LnlRow*>(zeroed(sizeof(LnlRow) * n));
         r.log_prior = static_cast<double*>(zeroed(sizeof(double) * n));
-        // shortcut: the blocks of the likelihood that run at once are fewer than this (one an SM), upgrade with the
-        // count of the device if a card ever runs more
-        r.long_rows.count = rows < 256 ? rows : 256;
-        r.long_rows.series = static_cast<float2*>(place(sizeof(float2) * r.long_rows.count * kGroups * kSegment));
-        r.long_rows.nodes = static_cast<SeriesNode*>(place(sizeof(SeriesNode) * r.long_rows.count * kNodeCap));
+        // The blocks of the likelihood that run at once are one an SM (a block takes the shared memory of an SM),
+        // and one that finds no free slot waits for one: as many slots as the device has SMs, and 256 while they
+        // are small.
+        int device = 0, processors = 256;
+        cudaGetDevice(&device);
+        cudaDeviceGetAttribute(&processors, cudaDevAttrMultiProcessorCount, device);
+        const int most = samples <= 16384 ? 256 : std::max(processors, 1) * std::max(kLikelihoodBlocks, 1);
+        r.long_rows.count = rows < most ? rows : most;
+        r.long_rows.series = static_cast<float2*>(place(sizeof(float2) * r.long_rows.count * kGroups * samples));
+        r.long_rows.nodes = static_cast<SeriesNode*>(place(sizeof(SeriesNode) * r.long_rows.count * cap));
         r.long_rows.taken = static_cast<int*>(zeroed(sizeof(int) * r.long_rows.count));
         r.marginal = static_cast<double*>(zeroed(sizeof(double) * n * kMargAux));
         r.phase = static_cast<double*>(zeroed(sizeof(double) * n));
@@ -160,8 +181,10 @@ static bool seobnr_shared_memory(SeobnrRows* r) {
     while (r->merger_rows > 1 && r->merger_rows * kMergerRowSmem > (size_t)limit) r->merger_rows /= 2;
     const size_t fixed = kStaticShared + kWorkBytes;
     if ((size_t)limit < fixed + kMarginalBytes) return false;
+    // (no more places than the four series of a whole segment, but the marginal has its memory there too)
     const size_t places = ((size_t)limit - fixed) / sizeof(float2);
-    r->series_places = (int)(places < (size_t)kGroups * kSegment ? places : (size_t)kGroups * kSegment);
+    const size_t whole = std::max((size_t)kGroups * r->samples, (kMarginalBytes + sizeof(float2) - 1) / sizeof(float2));
+    r->series_places = (int)(places < whole ? places : whole);
     if (kLikelihoodBlocks > 1) r->series_places = 0;
     const int likelihood = (int)likelihood_shared(r->series_places);
     const cudaFuncAttribute shared = cudaFuncAttributeMaxDynamicSharedMemorySize;

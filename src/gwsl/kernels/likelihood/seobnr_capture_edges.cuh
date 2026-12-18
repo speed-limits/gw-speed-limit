@@ -7,6 +7,15 @@
 
 namespace gwsl::seobnr {
 
+// Remove the accumulated orbital phase before the edge transform. The
+// full likelihood and the posterior phase draws retain the original frame.
+__global__ void attachment_origin(int n, DynBuffers b, MergerBuffers mb, double* base) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const MergerRow& g = mb.rows[i];
+    base[i] = g.status || g.t_attach < 0. ? 0. : -sample_at(b, mb, i, g, g.t_attach).phi;
+}
+
 // One sample per point supplies the orbital phase, the two spins and the frame quaternion.
 constexpr int kAttachmentFields = 11;
 __global__ void capture_attachment(int n, DynBuffers b, MergerBuffers mb, double* states) {
@@ -56,18 +65,18 @@ __global__ void __launch_bounds__(kCombBlock, kLikelihoodBlocks)
     if (tid == 0) plan = plan_row(b, mb, nb, phys, filter, g, row, places, 0, kGroups, base[row], slots);
     __syncthreads();
     const float2* series = make_series(nb, g, filter, plan, slots, row, 15u, work, store, edge);
-    // Strides 8 and 16 use the first pair of combs only. The other strides
-    // also cover arbitrary training grids, including the entire band.
-    const int passes = (E.k0 % 8 == 0 && stride % 8 == 0) ? 1 : kMarginalPasses;
+    // Strides of half the combs (8 and 16 for a segment of 8192 samples) use the first pair of combs only. The
+    // other strides also cover arbitrary training grids, including the entire band.
+    const int half = E.combs / 2, passes = (E.k0 % half == 0 && stride % half == 0) ? 1 : half;
     for (int pass = 0; pass < passes; ++pass) {
-        const CombPass combs = marginal_pass(pass);
+        const CombPass combs = marginal_pass(E.combs, pass);
         comb_transforms(combs, plan.series.layout, series, plan.series.capacity, work);
         for (int e = tid; e < n; e += blockDim.x) {
             const int f = E.k0 + (index ? index[e] : e * stride);
-            const int r = f % kCombs, m = f / kCombs;
+            const int r = f % E.combs, m = f / E.combs;
             if (r != combs.comb[0] && r != combs.comb[kGroups]) continue;
             int rc, mc;
-            comb_mirror(r, m, &rc, &mc);
+            comb_mirror(E.combs, r, m, &rc, &mc);
             const int side = r == combs.comb[0] ? 0 : kGroups;
             const int mirror = rc == combs.comb[0] ? 0 : kGroups;
             // Move the transform's time origin to the continuous attachment.

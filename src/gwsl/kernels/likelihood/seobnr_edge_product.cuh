@@ -9,9 +9,9 @@ namespace gwsl::seobnr {
 // four groups of eight lanes working on the same four rows in each half.
 __global__ void __launch_bounds__(256, 2)
     edge_product_kernel(int n, const int* active, int k, int w, const float* __restrict__ x,
-                        const float* __restrict__ a, float* __restrict__ y) {
+                        const float* __restrict__ a, float* __restrict__ y, int repeat) {
     const int r0 = blockIdx.y * 128, c0 = blockIdx.x * 128;
-    const int rows = active ? min(*active, n) : n;
+    const int rows = active ? repeat * min(*active, n) : n * repeat;
     if (r0 >= rows) return;
     const int t = threadIdx.x;
     const int r = (t >> 6) * 32 + ((t >> 3) & 3) * 4;
@@ -74,9 +74,10 @@ __global__ void __launch_bounds__(256, 2)
 // All arrays are row-major and float4-aligned. Both k and w are multiples
 // of 16. The device count can change between replays of the same graph.
 inline void edge_product(cudaStream_t s, int n, const int* active, int k, int w, const float* x, const float* a,
-                         float* y) {
+                         float* y, int repeat = 1) {
     if (n <= 0 || w <= 0) return;
-    edge_product_kernel<<<dim3((w + 127) / 128, (n + 127) / 128), 256, 0, s>>>(n, active, k, w, x, a, y);
+    edge_product_kernel<<<dim3((w + 127) / 128, (n * repeat + 127) / 128), 256, 0, s>>>(n, active, k, w, x, a, y,
+                                                                                        repeat);
 }
 
 }  // namespace gwsl::seobnr

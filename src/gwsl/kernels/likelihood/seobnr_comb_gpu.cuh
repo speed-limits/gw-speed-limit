@@ -1,13 +1,16 @@
-// The spectra of the strain series of a row, sixteen bins apart at a time, in the shared memory of its block.
+// The spectra of the strain series of a row, a comb of bins at a time, in the shared memory of its block.
 //
 // The likelihood needs the four series at the same bin together (the products of two series). Four whole spectra
-// of 8192 bins do not fit in the shared memory of a block, so the block never holds them. Instead it takes the bins
-// in sixteen "combs": comb r is the bins r, r + 16, r + 32, .. A comb of one series is a transform of only 512 points:
+// of a segment do not fit in the shared memory of a block, so the block never holds them. Instead it takes the bins
+// in combs of 512: with C = samples / 512 combs, comb r is the bins r, r + C, r + 2 C, .. A comb of one series is a
+// transform of only 512 points:
 //
-//   X[r + 16 m] = sum_{n < 512} y[n] exp(-2 pi i m n / 512),   y[n] = sum_{q < 16} x[n + 512 q] w^(r (n + 512 q)),
+//   X[r + C m] = sum_{n < 512} y[n] exp(-2 pi i m n / 512),   y[n] = sum_{q < C} x[n + 512 q] w^(r (n + 512 q)),
 //
-// with w = exp(-2 pi i / 8192). So a pass makes eight such transforms (two combs of four series, or eight combs of
-// one series), and the block reads all it needs of those bins before the next pass overwrites them.
+// with w = exp(-2 pi i / samples). So a pass makes eight such transforms (two combs of four series, or eight combs
+// of one series), and the block reads all it needs of those bins before the next pass overwrites them. The segment
+// of an event has its own number of samples (a power of two, 2048 at least), so its own number of combs: sixteen
+// for 8192 samples.
 //
 // A transform has 64 threads with 8 values each in registers. Its nine radix-2 stages run in three rounds of
 // three, with the values of a thread chosen so that a round needs no other thread; between rounds the values go
@@ -18,45 +21,27 @@
 
 namespace gwsl::seobnr {
 
-constexpr int kCombs = 16;                    // a comb is the bins with one remainder modulo 16
-constexpr int kCombBins = kSegment / kCombs;  // 512 bins in a comb
-constexpr int kCombSlots = 8;                 // transforms of a pass
-constexpr int kCombThreads = kCombBins / 8;   // threads of a transform
+constexpr int kCombBins = 512;               // bins in a comb
+constexpr int kCombSlots = 8;                // transforms of a pass
+constexpr int kCombThreads = kCombBins / 8;  // threads of a transform
 constexpr int kCombBlock = kCombSlots * kCombThreads;
-static_assert(kCombBins == 512 && kCombBlock == 512 && kCombs == 16,
-              "the fold and the rounds below are written for 512 bins, 512 threads and sixteen combs");
+static_assert(kCombBins == 512 && kCombBlock == 512, "the rounds below are written for 512 bins and 512 threads");
+constexpr int kCombsLeast = 4;  // of a segment: 2048 samples (a pass of one series has eight combs or all of them)
 
 // What the eight transforms of a pass are: slot a is comb comb[a] of series series[a] (comb -1: nothing).
 struct CombPass {
-    signed char comb[kCombSlots], series[kCombSlots];
+    short comb[kCombSlots];
+    signed char series[kCombSlots];
 };
 
 // The place of bin m of a comb in its slot.
 SEOB_DEV int comb_place(int m) { return (int)(__brev((unsigned)m) >> 23); }
 
 // The bin that holds the conjugate frequency of bin m of comb r: its comb and its index there.
-SEOB_DEV void comb_mirror(int r, int m, int* comb, int* index) {
-    *comb = (kCombs - r) & (kCombs - 1);
+SEOB_DEV void comb_mirror(int combs, int r, int m, int* comb, int* index) {
+    *comb = (combs - r) & (combs - 1);
     *index = (kCombBins - m - (r ? 1 : 0)) & (kCombBins - 1);
 }
-
-// exp(-2 pi i k / 16)
-SEOB_CONST float kSixteenth[16][2] = {{1.f, -0.f},
-                                      {0.9238795325112867f, -0.3826834323650898f},
-                                      {0.7071067811865476f, -0.7071067811865476f},
-                                      {0.3826834323650898f, -0.9238795325112867f},
-                                      {0.f, -1.f},
-                                      {-0.3826834323650898f, -0.9238795325112867f},
-                                      {-0.7071067811865476f, -0.7071067811865476f},
-                                      {-0.9238795325112867f, -0.3826834323650898f},
-                                      {-1.f, 0.f},
-                                      {-0.9238795325112867f, 0.3826834323650898f},
-                                      {-0.7071067811865476f, 0.7071067811865476f},
-                                      {-0.3826834323650898f, 0.9238795325112867f},
-                                      {0.f, 1.f},
-                                      {0.3826834323650898f, 0.9238795325112867f},
-                                      {0.7071067811865476f, 0.7071067811865476f},
-                                      {0.9238795325112867f, 0.3826834323650898f}};
 
 SEOB_DEV float2 comb_times(float2 a, float2 b) { return make_float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
 // exp(-2 pi i turns)
@@ -65,7 +50,8 @@ SEOB_DEV float2 comb_root(float turns) {
     sincospif(-2.f * turns, &sn, &cs);
     return make_float2(cs, sn);
 }
-SEOB_DEV float2 comb_sixteenth(int k) { return make_float2(kSixteenth[k & 15][0], kSixteenth[k & 15][1]); }
+// exp(-2 pi i k / combs): the turn of a block of 512 samples of the segment, to the power k
+SEOB_DEV float2 comb_block_turn(int combs, int k) { return comb_root((float)(k & (combs - 1)) / (float)combs); }
 
 // One radix-2 step on two values of a thread: the sum, and the difference (times a root).
 SEOB_DEV void comb_step(float2& low, float2& high) {
@@ -121,19 +107,23 @@ SEOB_DEV void comb_last_round(float2 v[8]) {
 // [kCombSlots][kCombBins]. Every thread of the block calls it; the block has kCombBlock threads.
 SEOB_DEV void comb_transforms(const CombPass& pass, const SeriesLayout& s, const float2* series, int capacity,
                               float2* work) {
+    const int combs = s.segment / kCombBins;
     const int slot = threadIdx.x / kCombThreads, u = threadIdx.x % kCombThreads;
     const int r = pass.comb[slot];
     float2* mine = work + (size_t)slot * kCombBins;
     float2 v[8];
     if (r >= 0) {
         // Round 1, values u + 64 i. First the fold: y[n] of the header. The samples that fold onto n are 512 places
-        // apart in the series, and the turn of sample n + 512 q is that of n times a sixteenth of a turn to the
-        // power r q. So the fold is a polynomial in that sixteenth with the samples as coefficients: from the last
-        // sample back, one product and one sum a sample, with no table and no trigonometry.
+        // apart in the series, and the turn of sample n + 512 q is that of n times the turn of a block (one over
+        // the combs of a turn) to the power r q. So the fold is a polynomial in that turn with the samples as
+        // coefficients: from the last sample back, one product and one sum a sample, with no table and no
+        // trigonometry.
         const float2* x = series + (size_t)pass.series[slot] * capacity;
-        const float2 step = comb_root((float)r / 128.f);  // from value i to value i + 1
-        const float2 sixteenth = comb_sixteenth(r);
-        float2 turn = comb_root((float)(r * u) / (float)kSegment);
+        const float2 step = comb_root((float)(64 * r) / (float)s.segment);  // from value i to value i + 1
+        const float2 block = comb_block_turn(combs, r);
+        // (the first sample of a value is in the block of the first place of the series, or in the next one)
+        const float2 in_first = comb_block_turn(combs, r * (s.first >> 9)), in_next = comb_times(in_first, block);
+        float2 turn = comb_root((float)(r * u) / (float)s.segment);
 #pragma unroll
         for (int i = 0; i < 8; ++i) {
             const int n = u + 64 * i, first = (n - s.first) & (kCombBins - 1);
@@ -142,13 +132,14 @@ SEOB_DEV void comb_transforms(const CombPass& pass, const SeriesLayout& s, const
                 for (int place = first + ((s.length - 1 - first) & ~(kCombBins - 1)); place >= first;
                      place -= kCombBins) {
                     const float2 sample = x[place];
-                    const float nr = fmaf(sr, sixteenth.x, fmaf(-si, sixteenth.y, sample.x));
-                    si = fmaf(sr, sixteenth.y, fmaf(si, sixteenth.x, sample.y));
+                    const float nr = fmaf(sr, block.x, fmaf(-si, block.y, sample.x));
+                    si = fmaf(sr, block.y, fmaf(si, block.x, sample.y));
                     sr = nr;
                 }
             }
-            // the power of the first sample: its block of the segment (and more: only the last bits count)
-            const float2 folded = comb_times(make_float2(sr, si), comb_sixteenth(r * ((s.first + first) >> 9)));
+            // the power of the first sample: its block of the segment
+            const float2 folded =
+                comb_times(make_float2(sr, si), ((s.first + first) >> 9) == (s.first >> 9) ? in_first : in_next);
             v[i] = comb_times(folded, turn);
             turn = comb_times(turn, step);
         }

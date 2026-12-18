@@ -7,11 +7,13 @@ from ..coordinates import _antenna
 from ..detectors import C
 
 
-def _calibration(header, basis, midpoint):
+def _calibration(header, basis, midpoint, nd):
     """The event already has the cubic basis at every integer frequency sample."""
-    # seobnr_tables stores 8 scalars, two detector geometries, C, variances, then boundaries.
-    c = header[34:134].reshape(10, 10)
-    boundaries = header[174:184]
+    # Eight scalars, one geometry per detector, the node matrix, then amplitude and phase variances.
+    start = 8 + 13 * nd
+    c = header[start : start + 100].reshape(10, 10)
+    start += 100 + 20 * nd
+    boundaries = header[start : start + 10]
     if boundaries[0] != 0 or boundaries[-1] != len(basis) or np.any(np.diff(boundaries) < 0):
         raise ValueError("invalid SEOBNR calibration intervals")
     intervals = np.searchsorted(boundaries, midpoint, side="right") - 1
@@ -25,7 +27,7 @@ def _calibration(header, basis, midpoint):
     g, l = np.triu_indices(10)
     left, right = k1[:, i], k1[:, j]
     kk = left[..., g] * right[..., l] + (i != j)[:, None] * right[..., g] * left[..., l]
-    return np.tile(phi, (2, 1)), np.tile(ranges, 2), k1, kk
+    return np.tile(phi, (nd, 1)), np.tile(ranges, nd), k1, kk
 
 
 def _curvature_edges(spectra, weight, count):
@@ -34,7 +36,7 @@ def _curvature_edges(spectra, weight, count):
     Linear interpolation over a bin of width h has squared integral error
     h**5 / 120 times g = sum W |H0 * r''|**2, where r = H/H0. Minimizing
     integral(g / density**4) at fixed bin count gives density ~ g**(1/5).
-    Here the sum includes both detectors and all four harmonics. The first
+    Here the sum includes all detectors and all four harmonics. The first
     training point supplies H0. No training spectra are used at sampling time.
     """
     end = spectra.shape[-1] - 1
@@ -64,7 +66,7 @@ def _curvature_edges(spectra, weight, count):
 def adaptive_edges(full, points, count=60):
     """Project the refit points at zero base phase and return dense frequency offsets."""
     header = full.doubles
-    nf = full.n_bins
+    nf, nd = full.n_bins, full.n_detectors
     if (nf - 1) % 8 or header[6] != 0.125 or len(points) < 2:
         raise ValueError("adaptive edges require an 8 second event and multiple training points")
     h = full.spectral_edges(points, 0.0, 8)
@@ -73,14 +75,14 @@ def adaptive_edges(full, points, count=60):
     n = np.stack((np.cos(dec) * np.cos(phi), np.cos(dec) * np.sin(phi), np.sin(dec)), axis=1)
     f = header[6] * (full.first_bin + np.arange(0, nf, 8))
     detectors = []
-    for det in header[8:34].reshape(2, 13):
+    for det in header[8 : 8 + 13 * nd].reshape(nd, 13):
         fp, fx, _ = _antenna(det[:9].reshape(3, 3), n, psi)
         antenna = (fp + 1j * fx)[:, None, None]
         response = antenna * h[:, :, 0] + antenna.conj() * h[:, :, 1]
         # The common event origin cancels from the per-detector ratio.
         delay = tc - n @ det[9:12] / C
         detectors.append(response * np.exp(-2j * np.pi * f * delay[:, None, None]))
-    weight = full.floats[4 * nf : 6 * nf].reshape(2, nf)[:, ::8]
+    weight = full.floats[2 * nd * nf : 3 * nd * nf].reshape(nd, nf)[:, ::8]
     return _curvature_edges(np.stack(detectors, axis=1), weight, count)
 
 
@@ -91,24 +93,29 @@ def pack_relative(reference, floats, doubles, edges):
     the four harmonics at the fitted phase. All five spectra include the time
     shift of the detector and use detector_strain's scaled units.
 
-    For B bins and E = B + 1 edges the first 349*B + 5330 float32 entries are
+    For D detectors and E edges, the real arrays are
     widths, A0, A1, B0, B1, B2, phi, ranges, K1, KK, in acct_constants and
-    acct_lists order. The remaining complex64 arrays are inverse[2,5,E] and
-    seed[2,E]. The unused inverse[0,2] slot holds dense grid offsets.
+    acct_lists order. The remaining complex64 arrays are inverse[D,5,E] and
+    seed[D,E]. The unused inverse[0,2] slot holds dense grid offsets.
     """
     h = np.asarray(reference, dtype=np.complex128)
-    if h.ndim != 3 or h.shape[:2] != (2, 5):
-        raise ValueError("expected two detectors and five SEOBNR spectra")
-    nf = h.shape[-1]
+    if h.ndim != 3 or not 1 <= len(h) <= 3 or h.shape[1] != 5:
+        raise ValueError("expected one to three detectors and five SEOBNR spectra")
+    nd, _, nf = h.shape
+    size = nd * nf
     f = np.ascontiguousarray(floats, dtype=np.float32)
     header = np.ascontiguousarray(doubles)
     if header.dtype != np.float64:
         raise ValueError("expected a double-precision SEOBNR header")
-    if f.ndim != 1 or f.size < 10 * nf or header.ndim != 1 or header.size < 184 or not header[6] > 0:
+    if (f.ndim != 1 or f.size < 7 * size or header.ndim != 1
+            or header.size < 108 + 43 * nd or not header[6] > 0):
         raise ValueError("invalid SEOBNR event tables")
-    dw = f[: 4 * nf].view(np.complex64).reshape(2, nf).astype(np.complex128)
-    w = f[4 * nf : 6 * nf].reshape(2, nf).astype(float)
-    basis = f[6 * nf : 10 * nf].reshape(nf, 4)
+    dw = f[: 2 * size].view(np.complex64).reshape(nd, nf).astype(np.complex128)
+    w = f[2 * size : 3 * size].reshape(nd, nf).astype(float)
+    bases = f[3 * size : 7 * size].reshape(nd, nf, 4)
+    if not (bases == bases[0]).all():
+        raise NotImplementedError("the edge model takes detectors with the same calibration nodes")
+    basis = bases[0]
     edges = np.asarray(edges)
     if (
         edges.ndim != 1
@@ -158,7 +165,7 @@ def pack_relative(reference, floats, doubles, edges):
     seed[:, 1:] += half + slope
     seed /= knots[:, 0].conj()
 
-    calibration = _calibration(header, basis, mid)
+    calibration = _calibration(header, basis, mid, nd)
     parts = widths, a0, a1, b0, b1, b2, *calibration, inverse, seed
     packed = np.concatenate(
         [

@@ -15,13 +15,14 @@ extern "C" void gwsl_cuda_templates(const double* f, int nf, const double* p, in
     }
 }
 
-extern "C" void gwsl_cuda_refit(const double* f, int nf, const double* data, const double* weight, const double* basis,
-                                const double* geometry, const double* sigma2, double f_ref, double df, double t_trigger,
-                                double gmst, const float* rd, const float* damp, int nq, const double* p, int n,
-                                double* out, double* arrivals) {
+extern "C" void gwsl_cuda_refit_network(const double* f, int nf, const double* data, const double* weight,
+                                        const double* basis, const double* geometry, const double* sigma2, double f_ref,
+                                        double df, double t_trigger, double gmst, const float* rd, const float* damp,
+                                        int nq, const double* p, int n, double* out, double* arrivals, int nd) {
+    if (nd < 1 || nd > 3) return;
     gwsl::ExactTables t = {};
     t.n_frequencies = nf;
-    t.n_detectors = 2;
+    t.n_detectors = nd;
     t.n_nodes = gwsl::EXACT_NODES;
     t.f = f;
     t.data = data;
@@ -38,10 +39,10 @@ extern "C" void gwsl_cuda_refit(const double* f, int nf, const double* data, con
     gwsl::exact_log_likelihoods(t, n, 10, p, out);
     for (int i = 0; i < n; ++i) {
         const double* x = p + 10 * i;
-        for (int d = 0; d < 2; ++d) {
+        for (int d = 0; d < t.n_detectors; ++d) {
             const double* tensor = geometry + 12 * d;
             const auto response = gwsl::detector_response(tensor, tensor + 9, x[6], x[7], x[8], gmst);
-            arrivals[2 * i + d] = t_trigger + x[9] + response.delay;
+            arrivals[t.n_detectors * i + d] = t_trigger + x[9] + response.delay;
         }
     }
 }

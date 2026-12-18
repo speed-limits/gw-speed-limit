@@ -85,8 +85,12 @@ def test_phase_separated_edge_map():
     np.testing.assert_allclose(correction[25 * 9, 0, :n], 0.11, atol=2e-6)
 
 
-def test_reference_captures_one_spectrum_per_detector_and_harmonic():
-    full = edges.EOB(None, [], [], 3425, 160)
+@pytest.mark.parametrize("nd", [1, 2, 3])
+def test_reference_captures_one_spectrum_per_detector_and_harmonic(nd):
+    from gwsl.kernels.seobnr_tables import header_size
+
+    doubles = np.zeros(header_size(nd) + 7 * nd * 3425)
+    full = edges.EOB(None, doubles, [], 3425, 160, n_detectors=nd)
     points = np.ones((3, 14))
 
     def capture(method, n, p, *outputs):
@@ -104,7 +108,7 @@ def test_reference_captures_one_spectrum_per_detector_and_harmonic():
     full._call = capture
     scores, spectra = full.reference(points)
     np.testing.assert_array_equal(scores, np.arange(len(points)))
-    assert spectra.shape == (2 * 5 * full.n_bins,)
+    assert spectra.shape == (nd * 5 * full.n_bins,)
     assert spectra.dtype == np.complex64
     assert full.attachment(points).shape == (len(points), 11)
 
@@ -270,3 +274,48 @@ def test_recover_underflowed_quadrature_mass():
     assert info["n_scored"] == len(exact)
     np.testing.assert_allclose(obj.weights, expected / expected.sum(), atol=1e-12)
     np.testing.assert_allclose(obj.log_evidence, np.log(expected.sum()), atol=1e-12)
+
+
+def test_symmetric_setup_coordinates():
+    from gwsl.kernels.seobnr_fit import _coordinates, _sample
+
+    anchors = np.tile([51.0, 32.0, 0.0, 0.0, 0.1, 0.0, 0.0, -0.1, 700.0, 0.5, 0.0, 0.0, 0.0, 0.0], (64, 1))
+    points = _sample(anchors, n=512)
+    assert np.all(points[:, 0] >= points[:, 1]) and np.all(points[:, 1] > 0)
+    assert np.all(np.linalg.norm(points[:, 2:8].reshape(-1, 3), axis=1) < 1)
+    assert np.all(points[:, 8] == 1000)
+    np.testing.assert_array_equal(points, _sample(anchors, n=512))
+    # A common rotation of the transverse spins leaves the carrier unchanged.
+    phase, envelope = _coordinates(points)
+    for k in (2, 5):
+        points[:, [k, k + 1]] = points[:, [k + 1, k]] * [-1, 1]
+    rotated, z = _coordinates(points)
+    np.testing.assert_allclose(rotated, phase, atol=1.0e-13)
+    np.testing.assert_allclose(z, envelope * [1, 1, 1, 1, 1j, -1j, 1j, -1j], atol=1.0e-13)
+
+
+def test_symmetric_envelope_and_helicities(monkeypatch):
+    from gwsl.kernels import seobnr_fit as fit
+
+    rng = np.random.default_rng(123)
+    inclination = np.linspace(0, np.pi, 200)
+    angles = fit._angles(inclination, np.zeros(len(inclination), complex))
+    c, s = angles[:2]
+    np.testing.assert_allclose(fit._wigner(2, 2, c, s), c**4)
+    np.testing.assert_allclose(fit._wigner(2, -2, c, s), s**4)
+    np.testing.assert_allclose(fit._wigner(2, 1, c, s), 2 * c**3 * s)
+
+    # Restrict this analytic test to a constant and a single transverse term.
+    monkeypatch.setattr(fit, "_terms", lambda m: iter([(2, 2, ()), (2, 1, (5,))]))
+    z = np.zeros((len(c), 8), complex)
+    z[:, 5] = rng.normal(size=len(c)) + 1j * rng.normal(size=len(c))
+    a = np.array([1 + 2j, 3 - 2j])
+    b = np.array([0.2 - 0.4j, -0.8 + 0.9j])
+    h = np.stack((s**4, c**4), axis=1)[..., None] * a
+    h += np.stack((-2 * c * s**3, 2 * c**3 * s), axis=1)[..., None] * z[:, 5, None, None] * b
+    full = SimpleNamespace(edge_gram=lambda x, y: x.conj().T @ np.column_stack((x, y)))
+    codes, coeff = fit._envelope(full, 2, z, angles, h)
+    assert codes == [(2 << 24) | (6 << 27), 5 | (1 << 21) | (2 << 24) | (5 << 27)]
+    np.testing.assert_allclose(coeff[:, 0] + 1j * coeff[:, 1], [a, b], rtol=1e-4)
+    np.testing.assert_array_equal(coeff[:, 2], -coeff[:, 1])
+    np.testing.assert_array_equal(coeff[:, 3], coeff[:, 0])

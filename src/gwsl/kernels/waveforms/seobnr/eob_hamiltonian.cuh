@@ -19,7 +19,8 @@ struct HamPot {
 
 // pySEOBNR eob/fits/fits_Hamiltonian.py: dSO
 // dSO fit of pySEOBNR (fits_Hamiltonian.dSO).
-SEOB_HD double dSO_fit(double nu, double ap, double am) {
+template <class T>
+SEOB_HD T dSO_fit(T nu, T ap, T am) {
     return -7.71251231383957 * am * am * am - 17.2294679794015 * am * am * ap - 238.430383378296 * am * am * nu
            + 69.5461667822545 * am * am - 10.5225438990315 * am * ap * ap + 362.767393298729 * am * ap * nu
            - 85.8036338010274 * am * ap - 1254.66845939312 * am * nu * nu + 472.431937787377 * am * nu

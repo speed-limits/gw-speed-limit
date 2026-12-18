@@ -1,7 +1,8 @@
 // Generated from pySEOBNR 0.3.5 eob/dynamics/pn_evolution_opt.py.
 // compute_Lvec_35PN_vec_opt: the orbital angular momentum vector (dimensionful, total mass 1).
-SEOB_HD SEOB_BIG vec3 pn_Lvec(double q, double nu, double X1, double X2, double v, vec3 S1, vec3 S2, vec3 Lh,
-                     double S1sq, double S2sq, double S1S2, double lNS1, double lNS2) {
+// T, V: the number and the vector of three of them (double and vec3, or Single and vec3s).
+template <class T, class V>
+SEOB_HD SEOB_BIG V pn_Lvec(T q, T nu, T X1, T X2, T v, V S1, V S2, V Lh, T S1sq, T S2sq, T S1S2, T lNS1, T lNS2) {
   const double kLog2 = 0.69314718055994530942;
   auto v2 = (v * v);
   auto v3 = (v2 * v);
@@ -16,7 +17,7 @@ SEOB_HD SEOB_BIG vec3 pn_Lvec(double q, double nu, double X1, double X2, double 
   auto lNS1_2 = (lNS1 * lNS1);
   auto lNS2_2 = (lNS2 * lNS2);
   auto pi2 = (M_PI * M_PI);
-  auto log2 = log(2.0);
+  const double log2 = kLog2;
   auto absVecL0 = (nu * (((((1.0 / v) + (((9.0 + nu) * v) / 6.0)) + ((((81.0 - (57.0 * nu)) + nu2) * v3) / 24.0)) + (((((10935.0 + (1674.0 * nu2)) + (7.0 * nu3)) + ((9.0 * nu) * ((-6889.0) + (246.0 * pi2)))) * v5) / 1296.0)) + (v7 * ((((((13778100.0 - (77400.0 * nu3)) - (1100.0 * nu4)) - ((900.0 * nu2) * ((-71207.0) + (2706.0 * pi2)))) - ((27.0 * nu) * ((((-395476.0) + (983040.0 * EULER_GAMMA)) + (96825.0 * pi2)) + (1966080.0 * kLog2)))) / 622080.0) - (((128.0 * nu) * logv) / 3.0)))));
   auto vecL0 = (absVecL0 * Lh);
   auto vecLSO = (((v2 * ((((S2 * ((-nu) - (3.0 * X1))) / 4.0) + ((S1 * ((-nu) - (3.0 * X2))) / 4.0)) + (Lh * (((((-7.0) * lNS2) * (nu + (3.0 * X1))) / 12.0) - (((7.0 * lNS1) * (nu + (3.0 * X2))) / 12.0))))) + (v4 * ((((S2 * ((((-45.0) + nu) * nu) + ((3.0 * ((-9.0) + (10.0 * nu))) * X1))) / 48.0) + ((S1 * ((((-45.0) + nu) * nu) + ((3.0 * ((-9.0) + (10.0 * nu))) * X2))) / 48.0)) + (Lh * ((((11.0 * lNS2) * ((((-45.0) + nu) * nu) + ((3.0 * ((-9.0) + (10.0 * nu))) * X1))) / 144.0) + (((11.0 * lNS1) * ((((-45.0) + nu) * nu) + ((3.0 * ((-9.0) + (10.0 * nu))) * X2))) / 144.0)))))) + (v6 * ((((S2 * ((nu * (((-243.0) + (165.0 * nu)) + nu2)) - ((3.0 * ((27.0 - (156.0 * nu)) + (5.0 * nu2))) * X1))) / 96.0) + ((S1 * ((nu * (((-243.0) + (165.0 * nu)) + nu2)) - ((3.0 * ((27.0 - (156.0 * nu)) + (5.0 * nu2))) * X2))) / 96.0)) + (Lh * ((((5.0 * lNS2) * ((nu * (((-243.0) + (165.0 * nu)) + nu2)) - ((3.0 * ((27.0 - (156.0 * nu)) + (5.0 * nu2))) * X1))) / 96.0) + (((5.0 * lNS1) * ((nu * (((-243.0) + (165.0 * nu)) + nu2)) - ((3.0 * ((27.0 - (156.0 * nu)) + (5.0 * nu2))) * X2))) / 96.0))))));
