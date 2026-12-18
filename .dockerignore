@@ -1,0 +1,7 @@
+# What .gitignore leaves out of the repository; .git itself goes in, for the commit of each run.
+**/__pycache__
+**/*.pyc
+.venv/
+site/
+outputs/
+src/gwsl/kernels/*.so
