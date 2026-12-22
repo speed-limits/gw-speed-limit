@@ -21,7 +21,7 @@ struct LatentSettings {
     std::string head, block;
     int n_blocks;
     double width, rscale, dlogz;
-    uint32_t mode_mask;                 // the coordinates in which the modes are found (bits)
+    uint32_t mode_mask;  // the coordinates in which the modes are found (bits)
     bool adapt;
     double initial_blocks, min_blocks, target, smooth, factor;
 };
@@ -189,10 +189,10 @@ struct CpuMover {
             for (int k = 0; k < K; k++) {
                 inside[k] = inside_count(fits[other[k]].modes, s.n_modes, &x[(size_t)k * d], d, radius);
                 for (int j = 0; j < S; j++)
-                    valid[(size_t)k * S + j] = independence_candidate(seed, tick, it, k, j, fits[other[k]], s.n_modes, d,
-                                                                      radius, &cand[((size_t)k * S + j) * d],
-                                                                      &n_inside[(size_t)k * S + j])
-                                               && inside[k] > 0;
+                    valid[(size_t)k * S + j] =
+                        independence_candidate(seed, tick, it, k, j, fits[other[k]], s.n_modes, d, radius,
+                                               &cand[((size_t)k * S + j) * d], &n_inside[(size_t)k * S + j])
+                        && inside[k] > 0;
             }
             density(cand.data(), K, S, valid.data(), lc.data(), S, lstar, false);
             for (int k = 0; k < K; k++) {
@@ -250,35 +250,14 @@ int latent_stage(const LatentSettings& s, int n_mirrors, int d, uint64_t seed, d
     std::vector<int> order(N), half(M), other(K);
     std::vector<float> x((size_t)K * d), lx(K), x_start((size_t)K * d), l_start(K);
     double log_z = -INFINITY, budget = s.adapt ? s.initial_blocks : s.n_blocks, smooth = NAN;
-    std::string head = s.head, block = s.block;            // no mirror moves where there are no mirror planes
+    std::string head = s.head, block = s.block;  // no mirror moves where there are no mirror planes
     if (n_mirrors == 0) {
         head.erase(std::remove(head.begin(), head.end(), 'M'), head.end());
         block.erase(std::remove(block.begin(), block.end(), 'M'), block.end());
     }
     int it = 0;
-    while (true) {
-        for (int i = 0; i < N; i++) {
-            if (l[i] != l[i]) l[i] = -INFINITY;
-            order[i] = i;
-        }
-        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return l[a] < l[b]; });
-        for (int r = 0; r < N; r++) {
-            std::memcpy(&su[(size_t)r * d], &u[(size_t)order[r] * d], sizeof(float) * d);
-            sl[r] = l[order[r]];
-        }
-        double mx = sl[N - 1], sum = 0.0;
-        for (int i = 0; i < N; i++) sum += std::exp((double)sl[i] - mx);
-        const double live = mx + std::log(sum) - std::log((double)N) + log_x;
-        if (it >= s.max_iter || !(log_add_exp(log_z, live) - log_z > s.dlogz)) break;
-        std::memcpy(dead_u + (size_t)it * K * d, su.data(), sizeof(float) * (size_t)K * d);
-        std::memcpy(dead_l + (size_t)it * K, sl.data(), sizeof(float) * K);
-        double cumulative = 0.0;
-        for (int j = 0; j < K; j++) {
-            const double dlx = -1.0 / (double)(N - j);
-            log_z = log_add_exp(log_z, (double)sl[j] + log_x + cumulative + std::log(-std::expm1(dlx)));
-            cumulative += dlx;
-        }
-        log_x += cumulative;
+    while (kill_lowest(N, d, K, it, s.max_iter, s.dlogz, u.data(), l.data(), order.data(), su.data(), sl.data(), &log_z,
+                       &log_x, dead_u, dead_l)) {
         const float lstar = sl[K - 1];
         const float* surv = su.data() + (size_t)K * d;
         // the halves of the survivors, and the fits to each
@@ -297,7 +276,8 @@ int latent_stage(const LatentSettings& s, int n_mirrors, int d, uint64_t seed, d
             l_start[k] = sl[K + start];
         }
         // the moves of the iteration: the head, then the blocks (as many as the budget with adaptive blocks)
-        const int n_blocks = s.adapt ? std::min(s.n_blocks, std::max((int)s.min_blocks, (int)std::ceil(budget - 1e-6))) : s.n_blocks;
+        const int n_blocks =
+            s.adapt ? std::min(s.n_blocks, std::max((int)s.min_blocks, (int)std::ceil(budget - 1e-6))) : s.n_blocks;
         std::string schedule = head;
         for (int b = 0; b < n_blocks; b++) schedule += block;
         mover.start(fits, other.data(), x_start.data(), l_start.data());
@@ -307,7 +287,8 @@ int latent_stage(const LatentSettings& s, int n_mirrors, int d, uint64_t seed, d
         if (s.adapt) {
             const Ellipsoid& e = fits[0].whole.ok ? fits[0].whole : fits[1].whole;
             if (e.ok) {
-                const double ratio = std::log(std::max(relative_jump(e, su.data(), N, x_start.data(), x.data(), K, d), 1e-6) / s.target);
+                const double ratio =
+                    std::log(std::max(relative_jump(e, su.data(), N, x_start.data(), x.data(), K, d), 1e-6) / s.target);
                 smooth = std::isnan(smooth) ? ratio : (1.0 - s.smooth) * smooth + s.smooth * ratio;
                 budget = smooth > 0.0 ? budget / s.factor : budget * s.factor;
                 budget = std::min(std::max(budget, s.min_blocks), (double)s.n_blocks);

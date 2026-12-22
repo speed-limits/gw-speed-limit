@@ -40,7 +40,7 @@ GWSL_HD void bin(const Tables& t, const Extrinsic& x, const float* edges, int i,
     const float* y = t.bins + 7 * i;
     float t_0 = t.detectors[13 * d + 12];
     float dt = (x.t_c + x.response[d].delay) - t_0;
-    float r[2][2];                                               // the ratio at the two edges: real, imaginary
+    float r[2][2];  // the ratio at the two edges: real, imaginary
     for (int k = 0; k < 2; k++) {
         const float* e = edges + 2 * (b + k);
         float angle = e[1] - (2.0f * PI) * t.edges[4 * (b + k)] * dt;
@@ -51,14 +51,15 @@ GWSL_HD void bin(const Tables& t, const Extrinsic& x, const float* edges, int i,
     float r0[2] = {0.5f * (r[1][0] + r[0][0]), 0.5f * (r[1][1] + r[0][1])};
     float r1[2] = {(r[1][0] - r[0][0]) * inv_width, (r[1][1] - r[0][1]) * inv_width};
     // factor = (F_+ (1 + cos^2 iota) / 2 - i F_x cos iota) / d_L
-    float f_re = x.response[d].f_plus * x.plus * x.inv_distance, f_im = -x.response[d].f_cross * x.cos_iota * x.inv_distance;
+    float f_re = x.response[d].f_plus * x.plus * x.inv_distance,
+          f_im = -x.response[d].f_cross * x.cos_iota * x.inv_distance;
     float s_re = r0[0] * y[0] - r0[1] * y[1] + r1[0] * y[2] - r1[1] * y[3];
     float s_im = r0[0] * y[1] + r0[1] * y[0] + r1[0] * y[3] + r1[1] * y[2];
     out[0] = f_re * s_re - f_im * s_im;
     out[1] = f_re * s_im + f_im * s_re;
     out[2] = (f_re * f_re + f_im * f_im)
-           * (y[4] * (r0[0] * r0[0] + r0[1] * r0[1]) + 2.0f * y[5] * (r0[0] * r1[0] + r0[1] * r1[1])
-              + y[6] * (r1[0] * r1[0] + r1[1] * r1[1]));
+             * (y[4] * (r0[0] * r0[0] + r0[1] * r0[1]) + 2.0f * y[5] * (r0[0] * r1[0] + r0[1] * r1[1])
+                + y[6] * (r1[0] * r1[0] + r1[1] * r1[1]));
 }
 
 // ---------------------------------------------------------------------------------------------- step 3: moments
@@ -82,12 +83,12 @@ GWSL_HD float moment(const Tables& t, const float* bins, int m) {
     const float* basis = t.basis + d * t.n_bins * n;
     const float* z = bins + 3 * d * t.n_bins;
     float s = 0.0f;
-    if (m < 3 * n) {                           // a projection: component (m / n) of the bins onto node (m % n)
+    if (m < 3 * n) {  // a projection: component (m / n) of the bins onto node (m % n)
         int c = m / n, k = m - c * n;
         for (int b = 0; b < nb; b++) s += basis[b * n + k] * z[3 * b + c];
         return s;
     }
-    m -= 3 * n;                                // the entry (k, l), l >= k, of the upper triangle, row by row
+    m -= 3 * n;  // the entry (k, l), l >= k, of the upper triangle, row by row
     int k = 0;
     while (m >= n - k) {
         m -= n - k;

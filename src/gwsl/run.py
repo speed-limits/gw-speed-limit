@@ -95,6 +95,11 @@ def setup(event, revision=REVISION, waveform=None):
     event, _ = get_event(event, revision)
     s = event.settings
     waveform = waveform or waveform_of(event)
+    if waveform == "SEOBNRv5PHM":
+        from .kernels import EOB
+
+        prior = prior_of(event, waveform)
+        return event, waveform, EOB.from_event(event, prior), prior
     if waveform.startswith("IMRPhenomXPHM"):
         return (event, waveform, *_precessing(event, waveform))
     log_likelihood = phase_marginalised_likelihood(frequency_domain(event), event.detectors, s["trigger_time"], s["f_ref"],
@@ -106,7 +111,7 @@ def prior_of(event, waveform):
     """The prior of an event (a ``gwsl.data.Event``) for a waveform model: that of the LVK analysis of the event, or
     the published one (``gwsl.prior.PUBLISHED``) where the dataset does not hold it."""
     s = event.settings
-    if waveform.startswith("IMRPhenomXPHM"):
+    if waveform.startswith("IMRPhenomXPHM") or waveform == "SEOBNRv5PHM":
         return PrecessingPrior(lvk_bounds(event.priors, s["trigger_time"]), event.detectors,
                                sidereal_time(s["trigger_time"]))
     if waveform == "IMRPhenomD":
@@ -172,7 +177,12 @@ def analyse(event, seed=1, rung=TOP, revision=REVISION, log=print, waveform=None
         settings.pop("spintaylor_end", None)
     if settings.get("mc_prior") == "auto":     # the LVK's range where the event has an LVK prior, else the search's
         settings["mc_prior"] = "lvk" if "chirp_mass" in (event.priors or {}) else "search"
-    result, extra = RUNGS[rung](event, log_likelihood, prior, waveform=waveform, seed=seed, log=log, **settings)
+    if waveform == "SEOBNRv5PHM":
+        if rung != TOP:
+            raise ValueError("SEOBNRv5PHM requires the default rung")
+        result, extra = log_likelihood.sample_posterior(seed=seed, log=log, **settings)
+    else:
+        result, extra = RUNGS[rung](event, log_likelihood, prior, waveform=waveform, seed=seed, log=log, **settings)
     s = event.settings
     analysis = {"detectors": event.detectors, "trigger_time": s["trigger_time"], "duration": s["duration"],
                 "post_trigger_duration": s["post_trigger_duration"], "f_min": s["f_min"], "f_max": s["f_max"],

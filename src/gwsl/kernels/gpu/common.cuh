@@ -35,12 +35,16 @@ using Take = std::function<void*(size_t)>;
 // be made (*staged)
 static ffi::Error device_tables(cudaStream_t stream, ffi::ScratchAllocator& scratch, Tables& t,
                                 StageTables* stage = nullptr, bool* staged = nullptr) {
+    // Validate the sizes first: finish_tables writes into fixed-size arrays.
+    ffi::Error error = check(t);
+    if (error.failure()) return error;
     std::vector<float> edges(4 * t.n_edges), widths(t.n_bins), variances(2 * t.n_detectors * t.n_nodes);
     std::vector<float> bins, basis;
     cudaMemcpyAsync(edges.data(), t.edges, sizeof(float) * edges.size(), cudaMemcpyDeviceToHost, stream);
     cudaMemcpyAsync(widths.data(), t.widths, sizeof(float) * widths.size(), cudaMemcpyDeviceToHost, stream);
     if (!variances.empty())
-        cudaMemcpyAsync(variances.data(), t.variances, sizeof(float) * variances.size(), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(variances.data(), t.variances, sizeof(float) * variances.size(), cudaMemcpyDeviceToHost,
+                        stream);
     if (stage) {
         bins.resize((size_t)7 * t.n_detectors * t.n_bins);
         basis.resize((size_t)t.n_detectors * t.n_bins * t.n_nodes);
@@ -66,7 +70,8 @@ static ffi::Error device_tables(cudaStream_t stream, ffi::ScratchAllocator& scra
     float4* base = static_cast<float4*>(*memory);
     cudaMemcpyAsync(base, powers.data(), sizeof(float) * powers.size(), cudaMemcpyHostToDevice, stream);
     if (made) {
-        cudaMemcpyAsync(base + n_powers, stage_host.data.data(), sizeof(float4) * n_stage, cudaMemcpyHostToDevice, stream);
+        cudaMemcpyAsync(base + n_powers, stage_host.data.data(), sizeof(float4) * n_stage, cudaMemcpyHostToDevice,
+                        stream);
         stage_pointers(stage_host, base + n_powers);
         *stage = stage_host.t;
     }
@@ -81,15 +86,9 @@ static ffi::Error device_tables(cudaStream_t stream, ffi::ScratchAllocator& scra
     return ffi::Error::Success();
 }
 
-#define GWSL_PRECESSING_ARGUMENTS                                                                                    \
-    Words doubles, Floats floats, Floats qnm_ringdown, Floats qnm_damping, int32_t n_detectors, int32_t n_edges,  \
-        int32_t n_nodes, int32_t n_phase, int32_t waveform, double f_ref, double gmst, double f_min, double delta_f, \
-        double f_top, double tol, int32_t spintaylor_end, float df, float prune, float calibration_shift_max,   \
-        float shift_max
-#define GWSL_PRECESSING_TABLES                                                                                       \
-    precessing_tables(doubles, floats, qnm_ringdown, qnm_damping, n_detectors, n_edges, n_nodes, n_phase, waveform,  \
-                      f_ref, gmst, f_min, delta_f, f_top, tol, spintaylor_end, df, prune, calibration_shift_max,   \
-                      shift_max)
+// The start of the binding of every handler of the GPU: its stream and XLA's scratch memory
+#define GWSL_BIND_CUDA                                                                                                 \
+    xla::ffi::Ffi::Bind().Ctx<xla::ffi::PlatformStream<cudaStream_t>>().Ctx<xla::ffi::ScratchAllocator>()
 
 // The density of the precessing likelihood for the rows of a latent stage (precessing.cu), with the memory of
 // max_rows rows from take; *tally: the counts of the rows whose solve filled their slots (report_resolves)

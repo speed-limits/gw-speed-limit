@@ -9,14 +9,14 @@
 //   - The independent variable is u = omega^(-1/3) = 1 / v, omega = pi M f, rather than the time: every PN series is
 //     then a polynomial in u, and a precession phase is almost linear in u^3. The state is l = L / |L| (3), the spins
 //     s1, s2 (3 each, in units of M^2) and G, the regular part of the minimal-rotation angle in the chart of the
-//     hemisphere of l: dG / du = s (l x dl / du)_z / (1 + s l_z) and gamma = G - s alpha, with s = +1 near +J and -1 near
-//     -J (the chart changes at an accepted step, when l is 30 degrees into the other hemisphere). With gamma in the
-//     state, epsilon needs no quadrature over a grid of frequencies.
+//     hemisphere of l: dG / du = s (l x dl / du)_z / (1 + s l_z) and gamma = G - s alpha, with s = +1 near +J and -1
+//     near -J (the chart changes at an accepted step, when l is 30 degrees into the other hemisphere). With gamma in
+//     the state, epsilon needs no quadrature over a grid of frequencies.
 //   - The integrator is the explicit Runge-Kutta pair 5(4) of Tsitouras (2011), with its dense output, and an absolute
-//     tolerance for each step. solve_side integrates one side: side 0 from f_ref down to below LAL's start of the angles,
-//     side 1 from f_ref up to the root of LAL's energy test (or to f_cut). Each accepted step is one node: its start u,
-//     1 / h, the chart sign and the quartics in theta = (u - u_start) / h of the dense output of l and G, and in a
-//     separate array the quartic of the time (only the end of the inspiral reads it).
+//     tolerance for each step. solve_side integrates one side: side 0 from f_ref down to below LAL's start of the
+//     angles, side 1 from f_ref up to the root of LAL's energy test (or to f_cut). Each accepted step is one node: its
+//     start u, 1 / h, the chart sign and the quartics in theta = (u - u_start) / h of the dense output of l and G, and
+//     in a separate array the quartic of the time (only the end of the inspiral reads it).
 //   - The end of the inspiral angles is LAL's: its last 8 time samples and the natural cubic spline through them
 //     (spintaylor_table). That spline becomes nodes of the same form as the solve's, so that the angles below the
 //     merger have one form. Above, they are LAL's continuation into the merger-ringdown (MRD), which attaches to the
@@ -47,28 +47,77 @@
 namespace gwsl {
 namespace xphm {
 
-constexpr int NODE = 22;          // the values of a node: 1 / h, the chart sign, the quartics of l_x, l_y, l_z and G
-constexpr int NODE_T = 11;        // the values of the time of a node: its quartic, then s1 and s2 at its start
-constexpr int TABLE = 48;         // the cells of the table of the MRD part of gamma
-constexpr int TAIL = 8;           // LAL's last time samples: the knots of the spline of the end of the inspiral
+constexpr int NODE = 22;    // the values of a node: 1 / h, the chart sign, the quartics of l_x, l_y, l_z and G
+constexpr int NODE_T = 11;  // the values of the time of a node: its quartic, then s1 and s2 at its start
+constexpr int TABLE = 48;   // the cells of the table of the MRD part of gamma
+constexpr int TAIL = 8;     // LAL's last time samples: the knots of the spline of the end of the inspiral
 constexpr int TAIL_NODES = TAIL - 1;             // the nodes of the spline, after the nodes of side 1
 constexpr int TAIL_POINTS = 4 * TAIL_NODES + 1;  // the points that their quartics go through
 constexpr int MAX_CAPACITY = 2048;               // the largest number of nodes of a side
 
-GWSL_HD double inv_cbrt(double x) {
-    return 1.0 / cbrt(x);
-}
+GWSL_HD double inv_cbrt(double x) { return 1.0 / cbrt(x); }
 
 // ------------------------------------------------------------------------------------------------- the equations
 // The coefficients of LAL's XLALSimInspiralSpinTaylorT4Setup (phaseO = 7, spinO = 6, no tides, quadrupole parameters 1)
 namespace t4 {
 enum {
-    ETA, W_NEWT, W /* 8: the non-spinning series */, W_LOG = 10, W3_S1O, W3_S2O, W4_S1S2, W4_S1OS2O, W4_S1S1, W4_S2S2,
-    W4_S1OS1O, W4_S2OS2O, W5_S1O, W5_S2O, W6_S1O, W6_S2O, W6_S1S2, W6_S1OS2O, W6_S1S1, W6_S2S2, W6_S1OS1O, W6_S2OS2O,
-    S1D3, S2D3, S1D4_QM, S2D4_QM, S1D5, S2D5, S1D6_S2, S2D6_S1, S1D6_S2O, S1D6_S1O, S2D6_S1O, S2D6_S2O, S1D6_QM,
-    S2D6_QM, L_1PN, OMEGA_SHIFT_S1, OMEGA_SHIFT_S2, E /* 8: the energy */, E3_S1O = 54, E3_S2O, E4_S1S2, E4_S1OS2O,
-    E4_S1S1, E4_S2S2, E4_S1OS1O, E4_S2OS2O, E5_S1O, E5_S2O, E6_S1S2, E6_S1OS2O, E6_S1S1, E6_S2S2, E6_S1OS1O,
-    E6_S2OS2O, N_COEF
+    ETA,
+    W_NEWT,
+    W /* 8: the non-spinning series */,
+    W_LOG = 10,
+    W3_S1O,
+    W3_S2O,
+    W4_S1S2,
+    W4_S1OS2O,
+    W4_S1S1,
+    W4_S2S2,
+    W4_S1OS1O,
+    W4_S2OS2O,
+    W5_S1O,
+    W5_S2O,
+    W6_S1O,
+    W6_S2O,
+    W6_S1S2,
+    W6_S1OS2O,
+    W6_S1S1,
+    W6_S2S2,
+    W6_S1OS1O,
+    W6_S2OS2O,
+    S1D3,
+    S2D3,
+    S1D4_QM,
+    S2D4_QM,
+    S1D5,
+    S2D5,
+    S1D6_S2,
+    S2D6_S1,
+    S1D6_S2O,
+    S1D6_S1O,
+    S2D6_S1O,
+    S2D6_S2O,
+    S1D6_QM,
+    S2D6_QM,
+    L_1PN,
+    OMEGA_SHIFT_S1,
+    OMEGA_SHIFT_S2,
+    E /* 8: the energy */,
+    E3_S1O = 54,
+    E3_S2O,
+    E4_S1S2,
+    E4_S1OS2O,
+    E4_S1S1,
+    E4_S2S2,
+    E4_S1OS1O,
+    E4_S2OS2O,
+    E5_S1O,
+    E5_S2O,
+    E6_S1S2,
+    E6_S1OS2O,
+    E6_S1S1,
+    E6_S2S2,
+    E6_S1OS1O,
+    E6_S2OS2O,
+    N_COEF
 };
 }  // namespace t4
 
@@ -87,8 +136,8 @@ GWSL_HD void t4_coefficients(double m1, double m2, double* c) {
     w[4] = (34103.0 + 122949.0 * eta + 59472.0 * eta2) / 18144.0;
     w[5] = -(1.0 / 672.0) * pi * (4159.0 + 15876.0 * eta);
     w[6] = 16447.322263 / 139.7088 - 1712.0 / 105.0 * euler - 561.98689 / 2.17728 * eta
-         + pi * pi * (16.0 / 3.0 + 451.0 / 48.0 * eta) + 541.0 / 896.0 * eta2 - 5605.0 / 2592.0 * eta2 * eta
-         - 856.0 / 105.0 * log(16.0);
+           + pi * pi * (16.0 / 3.0 + 451.0 / 48.0 * eta) + 541.0 / 896.0 * eta2 - 5605.0 / 2592.0 * eta2 * eta
+           - 856.0 / 105.0 * log(16.0);
     w[7] = (pi / 12096.0) * (-13245.0 + 717350.0 * eta + 731960.0 * eta2);
     c[W_LOG] = -(1712.0 / 105.0);
     // the functions of one mass fraction m, for body 1 (j = 0) and body 2 (j = 1)
@@ -99,9 +148,10 @@ GWSL_HD void t4_coefficients(double m1, double m2, double* c) {
         c[W4_S1OS1O + j] = -1.0 / 96.0 * i2 + 7.5 * i2;
         c[W5_S1O + j] = -809.0 / 84.0 * i + 13.795 / 1.008 - 527.0 * m / 24.0 - 79.0 * m2s / 6.0;
         c[W6_S1O + j] = pi * (-37.0 / 3.0 - 151.0 / 6.0 * i);
-        c[W6_S1S1 + j] = (101.9 / 6.4 * i2 + 2.51 / 5.76 * i + 13.33 / 5.76) + (-6.59 / 2.24 * i2 + 7.3 / 4.8 * i - 43.0 / 4.0);
-        c[W6_S1OS1O + j] = (-49.3 / 6.4 * i2 + 197.47 / 5.76 * i + 56.45 / 5.76)
-                         + (19.77 / 2.24 * i2 - 7.3 / 1.6 * i + 129.0 / 4.0);
+        c[W6_S1S1 + j] =
+            (101.9 / 6.4 * i2 + 2.51 / 5.76 * i + 13.33 / 5.76) + (-6.59 / 2.24 * i2 + 7.3 / 4.8 * i - 43.0 / 4.0);
+        c[W6_S1OS1O + j] =
+            (-49.3 / 6.4 * i2 + 197.47 / 5.76 * i + 56.45 / 5.76) + (19.77 / 2.24 * i2 - 7.3 / 1.6 * i + 129.0 / 4.0);
         c[S1D3 + j] = 3.0 / 2.0 - m - m2s / 2.0;
         c[S1D4_QM + j] = 1.5 * (1.0 - i);
         c[S1D5 + j] = 9.0 / 8.0 - m / 2.0 + 7.0 * m2s / 12.0 - 7.0 * m2s * m / 6.0 - m2s * m2s / 24.0;
@@ -153,12 +203,12 @@ GWSL_HD void t4_coefficients(double m1, double m2, double* c) {
 // constants of the equations, so their terms go into k4 and k6
 template <class T>
 struct ConstsT {
-    T wn, eta, l1pn;                                        // wdotnewt, eta, L1PN
-    T w0, w1, w2, w3, k4, w5, k6, w7, wlog;                 // d omega / dt
+    T wn, eta, l1pn;                         // wdotnewt, eta, L1PN
+    T w0, w1, w2, w3, k4, w5, k6, w7, wlog;  // d omega / dt
     T w3a, w3b, w4s, w4c, w4a, w4b, w5a, w5b, w6a, w6b, w6c, w6s, w6aa, w6bb;
-    T a3, aq, a5, a6a, a6b;                                 // d s1 / dt: the factor of l x s1
-    T b3, bq, b5, b6a, b6b;                                 // d s2 / dt: the factor of l x s2
-    T c1, c2, cs;                                           // the factors of s1 x s2, and their sum
+    T a3, aq, a5, a6a, a6b;  // d s1 / dt: the factor of l x s1
+    T b3, bq, b5, b6a, b6b;  // d s2 / dt: the factor of l x s2
+    T c1, c2, cs;            // the factors of s1 x s2, and their sum
 };
 using Consts = ConstsT<double>;
 constexpr int N_CONSTS = sizeof(Consts) / sizeof(double);
@@ -172,9 +222,7 @@ struct ConstsRef {
     GWSL_HD T operator[](int i) const { return *reinterpret_cast<const T*>(p + (long)i * stride); }
 };
 
-GWSL_HD ConstsRef<double> consts_ref(const Consts& k) {
-    return {reinterpret_cast<const double*>(&k), 1};
-}
+GWSL_HD ConstsRef<double> consts_ref(const Consts& k) { return {reinterpret_cast<const double*>(&k), 1}; }
 
 GWSL_HD Consts consts_of(const double* c, const double* y) {
     using namespace t4;
@@ -240,9 +288,15 @@ GWSL_HD void rhs(const KC& k, T u, T lu, const T* y, T s, T* f, T* series = null
     ls1 += ly * ay;
     ls2 += ly * by;
     s12 += ay * by;
-    p1[0] -= lz * ay; p2[0] -= lz * by; p12[0] -= az * by;
-    p1[1] -= lx * az; p2[1] -= lx * bz; p12[1] -= ax * bz;
-    p1[2] -= ly * ax; p2[2] -= ly * bx; p12[2] -= ay * bx;
+    p1[0] -= lz * ay;
+    p2[0] -= lz * by;
+    p12[0] -= az * by;
+    p1[1] -= lx * az;
+    p2[1] -= lx * bz;
+    p12[1] -= ax * bz;
+    p1[2] -= ly * ax;
+    p2[2] -= ly * bx;
+    p12[2] -= ay * bx;
     ls1 += lz * az;
     ls2 += lz * bz;
     s12 += az * bz;
@@ -253,23 +307,24 @@ GWSL_HD void rhs(const KC& k, T u, T lu, const T* y, T s, T* f, T* series = null
     const T m1b = GWSL_K(a6a) * ls1 + GWSL_K(a6b) * ls2, m2b = GWSL_K(b6a) * ls1 + GWSL_K(b6b) * ls2;
     const T w4 = (GWSL_K(k4) + GWSL_K(w4s) * s12) + (GWSL_K(w4c) * l12 + GWSL_K(w4a) * l11) + GWSL_K(w4b) * l22;
     const T w6 = ((GWSL_K(k6) + GWSL_K(w6a) * ls1) + (GWSL_K(w6b) * ls2 + GWSL_K(w6c) * l12))
-               + ((GWSL_K(w6s) * s12 + GWSL_K(w6aa) * l11) + (GWSL_K(w6bb) * l22 - GWSL_K(wlog) * lu));
+                 + ((GWSL_K(w6s) * s12 + GWSL_K(w6aa) * l11) + (GWSL_K(w6bb) * l22 - GWSL_K(wlog) * lu));
     // the series P and the two spin factors a1, a2 in pairs of terms (three levels, not a chain of seven)
     const T u4 = u2 * u2;
     const T p01 = GWSL_K(w0) * u + GWSL_K(w1), p23 = GWSL_K(w2) * u + w3, p45 = w4 * u + w5, p67 = w6 * u + GWSL_K(w7);
-    const T a1h = GWSL_K(a3) * u + m1a, a1l = GWSL_K(a5) * u + m1b, a2h = GWSL_K(b3) * u + m2a, a2l = GWSL_K(b5) * u + m2b;
+    const T a1h = GWSL_K(a3) * u + m1a, a1l = GWSL_K(a5) * u + m1b, a2h = GWSL_K(b3) * u + m2a,
+            a2l = GWSL_K(b5) * u + m2b;
     const T b1 = T(-0.5) * u2 - GWSL_K(c1), b2 = T(0.5) * u2 + GWSL_K(c2);
     const T e1 = GWSL_K(eta) * (u2 + GWSL_K(l1pn)), qc = T(1.0) + s * lz;
     const T ph = p01 * u2 + p23, pl = p45 * u2 + p67, a1 = a1h * u2 + a1l, a2 = a2h * u2 + a2l;
     const T lp = lx * p12[0] + ly * p12[1] + lz * p12[2];
     const T e1q = e1 * qc, wne = GWSL_K(wn) * e1;
     const T p = ph * u4 + pl;
-    const T r = T(1.0) / (wne * p * qc);      // the three quotients share one division
+    const T r = T(1.0) / (wne * p * qc);  // the three quotients share one division
     // the three vectors, one operation of every component at a time
     T g1[3], g2[3], q1[3], q2[3], ql[3];
     for (int i = 0; i < 3; ++i) g1[i] = a1 * p1[i];
     for (int i = 0; i < 3; ++i) g2[i] = a2 * p2[i];
-    for (int i = 0; i < 3; ++i) ql[i] = p12[i] - lp * y[i];    // s1 x s2, its part normal to l
+    for (int i = 0; i < 3; ++i) ql[i] = p12[i] - lp * y[i];  // s1 x s2, its part normal to l
     for (int i = 0; i < 3; ++i) q1[i] = g1[i] + b1 * p12[i];
     for (int i = 0; i < 3; ++i) q2[i] = g2[i] + b2 * p12[i];
     for (int i = 0; i < 3; ++i) ql[i] = (g1[i] + g2[i]) + GWSL_K(cs) * ql[i];
@@ -290,43 +345,45 @@ GWSL_HD double energy(const double* c, double u, const double* y) {
     const double lx = y[0], ly = y[1], lz = y[2];
     const double ax = y[3], ay = y[4], az = y[5], bx = y[6], by = y[7], bz = y[8];
     const double ls1 = lx * ax + ly * ay + lz * az, ls2 = lx * bx + ly * by + lz * bz;
-    const double s12 = ax * bx + ay * by + az * bz, s1s = ax * ax + ay * ay + az * az, s2s = bx * bx + by * by + bz * bz;
+    const double s12 = ax * bx + ay * by + az * bz, s1s = ax * ax + ay * ay + az * az,
+                 s2s = bx * bx + by * by + bz * bz;
     const double e6 = c[E6_S1S2] * s12 + c[E6_S1OS2O] * ls1 * ls2 + c[E6_S1S1] * s1s + c[E6_S2S2] * s2s
-                    + c[E6_S1OS1O] * ls1 * ls1 + c[E6_S2OS2O] * ls2 * ls2;
+                      + c[E6_S1OS1O] * ls1 * ls1 + c[E6_S2OS2O] * ls2 * ls2;
     const double e5 = c[E5_S1O] * ls1 + c[E5_S2O] * ls2;
     const double e4 = c[E4_S1S2] * s12 + c[E4_S1OS2O] * ls1 * ls2 + c[E4_S1S1] * s1s + c[E4_S2S2] * s2s
-                    + c[E4_S1OS1O] * ls1 * ls1 + c[E4_S2OS2O] * ls2 * ls2;
+                      + c[E4_S1OS1O] * ls1 * ls1 + c[E4_S2OS2O] * ls2 * ls2;
     const double e3 = c[E3_S1O] * ls1 + c[E3_S2O] * ls2;
     const double* e = c + E;
     return (((((2.0 * u * u + 4.0 * e[2]) * u + 5.0 * (e[3] + e3)) * u + 6.0 * (e[4] + e4)) * u + 7.0 * (e[5] + e5)) * u
-            + 8.0 * (e[6] + e6)) * u
-         + 9.0 * e[7];
+            + 8.0 * (e[6] + e6))
+               * u
+           + 9.0 * e[7];
 }
 
 // ---------------------------------------------------------------------------------------------- the row of a source
 // Everything the solve and the angles need of a source
 struct SpinTaylorRow {
-    double y0[9];               // l, s1, s2 at f_ref in the J frame
-    double x_ref;               // x = 1 / (pi M f) at f_ref
-    double x_lo;                // x at the end of side 0
-    double x_cut;               // x at f_cut, LAL's end of the integration
-    double x_start;             // x at LAL's start of the angles: the lower of its flow and f_MECO
-    double shift;               // the offset of LAL's grid of gamma, in Mf
-    double mf_ref;              // Mf at f_ref
-    double gx0;                 // the first node of LAL's grid of gamma, in Mf
-    double top;                 // the largest Mf at which gamma is needed
-    double rd_limit;            // f_RING - f_DAMP of the precessing remnant, in Mf
-    double meco;                // 1.02 f_MECO, in Mf
-    double kappa;               // 2 pi (f_DAMP(2,1) - f_DAMP(2,2)) of the precessing remnant
-    double alpha_off;           // alpha0 - alpha(f_ref)
-    double eps0;                // epsilon0
-    double dmf;                 // the frequency step of the data, in Mf
-    double final_spin;          // the final spin of the modes (PhenomXPFinalSpinMod 2, limited to 1)
-    double frame[3];            // kappa, theta_J and phi_J: the rotation from the L frame at f_ref to the J frame
-    bool rule;                  // LAL's rule on its first time sample can fail for this source (solve_side tests it)
-    bool back;                  // LAL's backward integration may have fewer than 11 samples: side 0 ends at its end
-    bool msa;                   // the MSA angles: LAL's fallback where the SpinTaylor angles cannot be found
-    double coef[t4::N_COEF];    // the SpinTaylorT4 coefficients
+    double y0[9];             // l, s1, s2 at f_ref in the J frame
+    double x_ref;             // x = 1 / (pi M f) at f_ref
+    double x_lo;              // x at the end of side 0
+    double x_cut;             // x at f_cut, LAL's end of the integration
+    double x_start;           // x at LAL's start of the angles: the lower of its flow and f_MECO
+    double shift;             // the offset of LAL's grid of gamma, in Mf
+    double mf_ref;            // Mf at f_ref
+    double gx0;               // the first node of LAL's grid of gamma, in Mf
+    double top;               // the largest Mf at which gamma is needed
+    double rd_limit;          // f_RING - f_DAMP of the precessing remnant, in Mf
+    double meco;              // 1.02 f_MECO, in Mf
+    double kappa;             // 2 pi (f_DAMP(2,1) - f_DAMP(2,2)) of the precessing remnant
+    double alpha_off;         // alpha0 - alpha(f_ref)
+    double eps0;              // epsilon0
+    double dmf;               // the frequency step of the data, in Mf
+    double final_spin;        // the final spin of the modes (PhenomXPFinalSpinMod 2, limited to 1)
+    double frame[3];          // kappa, theta_J and phi_J: the rotation from the L frame at f_ref to the J frame
+    bool rule;                // LAL's rule on its first time sample can fail for this source (solve_side tests it)
+    bool back;                // LAL's backward integration may have fewer than 11 samples: side 0 ends at its end
+    bool msa;                 // the MSA angles: LAL's fallback where the SpinTaylor angles cannot be found
+    double coef[t4::N_COEF];  // the SpinTaylorT4 coefficients
 };
 
 // LAL's start of the angles: its flow = (f_min - 3 delta_f) / 2, or f_MECO when that is lower (the heaviest sources)
@@ -335,8 +392,9 @@ GWSL_HD double angles_start(double eta, double chi1z, double chi2z, double m_sec
 }
 
 // The row of a source. m1 >= m2 [solar masses]; chi1, chi2: the spins in the L frame at f_ref; f_min, delta_f: the
-// lowest frequency and the frequency step of the data, which set LAL's start of the angles and its grid of gamma; f_top:
-// the largest frequency of the data [Hz]; lal_end: LAL's last time sample from its own integration (spintaylor_end).
+// lowest frequency and the frequency step of the data, which set LAL's start of the angles and its grid of gamma;
+// f_top: the largest frequency of the data [Hz]; lal_end: LAL's last time sample from its own integration
+// (spintaylor_end).
 GWSL_HD void spintaylor_row(double m1, double m2, const double* chi1, const double* chi2, double phi_ref,
                             double inclination, double f_ref, double f_min, double delta_f, double f_top, bool lal_end,
                             SpinTaylorRow* row) {
@@ -346,7 +404,8 @@ GWSL_HD void spintaylor_row(double m1, double m2, const double* chi1, const doub
     t4_coefficients(m1, m2, row->coef);
     // the remnant: of aligned spins for f_cut, with the in-plane spins (PhenomXPFinalSpinMod 2) for the MRD angles
     {
-        const double af = final_spin_aligned(eta, chi1[2], chi2[2]), mass = 1.0 - radiated_energy(eta, chi1[2], chi2[2]);
+        const double af = final_spin_aligned(eta, chi1[2], chi2[2]),
+                     mass = 1.0 - radiated_energy(eta, chi1[2], chi2[2]);
         const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0)), qf = 0.5 * (1.0 + delta);
         const double sx = chi1[0] * a2 + chi2[0] * b2, sy = chi1[1] * a2 + chi2[1] * b2;
         const double perp = sqrt(sx * sx + sy * sy) / a2 * qf * qf;
@@ -382,7 +441,8 @@ GWSL_HD void spintaylor_row(double m1, double m2, const double* chi1, const doub
     {
         const double chi = fabs(fabs(chi1[2]) > fabs(chi2[2]) ? chi1[2] : chi2[2]);
         const double ms = total * MSUN * G_SI / (C_SI * C_SI * C_SI);
-        const double k0 = fabs(-5.0 * ms / (256.0 * eta)), k2 = 7.43 / 2.52 + 11.0 / 3.0 * eta, k3 = (226.0 / 15.0) * chi;
+        const double k0 = fabs(-5.0 * ms / (256.0 * eta)), k2 = 7.43 / 2.52 + 11.0 / 3.0 * eta,
+                     k3 = (226.0 / 15.0) * chi;
         const double k4 = 3.058673 / 0.508032 + 5.429 / 0.504 * eta + 6.17 / 0.72 * eta * eta;
         const double w = cbrt(PI * G_SI * total * MSUN * f_ref) / C_SI, w2 = w * w, w8 = w2 * w2 * w2 * w2;
         const double length = k0 / w8 * (1.0 + (k2 + (k3 + k4 * w) * w) * w2);
@@ -396,17 +456,18 @@ GWSL_HD void spintaylor_row(double m1, double m2, const double* chi1, const doub
     row->dmf = delta_f * MTSUN * total;
     // LAL's rule on its first time sample (solve_side) can fail only when LAL passes the 0.5 Hz below its start of the
     // angles in less than 2 of its sample intervals. The time here is the leading order, t / M = 5 u^8 / (256 eta);
-    // 8 intervals leave a factor 4 for the higher orders. With lal_end, the place where LAL restarts its integration for
-    // the end of the inspiral (spintaylor_end) depends on the samples of its backward integration only when that has
-    // fewer than 11; 44 intervals from f_ref leave the same factor. Where neither can happen, side 0 ends at the start of
-    // the angles (nothing reads the nodes below it), or 2% below f_ref when f_ref is there, so that the side has a length.
+    // 8 intervals leave a factor 4 for the higher orders. With lal_end, the place where LAL restarts its integration
+    // for the end of the inspiral (spintaylor_end) depends on the samples of its backward integration only when that
+    // has fewer than 11; 44 intervals from f_ref leave the same factor. Where neither can happen, side 0 ends at the
+    // start of the angles (nothing reads the nodes below it), or 2% below f_ref when f_ref is there, so that the side
+    // has a length.
     {
         const double x_stop = 1.0 / (PI * m_sec * (f_start - 0.5)), u_stop = cbrt(x_stop), u_start = cbrt(row->x_start);
         const double u_ref = cbrt(row->x_ref), s4 = (u_stop * u_stop) * (u_stop * u_stop);
         const double f4 = (u_start * u_start) * (u_start * u_start), r4 = (u_ref * u_ref) * (u_ref * u_ref);
         const double dt = 5.0 * PI * row->x_cut, lead = 5.0 / (256.0 * eta);
         const bool sure = lead * (s4 * s4 - f4 * f4) >= 8.0 * dt
-                       || fabs(f_ref - f_start) < 1.1920929e-7;     // f_ref at the start: LAL has no backward solve
+                          || fabs(f_ref - f_start) < 1.1920929e-7;  // f_ref at the start: LAL has no backward solve
         row->rule = !sure;
         row->back = lal_end && !(lead * (s4 * s4 - r4 * r4) >= 44.0 * dt);
         row->x_lo = row->rule || row->back ? x_stop : 1.0 / (PI * m_sec * fmin(f_start, 0.98 * f_ref));
@@ -438,18 +499,29 @@ struct NodeSlots {
     double* u[2];
     double* c[2];
     double* t[2];
-    int capacity;           // the nodes of a slot
+    int capacity;  // the nodes of a slot
 };
+
+// The number of doubles that slots of `capacity` nodes a side take.
+GWSL_HD size_t node_doubles(int capacity) { return (size_t)2 * capacity * (1 + NODE + NODE_T); }
+
+// The slots of `capacity` nodes a side, in memory of node_doubles(capacity) doubles.
+GWSL_HD NodeSlots node_slots(double* m, int capacity) {
+    return {{m, m + capacity},
+            {m + 2 * capacity, m + (2 + NODE) * capacity},
+            {m + (2 + 2 * NODE) * capacity, m + (2 + 2 * NODE + NODE_T) * capacity},
+            capacity};
+}
 
 enum { VALID = 0, NO_SOLVE = 1, FULL = 2, FAILED = 3 };
 
 struct SideResult {
-    int count;              // the nodes
-    int status;             // VALID, NO_SOLVE (LAL takes the MSA angles), FULL or FAILED
-    double u_end;           // the end of the solution: below the start of the angles, the energy root, or f_cut
+    int count;     // the nodes
+    int status;    // VALID, NO_SOLVE (LAL takes the MSA angles), FULL or FAILED
+    double u_end;  // the end of the solution: below the start of the angles, the energy root, or f_cut
     double u_ref;
-    double t_end;           // the time at u_end from f_ref, in units of the total mass
-    double last;            // side 1: the index of the last time sample (dt = 0.5 / f_cut), LAL's after spintaylor_end
+    double t_end;  // the time at u_end from f_ref, in units of the total mass
+    double last;   // side 1: the index of the last time sample (dt = 0.5 / f_cut), LAL's after spintaylor_end
 };
 
 // The pair 5(4) of Tsitouras: its stages, its error weights and its dense output. The coefficient of theta^(j + 1)
@@ -458,24 +530,31 @@ struct Tsitouras {
     double a[7][6], c[7], e[7], d[7][3];
 };
 
-#define GWSL_TSITOURAS                                                                                                \
-    {{{0, 0, 0, 0, 0, 0},                                                                                              \
-      {0.161, 0, 0, 0, 0, 0},                                                                                          \
-      {-0.008480655492356989, 0.335480655492357, 0, 0, 0, 0},                                                          \
-      {2.8971530571054935, -6.359448489975075, 4.3622954328695815, 0, 0, 0},                                           \
-      {5.325864828439257, -11.748883564062828, 7.4955393428898365, -0.09249506636175525, 0, 0},                        \
-      {5.86145544294642, -12.92096931784711, 8.159367898576159, -0.071584973281401, -0.028269050394068383, 0},         \
-      {0.09646076681806523, 0.01, 0.4798896504144996, 1.379008574103742, -3.2900695154360807, 2.324710524099774}},     \
-     {0.0, 0.161, 0.327, 0.9, 0.9800255409045097, 1.0, 1.0},                                                           \
-     {0.0017800110522257773, 0.0008164344596567463, -0.007880878010261994, 0.1447110071732629, -0.5823571654525552,    \
-      0.45808210592918686, -1.0 / 66.0},                                                                               \
-     {{-2.763706197274826, 2.9132554618219126, -1.0530884977290216},                                                   \
-      {0.13169999999999998, -0.2234, 0.1017},                                                                          \
-      {3.930296236894751, -5.941033872131505, 2.490627285651253},                                                      \
-      {-12.411077166933676, 30.338188630282318, -16.548102889244902},                                                  \
-      {37.50931341651104, -88.1789048947664, 47.37952196281928},                                                       \
-      {-27.896526289197286, 65.09189467479368, -34.87065786149661},                                                    \
-      {1.5, -4.0, 2.5}}}
+#define GWSL_TSITOURAS                                                                                                 \
+    {                                                                                                                  \
+        {{0, 0, 0, 0, 0, 0},                                                                                           \
+         {0.161, 0, 0, 0, 0, 0},                                                                                       \
+         {-0.008480655492356989, 0.335480655492357, 0, 0, 0, 0},                                                       \
+         {2.8971530571054935, -6.359448489975075, 4.3622954328695815, 0, 0, 0},                                        \
+         {5.325864828439257, -11.748883564062828, 7.4955393428898365, -0.09249506636175525, 0, 0},                     \
+         {5.86145544294642, -12.92096931784711, 8.159367898576159, -0.071584973281401, -0.028269050394068383, 0},      \
+         {0.09646076681806523, 0.01, 0.4798896504144996, 1.379008574103742, -3.2900695154360807, 2.324710524099774}},  \
+            {0.0, 0.161, 0.327, 0.9, 0.9800255409045097, 1.0, 1.0},                                                    \
+            {0.0017800110522257773,                                                                                    \
+             0.0008164344596567463,                                                                                    \
+             -0.007880878010261994,                                                                                    \
+             0.1447110071732629,                                                                                       \
+             -0.5823571654525552,                                                                                      \
+             0.45808210592918686,                                                                                      \
+             -1.0 / 66.0},                                                                                             \
+        {                                                                                                              \
+            {-2.763706197274826, 2.9132554618219126, -1.0530884977290216}, {0.13169999999999998, -0.2234, 0.1017},     \
+                {3.930296236894751, -5.941033872131505, 2.490627285651253},                                            \
+                {-12.411077166933676, 30.338188630282318, -16.548102889244902},                                        \
+                {37.50931341651104, -88.1789048947664, 47.37952196281928},                                             \
+                {-27.896526289197286, 65.09189467479368, -34.87065786149661}, {1.5, -4.0, 2.5}                         \
+        }                                                                                                              \
+    }
 
 // The table in the constant memory of the GPU, and in ordinary memory for the CPU
 #ifdef __CUDACC__
@@ -498,8 +577,8 @@ constexpr int LANE_WORDS = 70 + N_CONSTS + 7;
 
 // The solve of one side of a source, to its slot. tol: the absolute tolerance of a step, for every component. K: the
 // precision of the right-hand side, the sums of the stages, the error estimate and the dense output of l and G (float
-// on the GPU, whose double-precision pipe is narrow); the state, u, the step and the time are double precision. lane: the
-// LANE_WORDS words of the solve, `stride` apart (a value of precision K in the first half of its word).
+// on the GPU, whose double-precision pipe is narrow); the state, u, the step and the time are double precision. lane:
+// the LANE_WORDS words of the solve, `stride` apart (a value of precision K in the first half of its word).
 template <class K = double>
 GWSL_HD SideResult solve_side(const SpinTaylorRow& row, int side, double tol, const NodeSlots& slots, double* lane,
                               int stride) {
@@ -509,7 +588,7 @@ GWSL_HD SideResult solve_side(const SpinTaylorRow& row, int side, double tol, co
     double* node_u = slots.u[side];
     double* node_c = slots.c[side];
     double* node_t = slots.t[side];
-    const int capacity = slots.capacity - (side == 1 ? TAIL_NODES : 0);     // the nodes of the tail follow side 1's
+    const int capacity = slots.capacity - (side == 1 ? TAIL_NODES : 0);  // the nodes of the tail follow side 1's
     double y[10], w[10];
     K f[10], ft;
     auto k = [&](int st, int i) -> K& { return *reinterpret_cast<K*>(lane + (long)(st * 10 + i) * stride); };
@@ -624,13 +703,13 @@ GWSL_HD SideResult solve_side(const SpinTaylorRow& row, int side, double tol, co
                 o[0] = t;
                 o[1] = hu * (0.9999999999999998 * kt0);
                 for (int j = 0; j < 3; ++j) o[2 + j] = hu * dt[j];
-                for (int i = 0; i < 6; ++i) o[5 + i] = y[3 + i];    // the spins at the start of the node
+                for (int i = 0; i < 6; ++i) o[5 + i] = y[3 + i];  // the spins at the start of the node
             }
             // the time at the end of the step: the quartic of the node at 1, so that the nodes join
             const double* nt = node_t + (long)r.count * NODE_T;
             const double t_new = t + ((nt[1] + nt[2]) + (nt[3] + nt[4]));
             ++r.count;
-            if (side == 1 && energy(c, u + hu, w) < 0.0) {      // the energy test fails in this step
+            if (side == 1 && energy(c, u + hu, w) < 0.0) {  // the energy test fails in this step
                 crossed = true;
                 break;
             }
@@ -650,7 +729,7 @@ GWSL_HD SideResult solve_side(const SpinTaylorRow& row, int side, double tol, co
             t = t_new;
             for (int i = 0; i < 10; ++i) {
                 y[i] = w[i];
-                k(0, i) = f[i];     // f holds stage 7, the derivative at the new state
+                k(0, i) = f[i];  // f holds stage 7, the derivative at the new state
             }
             kt[0] = (double)ft;
         }
@@ -679,7 +758,8 @@ GWSL_HD SideResult solve_side(const SpinTaylorRow& row, int side, double tol, co
             double th = b - fb * (b - a) / (fb - fa);
             if (!(th > fmin(a, b) && th < fmax(a, b))) th = 0.5 * (a + b);
             double yt[9];
-            for (int i = 0; i < 9; ++i) yt[i] = y[i] + th * (co[i][0] + th * (co[i][1] + th * (co[i][2] + th * co[i][3])));
+            for (int i = 0; i < 9; ++i)
+                yt[i] = y[i] + th * (co[i][0] + th * (co[i][1] + th * (co[i][2] + th * co[i][3])));
             const double ft2 = energy(c, u + th * hu, yt);
             if (fabs(ft2) < f_best) {
                 f_best = fabs(ft2);
@@ -740,8 +820,8 @@ GWSL_HD SideResult solve_side(const SpinTaylorRow& row, int side, double tol, co
 // then that integration is run too.
 
 namespace lal {
-constexpr int NY = 14;              // phi, omega, LNhat, S1, S2, E1
-constexpr double TOL = 1e-12;       // LAL_ST4_ABSOLUTE_TOLERANCE = LAL_ST4_RELATIVE_TOLERANCE
+constexpr int NY = 14;         // phi, omega, LNhat, S1, S2, E1
+constexpr double TOL = 1e-12;  // LAL_ST4_ABSOLUTE_TOLERANCE = LAL_ST4_RELATIVE_TOLERANCE
 constexpr int FINE_ATTEMPTS = 20000, COARSE_ATTEMPTS = 200000;
 }  // namespace lal
 
@@ -754,19 +834,31 @@ GWSL_HD void lal_rhs(const double* c, const double* y, double* f) {
     const double* s2 = y + 8;
     const double* e1 = y + 11;
     const double v = cbrt(omega), v2 = v * v, v11 = omega * omega * omega * v2;
-    const double ls1 = ln[0] * s1[0] + ln[1] * s1[1] + ln[2] * s1[2], ls2 = ln[0] * s2[0] + ln[1] * s2[1] + ln[2] * s2[2];
+    const double ls1 = ln[0] * s1[0] + ln[1] * s1[1] + ln[2] * s1[2],
+                 ls2 = ln[0] * s2[0] + ln[1] * s2[1] + ln[2] * s2[2];
     const double s12 = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2];
-    const double s1s = s1[0] * s1[0] + s1[1] * s1[1] + s1[2] * s1[2], s2s = s2[0] * s2[0] + s2[1] * s2[1] + s2[2] * s2[2];
+    const double s1s = s1[0] * s1[0] + s1[1] * s1[1] + s1[2] * s1[2],
+                 s2s = s2[0] * s2[0] + s2[1] * s2[1] + s2[2] * s2[2];
     const double wspin6 = c[W6_S1O] * ls1 + c[W6_S2O] * ls2 + c[W6_S1OS2O] * ls1 * ls2 + c[W6_S1S2] * s12
-                        + c[W6_S1S1] * s1s + c[W6_S2S2] * s2s + c[W6_S1OS1O] * ls1 * ls1 + c[W6_S2OS2O] * ls2 * ls2;
+                          + c[W6_S1S1] * s1s + c[W6_S2S2] * s2s + c[W6_S1OS1O] * ls1 * ls1 + c[W6_S2OS2O] * ls2 * ls2;
     const double wspin5 = c[W5_S1O] * ls1 + c[W5_S2O] * ls2;
     const double wspin4 = c[W4_S1S2] * s12 + c[W4_S1OS2O] * ls1 * ls2 + c[W4_S1S1] * s1s + c[W4_S2S2] * s2s
-                        + c[W4_S1OS1O] * ls1 * ls1 + c[W4_S2OS2O] * ls2 * ls2;
+                          + c[W4_S1OS1O] * ls1 * ls1 + c[W4_S2OS2O] * ls2 * ls2;
     const double wspin3 = c[W3_S1O] * ls1 + c[W3_S2O] * ls2;
     const double* w = c + W;
     f[1] = c[W_NEWT] * v11
-         * (w[0] + v * (w[1] + v * (w[2] + v * (w[3] + wspin3 + v * (w[4] + wspin4 + v * (w[5] + wspin5
-            + v * (w[6] + wspin6 + c[W_LOG] * log(v) + v * w[7])))))));
+           * (w[0]
+              + v
+                    * (w[1]
+                       + v
+                             * (w[2]
+                                + v
+                                      * (w[3] + wspin3
+                                         + v
+                                               * (w[4] + wspin4
+                                                  + v
+                                                        * (w[5] + wspin5
+                                                           + v * (w[6] + wspin6 + c[W_LOG] * log(v) + v * w[7])))))));
     const double omega2 = omega * omega, v5 = omega * v2, v7 = omega2 * v, v8 = omega2 * v2;
     const double c1[3] = {ln[1] * s1[2] - ln[2] * s1[1], ln[2] * s1[0] - ln[0] * s1[2], ln[0] * s1[1] - ln[1] * s1[0]};
     const double c2[3] = {ln[1] * s2[2] - ln[2] * s2[1], ln[2] * s2[0] - ln[0] * s2[2], ln[0] * s2[1] - ln[1] * s2[0]};
@@ -801,7 +893,8 @@ GWSL_HD void lal_rhs(const double* c, const double* y, double* f) {
     f[12] = om[2] * e1[0] - om[0] * e1[2];
     f[13] = om[0] * e1[1] - om[1] * e1[0];
     const double k1 = c[OMEGA_SHIFT_S1], k2 = c[OMEGA_SHIFT_S2];
-    const double shift = -0.25 * (k1 * k1 * (s1s - ls1 * ls1) + k2 * k2 * (s2s - ls2 * ls2) + 2.0 * k1 * k2 * (s12 - ls1 * ls2));
+    const double shift =
+        -0.25 * (k1 * k1 * (s1s - ls1 * ls1) + k2 * k2 * (s2s - ls2 * ls2) + 2.0 * k1 * k2 * (s12 - ls1 * ls2));
     f[0] = omega * (1.0 + omega * omega * shift);
 }
 
@@ -812,30 +905,39 @@ GWSL_HD double lal_energy_test(const double* c, const double* y) {
     const double* s1 = y + 5;
     const double* s2 = y + 8;
     const double v = cbrt(y[1]);
-    const double ls1 = ln[0] * s1[0] + ln[1] * s1[1] + ln[2] * s1[2], ls2 = ln[0] * s2[0] + ln[1] * s2[1] + ln[2] * s2[2];
+    const double ls1 = ln[0] * s1[0] + ln[1] * s1[1] + ln[2] * s1[2],
+                 ls2 = ln[0] * s2[0] + ln[1] * s2[1] + ln[2] * s2[2];
     const double s12 = s1[0] * s2[0] + s1[1] * s2[1] + s1[2] * s2[2];
-    const double s1s = s1[0] * s1[0] + s1[1] * s1[1] + s1[2] * s1[2], s2s = s2[0] * s2[0] + s2[1] * s2[1] + s2[2] * s2[2];
+    const double s1s = s1[0] * s1[0] + s1[1] * s1[1] + s1[2] * s1[2],
+                 s2s = s2[0] * s2[0] + s2[1] * s2[1] + s2[2] * s2[2];
     const double e6 = c[E6_S1S2] * s12 + c[E6_S1OS2O] * ls1 * ls2 + c[E6_S1S1] * s1s + c[E6_S2S2] * s2s
-                    + c[E6_S1OS1O] * ls1 * ls1 + c[E6_S2OS2O] * ls2 * ls2;
+                      + c[E6_S1OS1O] * ls1 * ls1 + c[E6_S2OS2O] * ls2 * ls2;
     const double e5 = c[E5_S1O] * ls1 + c[E5_S2O] * ls2;
     const double e4 = c[E4_S1S2] * s12 + c[E4_S1OS2O] * ls1 * ls2 + c[E4_S1S1] * s1s + c[E4_S2S2] * s2s
-                    + c[E4_S1OS1O] * ls1 * ls1 + c[E4_S2OS2O] * ls2 * ls2;
+                      + c[E4_S1OS1O] * ls1 * ls1 + c[E4_S2OS2O] * ls2 * ls2;
     const double e3 = c[E3_S1O] * ls1 + c[E3_S2O] * ls2;
     const double* e = c + E;
-    return 2.0 + v * v * (4.0 * e[2] + v * (5.0 * (e[3] + e3) + v * (6.0 * (e[4] + e4)
-                          + v * (7.0 * (e[5] + e5) + v * (8.0 * (e[6] + e6) + v * (9.0 * e[7]))))));
+    return 2.0
+           + v * v
+                 * (4.0 * e[2]
+                    + v
+                          * (5.0 * (e[3] + e3)
+                             + v
+                                   * (6.0 * (e[4] + e4)
+                                      + v * (7.0 * (e[5] + e5) + v * (8.0 * (e[6] + e6) + v * (9.0 * e[7]))))));
 }
 
 struct LalEnd {
-    bool ok;            // the integration ended as LAL's does, within the attempts
-    int samples;        // LAL's time samples, k dt from the start for k = 0 .. samples - 1
-    double h;           // the length of the last step
+    bool ok;      // the integration ended as LAL's does, within the attempts
+    int samples;  // LAL's time samples, k dt from the start for k = 0 .. samples - 1
+    double h;     // the length of the last step
 };
 
 // One step of GSL's rkf45 from y with its slope k1: the new state yn, the last stage k6, and rmax of GSL's standard
 // control (gsl_odeiv_control_y_new, tolerances 1e-12) of a method of order 5. Returns false where a stage has
 // omega <= 0, where LAL's derivatives fail.
-GWSL_HD bool lal_step(const double* c, const double* y, const double* k1, double h, double* yn, double* k6, double* rmax) {
+GWSL_HD bool lal_step(const double* c, const double* y, const double* k1, double h, double* yn, double* k6,
+                      double* rmax) {
     using lal::NY;
     constexpr double ah0 = 1.0 / 4.0, b3[2] = {3.0 / 32.0, 9.0 / 32.0};
     constexpr double b4[3] = {1932.0 / 2197.0, -7200.0 / 2197.0, 7296.0 / 2197.0};
@@ -844,7 +946,8 @@ GWSL_HD bool lal_step(const double* c, const double* y, const double* k1, double
                               -5643.0 / 20520.0};
     constexpr double c1 = 902880.0 / 7618050.0, c3 = 3953664.0 / 7618050.0, c4 = 3855735.0 / 7618050.0;
     constexpr double c5 = -1371249.0 / 7618050.0, c6 = 277020.0 / 7618050.0;
-    constexpr double ec1 = 1.0 / 360.0, ec3 = -128.0 / 4275.0, ec4 = -2197.0 / 75240.0, ec5 = 1.0 / 50.0, ec6 = 2.0 / 55.0;
+    constexpr double ec1 = 1.0 / 360.0, ec3 = -128.0 / 4275.0, ec4 = -2197.0 / 75240.0, ec5 = 1.0 / 50.0,
+                     ec6 = 2.0 / 55.0;
     double k2[NY], k3[NY], k4[NY], k5[NY], yt[NY];
     for (int i = 0; i < NY; ++i) yt[i] = y[i] + ah0 * h * k1[i];
     bool fail = !(yt[1] > 0.0);
@@ -885,14 +988,15 @@ GWSL_HD LalEnd lal_integrate(const double* c, const double* y0, double dt, doubl
     // the stopping test at the start (d omega / dt against 0 there)
     auto stops = [&](const double* s, double ddomega) {
         const double omega = s[1];
-        return omega > omega_end || lal_energy_test(c, s) < 0.0 || omega != omega || cbrt(omega) >= 1.0 || ddomega <= 0.0;
+        return omega > omega_end || lal_energy_test(c, s) < 0.0 || omega != omega || cbrt(omega) >= 1.0
+               || ddomega <= 0.0;
     };
     if (stops(y, k1[1])) {
         r.ok = true;
         return r;
     }
     double prev = k1[1], t = 0.0, t_old = 0.0, h = dt;
-    double o_old = 0.0, d_old = 0.0, o_new = 0.0, d6 = 0.0;     // omega and its slopes in the last step (Hermite)
+    double o_old = 0.0, d_old = 0.0, o_new = 0.0, d6 = 0.0;  // omega and its slopes in the last step (Hermite)
     bool freq = false, ended = false;
     int retries = 6;
     for (int a = 0; a < attempts; ++a) {
@@ -913,7 +1017,7 @@ GWSL_HD LalEnd lal_integrate(const double* c, const double* y0, double dt, doubl
         double h_new = h;
         if (rmax > 1.1) {
             h_new = fmax(0.9 / pow(rmax, 1.0 / 5.0), 0.2) * h;
-            if (fabs(h_new) < fabs(h) && (t + h) + h_new != t + h) {     // the step is rejected and tried again
+            if (fabs(h_new) < fabs(h) && (t + h) + h_new != t + h) {  // the step is rejected and tried again
                 h = h_new;
                 continue;
             }
@@ -1015,8 +1119,8 @@ GWSL_HD void lal_state_at(const SpinTaylorRow& row, const NodeSlots& slots, cons
     const double u = u0 + hs;
     const Vec3 ln = from_j(row, {w[0], w[1], w[2]}), s1 = from_j(row, {w[3], w[4], w[5]});
     const Vec3 s2 = from_j(row, {w[6], w[7], w[8]}), e1 = from_j(row, e1_of(w, w[9] - s * atan2(w[1], w[0]), psi0));
-    const double v[lal::NY] = {0.0, 1.0 / (u * u * u), ln.x, ln.y, ln.z, s1.x, s1.y, s1.z, s2.x, s2.y, s2.z,
-                               e1.x, e1.y, e1.z};
+    const double v[lal::NY] = {0.0, 1.0 / (u * u * u), ln.x, ln.y, ln.z, s1.x, s1.y, s1.z, s2.x, s2.y, s2.z, e1.x, e1.y,
+                               e1.z};
     for (int i = 0; i < lal::NY; ++i) y[i] = v[i];
 }
 
@@ -1044,7 +1148,7 @@ GWSL_HD bool spintaylor_end_needed(const SpinTaylorRow& row, const NodeSlots& sl
                                    double* h_max = nullptr) {
     const double dt = 0.5 * PI * row.x_cut, t = r[1].t_end;
     if (h_max) *h_max = 0.0;
-    if (!(r[1].u_end != cbrt(row.x_cut))) return true;      // the solve ends at f_cut
+    if (!(r[1].u_end != cbrt(row.x_cut))) return true;  // the solve ends at f_cut
     const double k = ceil(t / dt), after = k * dt - t, before = t - (k - 1.0) * dt, margin = 1e-3 * dt;
     if (before < margin) return true;
     double y[lal::NY], k1[lal::NY], yn[lal::NY], k6[lal::NY], rmax;
@@ -1061,8 +1165,7 @@ GWSL_HD bool spintaylor_end_needed(const SpinTaylorRow& row, const NodeSlots& sl
 // LAL's last time sample, after the solve of both sides (each VALID): its index from f_ref on the grid of
 // dt = 0.5 / f_cut, to r[1].last. Where LAL's integration is not reproduced (it does not end within the attempts), the
 // last sample before the root of the test. h_last (or null): the length of LAL's last step, for the tests.
-GWSL_HD void spintaylor_end(const SpinTaylorRow& row, const NodeSlots& slots, SideResult* r,
-                            double* h_last = nullptr) {
+GWSL_HD void spintaylor_end(const SpinTaylorRow& row, const NodeSlots& slots, SideResult* r, double* h_last = nullptr) {
     const double dt = 0.5 * PI * row.x_cut, coarse = 10.0 * dt, omega_end = 1.0 / row.x_cut;
     r[1].last = ceil(r[1].t_end / dt) - 1.0;
     const double psi0 = e1_psi0(row);
@@ -1084,8 +1187,10 @@ GWSL_HD void spintaylor_end(const SpinTaylorRow& row, const NodeSlots& slots, Si
         // a forward sample just past the root, within LAL's last steps there: LAL's forward integration decides it
         if (!(nf * coarse - r[1].t_end < 4.0 * e.h)) break;
         double y0[lal::NY];
-        const Vec3 s1 = from_j(row, {row.y0[3], row.y0[4], row.y0[5]}), s2 = from_j(row, {row.y0[6], row.y0[7], row.y0[8]});
-        const double v[lal::NY] = {0.0, 1.0 / row.x_ref, 0.0, 0.0, 1.0, s1.x, s1.y, s1.z, s2.x, s2.y, s2.z, 1.0, 0.0, 0.0};
+        const Vec3 s1 = from_j(row, {row.y0[3], row.y0[4], row.y0[5]}),
+                   s2 = from_j(row, {row.y0[6], row.y0[7], row.y0[8]});
+        const double v[lal::NY] = {0.0, 1.0 / row.x_ref, 0.0, 0.0, 1.0, s1.x, s1.y, s1.z, s2.x, s2.y, s2.z, 1.0, 0.0,
+                                   0.0};
         for (int i = 0; i < lal::NY; ++i) y0[i] = v[i];
         const LalEnd f = lal_integrate(row.coef, y0, coarse, omega_end, lal::COARSE_ATTEMPTS);
         if (!f.ok || f.samples == nf) break;
@@ -1098,7 +1203,8 @@ GWSL_HD void spintaylor_end(const SpinTaylorRow& row, const NodeSlots& slots, Si
 // LAL's last time sample of a source with lal_end (xphm_st_setup): spintaylor_end, where spintaylor_end_needed asks for
 // it (gate) or always. The arguments are copies and the function is out of line on the CPU (GWSL_HD_OPTION), so that
 // the code of the set-up without the option, and its rounding, is that of the set-up before the option.
-GWSL_HD_OPTION double spintaylor_last(SpinTaylorRow row, NodeSlots slots, SideResult side0, SideResult side1, bool gate) {
+GWSL_HD_OPTION double spintaylor_last(SpinTaylorRow row, NodeSlots slots, SideResult side0, SideResult side1,
+                                      bool gate) {
     SideResult r[2] = {side0, side1};
     if (!gate || spintaylor_end_needed(row, slots, r)) spintaylor_end(row, slots, r);
     return r[1].last;
@@ -1111,8 +1217,8 @@ struct Nodes {
     const double *u0, *u1;  // the places of the nodes of each side
     const double *c0, *c1;  // their coefficients
     int count0, count1;
-    int probes;             // the steps of the search: log2 of the capacity, or of the larger count
-    double u_ref;           // the two sides divide here
+    int probes;    // the steps of the search: log2 of the capacity, or of the larger count
+    double u_ref;  // the two sides divide here
 
     GWSL_HD const double* u(int side) const { return side ? u1 : u0; }
     GWSL_HD const double* c(int side) const { return side ? c1 : c0; }
@@ -1126,8 +1232,8 @@ GWSL_HD Nodes nodes_of(const NodeSlots& s, int count0, int count1, double u_ref)
 }
 
 struct Point {
-    double l[3], g, s;      // l, G, the chart sign
-    double dl[3];           // d l / d Mf
+    double l[3], g, s;  // l, G, the chart sign
+    double dl[3];       // d l / d Mf
 };
 
 // The node of u on its side. Past the last node of a side the last quartic continues. The search has the same number
@@ -1146,7 +1252,7 @@ GWSL_HD int node_index(const Nodes& n, double u, int side) {
 GWSL_HD Point node_point_at(const Nodes& n, double u, int side, int j) {
     const double* q = n.c(side) + (long)j * NODE;
     const double th = (u - n.u(side)[j]) * q[0];
-    const double slope = -(PI / 3.0) * (u * u) * (u * u) * q[0];    // d / d Mf = (d u / d Mf) (1 / h) d / d theta
+    const double slope = -(PI / 3.0) * (u * u) * (u * u) * q[0];  // d / d Mf = (d u / d Mf) (1 / h) d / d theta
     Point r;
     r.s = q[1];
     for (int i = 0; i < 3; ++i) {
@@ -1165,33 +1271,29 @@ GWSL_HD Point node_point(const Nodes& n, double u) {
     return node_point_at(n, u, side, node_index(n, u, side));
 }
 
-GWSL_HD Point node_point_mf(const Nodes& n, double mf) {
-    return node_point(n, inv_cbrt(PI * mf));
-}
+GWSL_HD Point node_point_mf(const Nodes& n, double mf) { return node_point(n, inv_cbrt(PI * mf)); }
 
 // a - 2 pi round(a / 2 pi)
-GWSL_HD double wrap(double a) {
-    return a - 2.0 * PI * rint(a * (0.5 / PI));
-}
+GWSL_HD double wrap(double a) { return a - 2.0 * PI * rint(a * (0.5 / PI)); }
 
 // -------------------------------------------------------------------------------- the end of the inspiral, the MRD
 // What the angles need besides the nodes: the end of the inspiral angles, LAL's MRD continuation, and the table of
 // its part of gamma
 struct SpinTaylorHead {
     int status;
-    int count[2];           // the nodes of side 0 and of side 1
-    double u_ref;           // u at f_ref, or at the first sample of the tail if that is below f_ref
-    double u_end, t_end;    // u and the time at the end of the solve (the root of the energy test, or f_cut)
-    double last;            // the index of the last time sample (LAL's with lal_end, spintaylor_end)
-    double x0;              // Mf of the first sample of the tail: the nodes above it are the spline of the tail
-    double f_max, f_trans, f_switch;    // LAL's end of the inspiral angles, the start of the MRD angles and of gamma
-    double alpha[3];        // alpha_MRD = -(a + b / Mf^4 + c / Mf^2)
-    double beta[4];         // beta_MRD = exp(-kappa Mf) (a / Mf^2 + b / Mf^3 + c / Mf^4) + offset
-    bool flat;              // cos(beta_MRD) = cos_sign
+    int count[2];         // the nodes of side 0 and of side 1
+    double u_ref;         // u at f_ref, or at the first sample of the tail if that is below f_ref
+    double u_end, t_end;  // u and the time at the end of the solve (the root of the energy test, or f_cut)
+    double last;          // the index of the last time sample (LAL's with lal_end, spintaylor_end)
+    double x0;            // Mf of the first sample of the tail: the nodes above it are the spline of the tail
+    double f_max, f_trans, f_switch;  // LAL's end of the inspiral angles, the start of the MRD angles and of gamma
+    double alpha[3];                  // alpha_MRD = -(a + b / Mf^4 + c / Mf^2)
+    double beta[4];                   // beta_MRD = exp(-kappa Mf) (a / Mf^2 + b / Mf^3 + c / Mf^4) + offset
+    bool flat;                        // cos(beta_MRD) = cos_sign
     double cos_sign;
-    double F_ref, F_switch; // F = gamma up to a constant at Mf_ref + shift and at f_switch
-    double q0, step, inv_step;          // the grid of the table in q = 1 / Mf^2
-    double table[2 * (TABLE + 1)];      // the MRD integral at the nodes of the table, then its derivative in q
+    double F_ref, F_switch;         // F = gamma up to a constant at Mf_ref + shift and at f_switch
+    double q0, step, inv_step;      // the grid of the table in q = 1 / Mf^2
+    double table[2 * (TABLE + 1)];  // the MRD integral at the nodes of the table, then its derivative in q
 };
 
 GWSL_HD double alpha_mrd(const SpinTaylorHead& h, double inv_mf) {
@@ -1204,10 +1306,10 @@ GWSL_HD double cos_beta_mrd(const SpinTaylorHead& h, double kappa, double mf, do
     return cos(exp(-mf * kappa) * i1 * i1 * (h.beta[0] + i1 * (h.beta[1] + i1 * h.beta[2])) + h.beta[3]);
 }
 
-// The integrand of the MRD part of gamma in q = 1 / Mf^2: cos(beta) d alpha / d q (alpha_MRD is a quadratic in q). On the
-// GPU cos(beta_MRD) is single precision, since the square root, exp and cos are most of the table's double-precision
-// work: beta is a small term plus 0 or pi, so the cosine of the small term, with the sign. The table's values then
-// differ by single-precision rounding.
+// The integrand of the MRD part of gamma in q = 1 / Mf^2: cos(beta) d alpha / d q (alpha_MRD is a quadratic in q). On
+// the GPU cos(beta_MRD) is single precision, since the square root, exp and cos are most of the table's
+// double-precision work: beta is a small term plus 0 or pi, so the cosine of the small term, with the sign. The table's
+// values then differ by single-precision rounding.
 GWSL_HD double mrd_integrand(const SpinTaylorHead& h, double kappa, double q) {
 #ifdef __CUDA_ARCH__
     double cb;
@@ -1234,7 +1336,8 @@ GWSL_HD double mrd_integral(const SpinTaylorHead& h, double q) {
     const double x = t - i, w = h.step;
     const double *v = h.table + i, *d = h.table + TABLE + 1 + i;
     const double x2 = x * x, x3 = x2 * x;
-    return (2 * x3 - 3 * x2 + 1) * v[0] + (x3 - 2 * x2 + x) * w * d[0] + (-2 * x3 + 3 * x2) * v[1] + (x3 - x2) * w * d[1];
+    return (2 * x3 - 3 * x2 + 1) * v[0] + (x3 - 2 * x2 + x) * w * d[0] + (-2 * x3 + 3 * x2) * v[1]
+           + (x3 - x2) * w * d[1];
 }
 
 // F = gamma up to a constant at Mf, with u = (pi Mf)^(-1/3): G - s alpha from the nodes up to the switch frequency,
@@ -1244,7 +1347,7 @@ GWSL_HD double gamma_F(const SpinTaylorHead& h, const Nodes& n, double mf, doubl
         const Point p = node_point(n, u);
         return p.g - p.s * atan2(p.l[1], p.l[0]);
     }
-    const double i1 = PI * (u * u * u);     // 1 / Mf
+    const double i1 = PI * (u * u * u);  // 1 / Mf
     return h.F_switch - mrd_integral(h, i1 * i1);
 }
 
@@ -1262,7 +1365,7 @@ struct TailSample {
     double dalpha, dcos_beta;   // their slopes in Mf
     double f;                   // F = G - s alpha
     double u;
-    int first;                  // the node after the one that holds the sample on side 1 (0: the sample is on side 0)
+    int first;  // the node after the one that holds the sample on side 1 (0: the sample is on side 0)
 };
 
 // An interval of the spline: alpha (its value, 3 coefficients in Mf from the start of the interval), cos(beta) (the
@@ -1271,10 +1374,10 @@ struct TailSample {
 constexpr int SEGMENT = 15;
 
 struct TailSpline {
-    double x[TAIL], u[TAIL];    // the knots; the last u is the end of the nodes of the tail (not below the last knot)
+    double x[TAIL], u[TAIL];  // the knots; the last u is the end of the nodes of the tail (not below the last knot)
     double seg[TAIL - 1][SEGMENT];
-    double f0;                  // F at the first sample, from the nodes
-    int first;                  // the first node of the tail in the slot of side 1
+    double f0;  // F at the first sample, from the nodes
+    int first;  // the first node of the tail in the slot of side 1
 };
 
 // Sample k of the TAIL last samples of LAL's time grid
@@ -1321,7 +1424,7 @@ GWSL_HD TailSample tail_sample(const SpinTaylorRow& row, const SpinTaylorHead& h
     r.x = 1.0 / (PI * u * u * u);
     r.alpha = atan2(l[1], l[0]);
     r.cos_beta = l[2];
-    r.dalpha = (l[0] * dl[1] - l[1] * dl[0]) / (l[0] * l[0] + l[1] * l[1] + 1e-300);    // aligned spins: 0, not 0 / 0
+    r.dalpha = (l[0] * dl[1] - l[1] * dl[0]) / (l[0] * l[0] + l[1] * l[1] + 1e-300);  // aligned spins: 0, not 0 / 0
     r.dcos_beta = dl[2];
     r.f = (b[0] + th * (b[1] + th * (b[2] + th * (b[3] + th * b[4])))) - q[1] * r.alpha;
     return r;
@@ -1448,8 +1551,9 @@ GWSL_HD void mrd_alpha(const TailSpline& sp, const Nodes& n, SpinTaylorHead* h) 
     const double f1 = 0.97 * fm, f2 = 0.99 * fm, f1s = f1 * f1, f2s = f2 * f2, f14 = f1s * f1s, f24 = f2s * f2s;
     const double alpha1 = -a1, alpha2 = -(a1 + wrap(a3 - a1)), dalpha1 = -da1;
     const double den = 2.0 * (f1s - f2s) * (f1s - f2s);
-    h->alpha[0] = (f1s * f1 * (f1 - f2) * (f1 + f2) * dalpha1 + 2.0 * (f14 - 2.0 * f1s * f2s) * alpha1 + 2.0 * f24 * alpha2)
-                / den;
+    h->alpha[0] =
+        (f1s * f1 * (f1 - f2) * (f1 + f2) * dalpha1 + 2.0 * (f14 - 2.0 * f1s * f2s) * alpha1 + 2.0 * f24 * alpha2)
+        / den;
     h->alpha[1] = (f14 * f2s * (f1 * (f1 - f2) * (f1 + f2) * dalpha1 + 2.0 * f2s * (-alpha1 + alpha2))) / den;
     h->alpha[2] = (f1s * (f1 * (-f14 + f24) * dalpha1 + 4.0 * f24 * (alpha1 - alpha2))) / den;
 }
@@ -1467,16 +1571,20 @@ GWSL_HD void mrd_beta(const SpinTaylorRow& row, const TailSpline& sp, const Node
     const double b1 = acos(fmin(1.0, fmax(-1.0, c1))), k2 = fmin(1.0, fmax(-1.0, c2)), b2 = acos(k2);
     const double arg = 1.0 - k2 * k2, db2 = -dc2 / sqrt(arg <= 0.0 ? 1.0 : arg);
     const double off = cm < 0.0 ? PI : 0.0, den = (f1 - f2) * (f1 - f2);
-    const double a = (-(ef1 * f14 * (off - b1))
-                      + ef2 * f2s * f2 * (f2 * (-f1 + f2) * db2 + (-(f2 * (3 + f2 * kappa)) + f1 * (4 + f2 * kappa)) * (off - b2)))
-                   / den;
-    const double b = (2 * ef1 * f14 * f2 * (off - b1)
-                      + ef2 * f2s * f2 * ((f1 - f2) * f2 * (f1 + f2) * db2
-                                          - (-(f2s * (2 + f2 * kappa)) + f1s * (4 + f2 * kappa)) * (off - b2)))
-                   / den;
-    const double cc = (-(ef1 * f14 * f2s * (off - b1))
-                       + ef2 * f1 * f2s * f2s * (f2 * (-f1 + f2) * db2 + (-(f2 * (2 + f2 * kappa)) + f1 * (3 + f2 * kappa)) * (off - b2)))
-                    / den;
+    const double a =
+        (-(ef1 * f14 * (off - b1))
+         + ef2 * f2s * f2 * (f2 * (-f1 + f2) * db2 + (-(f2 * (3 + f2 * kappa)) + f1 * (4 + f2 * kappa)) * (off - b2)))
+        / den;
+    const double b =
+        (2 * ef1 * f14 * f2 * (off - b1)
+         + ef2 * f2s * f2
+               * ((f1 - f2) * f2 * (f1 + f2) * db2 - (-(f2s * (2 + f2 * kappa)) + f1s * (4 + f2 * kappa)) * (off - b2)))
+        / den;
+    const double cc =
+        (-(ef1 * f14 * f2s * (off - b1))
+         + ef2 * f1 * f2s * f2s
+               * (f2 * (-f1 + f2) * db2 + (-(f2 * (2 + f2 * kappa)) + f1 * (3 + f2 * kappa)) * (off - b2)))
+        / den;
     h->beta[0] = flat ? 0.0 : a;
     h->beta[1] = flat ? 0.0 : b;
     h->beta[2] = flat ? 0.0 : cc;
@@ -1486,8 +1594,8 @@ GWSL_HD void mrd_beta(const SpinTaylorRow& row, const TailSpline& sp, const Node
 }
 
 // Point p of the tail (p < TAIL_POINTS): l and G of the spline there, G in the chart s = +1. The angles take alpha
-// from the direction of (l_x, l_y) only, so these are cos(alpha), sin(alpha). Each interval of the spline has 4 steps of
-// equal length in u; the nodes share their end points.
+// from the direction of (l_x, l_y) only, so these are cos(alpha), sin(alpha). Each interval of the spline has 4 steps
+// of equal length in u; the nodes share their end points.
 GWSL_HD void tail_point(const TailSpline& sp, int p, double* v) {
     const int i = p == TAIL_POINTS - 1 ? TAIL - 2 : p / 4, r = p - i * 4;
     const double u = sp.u[i] + (sp.u[i + 1] - sp.u[i]) * (r * 0.25);
@@ -1593,14 +1701,10 @@ struct NodeCursor {
     int side[2];
 };
 
-GWSL_HD NodeCursor node_cursor(const Nodes& n) {
-    return {{n.count(0) - 1, 0}};
-}
+GWSL_HD NodeCursor node_cursor(const Nodes& n) { return {{n.count(0) - 1, 0}}; }
 
 // A cursor that finds its first node by the search: for a single place (a GPU thread a frequency)
-GWSL_HD NodeCursor node_cursor_unset() {
-    return {{-1, -1}};
-}
+GWSL_HD NodeCursor node_cursor_unset() { return {{-1, -1}}; }
 
 struct NodeValue {
     double l[3], g, s;
@@ -1611,7 +1715,7 @@ GWSL_HD NodeValue node_value(const Nodes& n, double u, NodeCursor* cursor) {
     const double* nu = n.u(side);
     const int count = n.count(side);
     int j = cursor->side[side];
-    if (j < 0) j = node_index(n, u, side);     // a cursor without a place starts from the search
+    if (j < 0) j = node_index(n, u, side);  // a cursor without a place starts from the search
     if (j >= count) j = count - 1;
     if (side == 0) {
         while (j > 0 && nu[j] > u) --j;

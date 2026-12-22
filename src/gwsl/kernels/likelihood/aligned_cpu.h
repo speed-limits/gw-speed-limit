@@ -43,7 +43,8 @@ GWSL_HD void bin_terms(const float* y, float inv_width, float lower_re, float lo
     const float s_im = r0r * y[1] + r0i * y[0] + r1r * y[3] + r1i * y[2];
     out[0] = f_re * s_re - f_im * s_im;
     out[1] = f_re * s_im + f_im * s_re;
-    out[2] = f2 * (y[4] * (r0r * r0r + r0i * r0i) + 2.0f * y[5] * (r0r * r1r + r0i * r1i) + y[6] * (r1r * r1r + r1i * r1i));
+    out[2] =
+        f2 * (y[4] * (r0r * r0r + r0i * r0i) + 2.0f * y[5] * (r0r * r1r + r0i * r1i) + y[6] * (r1r * r1r + r1i * r1i));
 }
 
 // The bins of every detector (step 2) in the form for one thread: the phasor of each edge once for each detector, in
@@ -99,7 +100,8 @@ inline void moments_by_bin(const Tables& t, const float* pairs, const float* nod
     const int n = t.n_nodes, per = 3 * n + n * (n + 1) / 2;
     float z_re = 0.0f, z_im = 0.0f, h = 0.0f;
     for (int d = 0; d < t.n_detectors; d++) {
-        alignas(32) float gram[PAIRS_PADDED] = {0}, a[NODES_PADDED] = {0}, b_[NODES_PADDED] = {0}, c[NODES_PADDED] = {0};
+        alignas(32) float gram[PAIRS_PADDED] = {0}, a[NODES_PADDED] = {0}, b_[NODES_PADDED] = {0},
+                          c[NODES_PADDED] = {0};
         const float* z = bins + 3 * d * t.n_bins;
         for (int b = 0; b < t.n_active - 1; b++) {
             const float x = z[3 * b], y = z[3 * b + 1], w = z[3 * b + 2];

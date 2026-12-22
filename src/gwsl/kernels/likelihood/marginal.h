@@ -42,7 +42,8 @@ GWSL_HD float i1_over_i0(float x) {
 GWSL_HD double log_i0_double(double x) {
     if (x > 12.0) {
         const double r = 1.0 / x;
-        return x - 0.5 * log(2.0 * PI_DOUBLE * x) + log(1.0 + r * (0.125 + r * (9.0 / 128 + r * (225.0 / 3072 + r * (11025.0 / 98304)))));
+        return x - 0.5 * log(2.0 * PI_DOUBLE * x)
+               + log(1.0 + r * (0.125 + r * (9.0 / 128 + r * (225.0 / 3072 + r * (11025.0 / 98304)))));
     }
     double y = 0.25 * x * x, term = 1.0, s = 1.0;
     for (int k = 1; k < 60; k++) {
@@ -272,7 +273,7 @@ GWSL_HD double marginalise_nodes(const Table& t, const Moment* moments) {
         for (int k = 0; k < N; k++)
             worst = fmax(worst, fabs(xg[blk][k] + xv[blk][k] * y0 + xw[blk][k] * y1) * t.inverse_sigmas[blk * N + k]);
     const double out = log_l0 + 0.5 * (gg + uvg * y0 + uwg * y1)
-                     - 0.5 * ((double)t.log_variance_sum + log_det + log(fmax(det_k, 1e-30)));
+                       - 0.5 * ((double)t.log_variance_sum + log_det + log(fmax(det_k, 1e-30)));
     const bool ok = det_k > 0.0 && worst < t.calibration_shift_max && isfinite(out);
     return ok ? out : log_l0;
 }
@@ -377,22 +378,22 @@ GWSL_HD float block_worst(const Tables& t, int blk, const float* xg, const float
 // The spline basis S of the calibration (gwsl.calibration.spline_basis: bilby's not-a-knot cubic spline through the
 // values at n nodes equally spaced in log f) is S = B A^-1, where B are the n cubic B-splines on the knots at the nodes
 // without the second and the second-to-last (four times at each end), and A is B at the nodes. In the coefficients
-// c = A^-1 x of the B-splines, four functions do not vanish in a bin, so the sums over the bins of a detector are a band
-// of width 3, and so is each block of the marginal (marginalise_nodes) in these coordinates:
+// c = A^-1 x of the B-splines, four functions do not vanish in a bin, so the sums over the bins of a detector are a
+// band of width 3, and so is each block of the marginal (marginalise_nodes) in these coordinates:
 //     D = B^T H B + A^T Sigma^-1 A = A^T M A,
 // with A a band of width 2 and the right-hand sides mapped by A^T. Then g^T M^-1 g = g_B^T D^-1 g_B, ln det M =
 // ln det D - 2 ln |det A|, and the shift of the node values, whose size the validity bound checks, is x = A D^-1 g_B.
-constexpr int BAND = 4;             // the B-splines that do not vanish at a frequency
-constexpr int LOCAL_SUMS = 8;       // the sums of a B-spline j: B^T z (Re, Im), B^T h, (unused), (B^T H B)_(j, j .. j + 3)
+constexpr int BAND = 4;        // the B-splines that do not vanish at a frequency
+constexpr int LOCAL_SUMS = 8;  // the sums of a B-spline j: B^T z (Re, Im), B^T h, (unused), (B^T H B)_(j, j .. j + 3)
 
 // The factorisation and the solves of one block (detector, amplitude or phase) of the marginal in the local basis, as
-// block_solve in the node basis: sums are the detector's LOCAL_SUMS sums of each B-spline, precision the block's band of
-// A^T Sigma^-1 A (N x BAND); xg, xv, xw receive D^-1 (g, v, w). The sums may be those of the bins before the detector's
-// factor f (f_re, f_im) and |f|^2 (f2), which then multiply them here.
+// block_solve in the node basis: sums are the detector's LOCAL_SUMS sums of each B-spline, precision the block's band
+// of A^T Sigma^-1 A (N x BAND); xg, xv, xw receive D^-1 (g, v, w). The sums may be those of the bins before the
+// detector's factor f (f_re, f_im) and |f|^2 (f2), which then multiply them here.
 template <int N>
 GWSL_HD BlockSums band_solve(const float* sums, const float* precision, int part, float r, float u_re, float u_im,
                              float* xg, float* xv, float* xw, float f_re = 1.0f, float f_im = 0.0f, float f2 = 1.0f) {
-    float g[N], v[N], w[N], L[N][BAND], inv[N];    // L[j][k]: the element (j + k, j) of the factor
+    float g[N], v[N], w[N], L[N][BAND], inv[N];  // L[j][k]: the element (j + k, j) of the factor
     GWSL_UNROLL
     for (int k = 0; k < N; k++) {
         const float* m = sums + LOCAL_SUMS * k;
@@ -492,7 +493,7 @@ GWSL_HD float band_worst(const float* node_map, const float* xg, const float* xv
 // detectors, amplitude then phase), as marginalise_nodes; worst(y0, y1) gives the largest node shift of all blocks
 struct MarginalTerms {
     float log_l0, y0, y1, out;
-    bool ok;                        // the expansion holds, apart from the validity bound
+    bool ok;  // the expansion holds, apart from the validity bound
 };
 
 GWSL_HD MarginalTerms marginal_terms(float z_re, float z_im, float h, const BlockSums* blocks, int n_blocks,

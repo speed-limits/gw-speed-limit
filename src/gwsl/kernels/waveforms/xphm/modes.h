@@ -19,9 +19,7 @@ struct Term {
     double re, im, phase;
 };
 
-GWSL_HD Complex term_value(const Term& t) {
-    return cmul(Complex{t.re, t.im}, phasor(t.phase));
-}
+GWSL_HD Complex term_value(const Term& t) { return cmul(Complex{t.re, t.im}, phasor(t.phase)); }
 
 // ------------------------------------------------------------------------------------------------- the (2, 2) mode
 // h_22(Mf) = amplitude(Mf) exp(i (t0 Mf + phase(Mf) + phi_ref)), as IMRPhenomXAS.Phase and .Amp. Each region is a
@@ -31,23 +29,21 @@ constexpr double XAS_CUT = 0.3;
 
 template <class T>
 struct Mode22T {
-    T t0, phi_ref;                      // the linear term of the phase and the constant that aligns it at f_ref
-    T phase_f1, phase_f2;               // the bounds of the regions of the phase ...
-    T amp_f1, amp_f2;                   // ... and of the amplitude
+    T t0, phi_ref;         // the linear term of the phase and the constant that aligns it at f_ref
+    T phase_f1, phase_f2;  // the bounds of the regions of the phase ...
+    T amp_f1, amp_f2;      // ... and of the amplitude
     T f_ring, f_damp;
-    T phase_ins[12];                    // the inspiral phase: sum_k phase_ins[k] s^(k - 5), s = Mf^(1/3) ...
-    T phase_ins_log[3];                 // ... plus log Mf (c_5 + c_6 s + c_8 s^3)
-    T phase_int[7];                     // the intermediate phase (xas_phase_int)
-    T phase_rd[6];                      // the merger-ringdown phase (xas_phase_rd)
-    T amp_ins[10];                      // the inspiral amplitude: Mf^(-7/6) sum_k amp_ins[k] s^k
-    T amp_int[5];                       // the intermediate amplitude: 1 / (a polynomial in Mf)
-    T amp_rd[3];                        // the ringdown amplitude: Mf^(-7/6) exp(-x g0) g1 / (x^2 + g2), x = Mf - f_ring
+    T phase_ins[12];     // the inspiral phase: sum_k phase_ins[k] s^(k - 5), s = Mf^(1/3) ...
+    T phase_ins_log[3];  // ... plus log Mf (c_5 + c_6 s + c_8 s^3)
+    T phase_int[7];      // the intermediate phase (xas_phase_int)
+    T phase_rd[6];       // the merger-ringdown phase (xas_phase_rd)
+    T amp_ins[10];       // the inspiral amplitude: Mf^(-7/6) sum_k amp_ins[k] s^k
+    T amp_int[5];        // the intermediate amplitude: 1 / (a polynomial in Mf)
+    T amp_rd[3];         // the ringdown amplitude: Mf^(-7/6) exp(-x g0) g1 / (x^2 + g2), x = Mf - f_ring
 };
 using Mode22 = Mode22T<double>;
 
-GWSL_HD double heaviside(double x) {
-    return x > 0.0 ? 1.0 : (x < 0.0 ? 0.0 : 0.5);
-}
+GWSL_HD double heaviside(double x) { return x > 0.0 ? 1.0 : (x < 0.0 ? 0.0 : 0.5); }
 
 GWSL_HD double xas_phase_ins(const Mode22& m, double s, double log_f) {
     const double* c = m.phase_ins;
@@ -95,7 +91,7 @@ GWSL_HD Term xas_mode22(const Mode22& m, const Powers& x) {
         for (int k = 8; k >= 0; --k) p = p * s + c[k];
         amp += a_ins * p * x.m76;
     }
-    if (a_int != 0.0) {     // ripple's f^(7/6) / polynomial times f^(-7/6)
+    if (a_int != 0.0) {  // ripple's f^(7/6) / polynomial times f^(-7/6)
         const double* d = m.amp_int;
         amp += a_int / (d[0] + f * (d[1] + f * (d[2] + f * (d[3] + f * d[4]))));
     }
@@ -111,29 +107,29 @@ GWSL_HD Term xas_mode22(const Mode22& m, const Powers& x) {
 // h_lm = amplitude exp(i phase), each in three regions of its phase and four of its amplitude
 template <class T>
 struct ModeHMT {
-    T phase_f_in, phase_f_im;           // the bounds of the regions of the phase
+    T phase_f_in, phase_f_im;  // the bounds of the regions of the phase
     T f_ring, f_damp;
-    T phase_ins[12];                    // the inspiral phase: sum_k phase_ins[k] t^(k - 5), t = Mf^(1/3) ...
-    T phase_ins_log[3];                 // ... plus log Mf (l_0 + l_1 t + l_2 Mf)
-    T phase_int[5];                     // the intermediate phase: c0 Mf + c1 log Mf - c2 / Mf - (c4 / 3) / Mf^3 + cl atan
-    T phase_rd[4];                      // the ringdown phase: c1 Mf + c, - a2 / Mf + al atan
-    T phase_shift;                      // the constant that aligns the mode with the (2, 2) mode
-    T amp_f_in, amp_f_im;               // the bounds of the regions of the amplitude
-    T amp_pn[14];                       // the inspiral amplitude: |sum_k amp_pn[k] t^k| (complex coefficients) ...
-    T amp_rho[3];                       // ... plus the pseudo-PN terms t^7, t^8, t^9; all times Mf^(-7/6)
-    T amp_int[8];                       // the intermediate amplitude: Mf^(-7/6) sum_j amp_int[j] Mf^j
-    T rd_numerator, rd_lambda, rd_dfd;        // the ringdown: numerator / (exp(lambda x / dfd) (x^2 + dfd^2))
-    T f_fall, amp_fall, fall_slope;           // above f_fall: amp_fall exp(-slope (Mf - f_fall))
+    T phase_ins[12];       // the inspiral phase: sum_k phase_ins[k] t^(k - 5), t = Mf^(1/3) ...
+    T phase_ins_log[3];    // ... plus log Mf (l_0 + l_1 t + l_2 Mf)
+    T phase_int[5];        // the intermediate phase: c0 Mf + c1 log Mf - c2 / Mf - (c4 / 3) / Mf^3 + cl atan
+    T phase_rd[4];         // the ringdown phase: c1 Mf + c, - a2 / Mf + al atan
+    T phase_shift;         // the constant that aligns the mode with the (2, 2) mode
+    T amp_f_in, amp_f_im;  // the bounds of the regions of the amplitude
+    T amp_pn[14];          // the inspiral amplitude: |sum_k amp_pn[k] t^k| (complex coefficients) ...
+    T amp_rho[3];          // ... plus the pseudo-PN terms t^7, t^8, t^9; all times Mf^(-7/6)
+    T amp_int[8];          // the intermediate amplitude: Mf^(-7/6) sum_j amp_int[j] Mf^j
+    T rd_numerator, rd_lambda, rd_dfd;  // the ringdown: numerator / (exp(lambda x / dfd) (x^2 + dfd^2))
+    T f_fall, amp_fall, fall_slope;     // above f_fall: amp_fall exp(-slope (Mf - f_fall))
 };
 using ModeHM = ModeHMT<double>;
 
-enum { PHASE_C0, PHASE_C1, PHASE_C2, PHASE_C4_3, PHASE_CL };       // ModeHM.phase_int
-enum { RD_C1, RD_C, RD_A2, RD_AL };                                 // ModeHM.phase_rd
+enum { PHASE_C0, PHASE_C1, PHASE_C2, PHASE_C4_3, PHASE_CL };  // ModeHM.phase_int
+enum { RD_C1, RD_C, RD_A2, RD_AL };                           // ModeHM.phase_rd
 
 GWSL_HD Term xhm_mode(const ModeHM& m, const Powers& x) {
     const double Mf = x.mf, t = x.third;
     double phase;
-    if (Mf < m.phase_f_in) {        // the (2, 2) inspiral series, rescaled, with the linear terms
+    if (Mf < m.phase_f_in) {  // the (2, 2) inspiral series, rescaled, with the linear terms
         const double* c = m.phase_ins;
         double s = c[11];
         for (int q = 10; q >= 0; --q) s = s * t + c[q];
@@ -144,7 +140,7 @@ GWSL_HD Term xhm_mode(const ModeHM& m, const Powers& x) {
         const double* c = m.phase_int;
         const double inv = x.inv;
         phase = c[PHASE_C0] * Mf + c[PHASE_C1] * x.log - c[PHASE_C2] * inv - c[PHASE_C4_3] * (inv * inv * inv)
-              + c[PHASE_CL] * atan((Mf - m.f_ring) / m.f_damp);
+                + c[PHASE_CL] * atan((Mf - m.f_ring) / m.f_damp);
     } else {
         const double* c = m.phase_rd;
         phase = c[RD_C1] * Mf - c[RD_A2] * x.inv + c[RD_AL] * atan((Mf - m.f_ring) / m.f_damp) + c[RD_C];
@@ -181,26 +177,26 @@ GWSL_HD Term xhm_mode(const ModeHM& m, const Powers& x) {
 // the spheroidal (3, 2) part and the part that the (2, 2) mode mixes into it, each with its mixing coefficient.
 template <class T>
 struct Mode32T {
-    T f_in, f_match_in, f_im;           // the end of the inspiral amplitude and phase, the start of the ringdown
+    T f_in, f_match_in, f_im;  // the end of the inspiral amplitude and phase, the start of the ringdown
     T amp_norm, pn_gf;
-    T amp_pn[14];                       // the inspiral amplitude: amp_norm Mf^(-7/6) (pn_gf |PN| + pseudo-PN terms)
+    T amp_pn[14];  // the inspiral amplitude: amp_norm Mf^(-7/6) (pn_gf |PN| + pseudo-PN terms)
     T rho[3], inv_cbrt_f_in;
-    T tf2[10];                          // the inspiral phase: the TaylorF2 terms of the (2, 2) mode ...
-    T sigma[4];                         // ... and its pseudo-PN terms
+    T tf2[10];   // the inspiral phase: the TaylorF2 terms of the (2, 2) mode ...
+    T sigma[4];  // ... and its pseudo-PN terms
     T ins_scale, ins_linear, ins_const;
-    T amp_int[8];                       // the intermediate amplitude: Mf^(-7/6) sum_j amp_int[j] Mf^j
-    T phase_int[7];                     // the intermediate phase: c0, cl, c1, c2, c4, c3, const
-    T f_ring, f_damp;                   // of the (3, 2) mode
-    T rd_linear, rd_const;              // the ringdown phase shared by both parts
-    T mu22[2];                          // the mixing coefficient of the (2, 2) part (conjugate) ...
-    T a22_f_ring, a22_gamma_r, a22_gamma_d2, a22_gamma_d13;            // ... its amplitude ...
+    T amp_int[8];           // the intermediate amplitude: Mf^(-7/6) sum_j amp_int[j] Mf^j
+    T phase_int[7];         // the intermediate phase: c0, cl, c1, c2, c4, c3, const
+    T f_ring, f_damp;       // of the (3, 2) mode
+    T rd_linear, rd_const;  // the ringdown phase shared by both parts
+    T mu22[2];              // the mixing coefficient of the (2, 2) part (conjugate) ...
+    T a22_f_ring, a22_gamma_r, a22_gamma_d2, a22_gamma_d13;  // ... its amplitude ...
     T p22_c0, p22_c1, p22_c2, p22_c4_3, p22_cl_fd, p22_f_ring, p22_f_damp, p22_beta0, p22_beta1, p22_inv_eta;
-    T t0, phi_ref;                      // ... and its phase
-    T mu32[2];                          // the mixing coefficient of the spheroidal part (conjugate) ...
-    T f_aux, f_fall;                    // ... its amplitude: a cubic below f_aux, a Lorentzian to f_fall, then a fall
+    T t0, phi_ref;    // ... and its phase
+    T mu32[2];        // the mixing coefficient of the spheroidal part (conjugate) ...
+    T f_aux, f_fall;  // ... its amplitude: a cubic below f_aux, a Lorentzian to f_fall, then a fall
     T aux[4];
     T lor_numerator, lor_lambda, lor_dfd, amp_fall, fall_slope;
-    T s_phi0, s_alpha0, s_alpha2, s_alpha4, s_alpha_l;                 // ... and its phase
+    T s_phi0, s_alpha0, s_alpha2, s_alpha4, s_alpha_l;  // ... and its phase
 };
 using Mode32 = Mode32T<double>;
 
@@ -211,15 +207,16 @@ GWSL_HD int mode32(const Mode32& m, const Powers& x, Term* terms) {
     const double Mf = x.mf, f13 = x.third, inv = x.inv, fm76 = x.m76;
     if (Mf >= m.f_im) {
         const double shared = m.rd_linear * Mf + m.rd_const;
-        // the (2, 2) part: conj(mu322) amp22 amp_norm Mf^(-7/6) exp(i phi22). The (2, 2) phase is in its merger-ringdown
-        // region here: its start 0.6 (0.5 f_ring + f_ISCO) + ... is below f_ring22 - f_damp22 / 2.
+        // the (2, 2) part: conj(mu322) amp22 amp_norm Mf^(-7/6) exp(i phi22). The (2, 2) phase is in its
+        // merger-ringdown region here: its start 0.6 (0.5 f_ring + f_ISCO) + ... is below f_ring22 - f_damp22 / 2.
         const double d22 = Mf - m.a22_f_ring;
         const double amp22 = exp(-d22 * m.a22_gamma_r) * m.a22_gamma_d13 / (d22 * d22 + m.a22_gamma_d2);
         const double a22 = amp22 * m.amp_norm * fm76;
         double phi22 = 0.0;
         if (Mf < XAS_CUT) {
             const double mrd = m.p22_c0 * Mf + 1.5 * m.p22_c1 * (f13 * f13) - m.p22_c2 * inv
-                             - m.p22_c4_3 * (inv * inv * inv) + m.p22_cl_fd * atan((Mf - m.p22_f_ring) / m.p22_f_damp);
+                               - m.p22_c4_3 * (inv * inv * inv)
+                               + m.p22_cl_fd * atan((Mf - m.p22_f_ring) / m.p22_f_damp);
             phi22 = m.p22_inv_eta * (mrd + m.p22_beta0 + m.p22_beta1 * Mf);
         }
         terms[0] = {m.mu22[0] * a22, m.mu22[1] * a22, phi22 + m.t0 * Mf + m.phi_ref + shared};
@@ -233,8 +230,9 @@ GWSL_HD int mode32(const Mode32& m, const Powers& x, Term* terms) {
         } else {
             amp_lm = m.amp_fall * exp(-m.fall_slope * (Mf - m.f_fall));
         }
-        const double phi_lm = m.s_phi0 + m.s_alpha0 * Mf - m.s_alpha2 * inv - (1.0 / 3.0) * m.s_alpha4 * (inv * inv * inv)
-                            + m.s_alpha_l * atan((Mf - m.f_ring) / m.f_damp);
+        const double phi_lm = m.s_phi0 + m.s_alpha0 * Mf - m.s_alpha2 * inv
+                              - (1.0 / 3.0) * m.s_alpha4 * (inv * inv * inv)
+                              + m.s_alpha_l * atan((Mf - m.f_ring) / m.f_damp);
         terms[1] = {m.mu32[0] * amp_lm, m.mu32[1] * amp_lm, phi_lm + shared};
         return 2;
     }
@@ -247,7 +245,7 @@ GWSL_HD int mode32(const Mode32& m, const Powers& x, Term* terms) {
         const double im = pn[1] + f13 * pn[3] + f23 * pn[5] + Mf * pn[7] + f43 * pn[9] + f53 * pn[11] + f2 * pn[13];
         const double r = Mf / m.f_in, r13 = f13 * m.inv_cbrt_f_in, r2 = r * r;
         const double rescaled = m.pn_gf * sqrt(re * re + im * im) + m.rho[0] * (r2 * r13) + m.rho[1] * (r2 * r13 * r13)
-                              + m.rho[2] * (r2 * r);
+                                + m.rho[2] * (r2 * r);
         amp = m.amp_norm * fm76 * rescaled;
     } else {
         double poly = 0.0, power = 1.0;
@@ -259,19 +257,19 @@ GWSL_HD int mode32(const Mode32& m, const Powers& x, Term* terms) {
     }
 
     double phase;
-    if (Mf < m.f_match_in) {        // (m / 2) / eta phi22_ins(Mf) + (LambdaPN + C1INSP) Mf + CINSP + the shift
+    if (Mf < m.f_match_in) {  // (m / 2) / eta phi22_ins(Mf) + (LambdaPN + C1INSP) Mf + CINSP + the shift
         const double f23 = f13 * f13, f43 = Mf * f13, f53 = Mf * f23, f2 = Mf * Mf;
         const double f73 = f2 * f13, f83 = f2 * f23, f3 = f2 * Mf, f103 = f3 * f13, f113 = f3 * f23;
         const double lf = x.log;
         const double* t = m.tf2;
         const double tf2 = t[0] + t[1] * f23 + t[2] * Mf + t[3] * f43 + t[4] * f53 * lf + t[5] * f2 + t[6] * f2 * lf
-                         + t[7] * f73 + t[8] * f83 + t[9] * f83 * lf;
+                           + t[7] * f73 + t[8] * f83 + t[9] * f83 * lf;
         const double ins = tf2 + (m.sigma[0] * f83 + m.sigma[1] * f3 + m.sigma[2] * f103 + m.sigma[3] * f113);
         phase = ins * m.ins_scale / f53 + m.ins_linear * Mf + m.ins_const;
     } else {
         const double* c = m.phase_int;
         phase = c[P32_C0] * Mf + c[P32_CL] * atan((Mf - m.f_ring) / m.f_damp) + c[P32_C1] * x.log - c[P32_C2] * inv
-              - (1.0 / 3.0) * c[P32_C4] * (inv * inv * inv) - 0.5 * c[P32_C3] * (inv * inv) + c[P32_CONST];
+                - (1.0 / 3.0) * c[P32_C4] * (inv * inv * inv) - 0.5 * c[P32_C3] * (inv * inv) + c[P32_CONST];
     }
     terms[0] = {amp, 0.0, phase};
     return 1;

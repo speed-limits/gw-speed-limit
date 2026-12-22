@@ -8,7 +8,7 @@ import numpy as np
 
 from ..calibration import SHIFT_MAX as CALIBRATION_SHIFT_MAX
 from ..coordinates import SHIFT_MAX
-from .aligned import _edge_weights
+from .aligned import _CompiledKernel, _edge_weights
 from .library import available, library, register
 
 # The physical parameters of a point of the precessing likelihood called from JAX (density/density.h)
@@ -17,7 +17,7 @@ PRECESSING_PARAMETERS = ["M_c", "q", "a_1", "a_2", "tilt_1", "tilt_2", "phi_12",
 PRECESSING_TARGET = "gwsl_precessing_likelihood"
 
 
-class CompiledPrecessingLikelihood:
+class CompiledPrecessingLikelihood(_CompiledKernel):
     """The likelihood of ``gwsl.relbin.precessing_binned_likelihood`` (with ``single=True``) as a compiled kernel
     (``precessing.h``). The density and the stages of the compiled samplers (``density``, ``de_nested_sampling`` and
     ``latent_nested_sampling``) take it in place of a ``CompiledLikelihood``; with the angles of the multiple-scale
@@ -45,38 +45,12 @@ class CompiledPrecessingLikelihood:
         call = jax.ffi.ffi_call(PRECESSING_TARGET, (out, out), vmap_method="sequential")
         return call(points, *self.arrays, **{**self.stage_attributes, "shift_max": np.float32(shift_max)})
 
-    def _point(self, shift_max):
-        """The likelihood of one point as a function of its parameters (14,), such that ``jax.vmap`` makes it one
-        call of the kernel for the whole batch."""
-
-        @jax.custom_batching.custom_vmap
-        def point(x):
-            log_l, shift = self._call(x[None], shift_max)
-            return log_l[0], shift[0]
-
-        @point.def_vmap
-        def _(axis_size, in_batched, x):
-            if not in_batched[0]:
-                x = jnp.broadcast_to(x, (axis_size,) + x.shape)
-            return self._call(x, shift_max), (True, True)
-
-        return point
-
     def _vector(self, p):
         if jax.dtypes.canonicalize_dtype(jnp.float64) != jnp.float64:
             raise RuntimeError("the compiled precessing likelihood takes its parameters in double precision: call it "
                                "with JAX's 64-bit types on")
         dtype = jnp.result_type(*p.values())
         return jnp.stack([jnp.asarray(p[k], jnp.float64) for k in PRECESSING_PARAMETERS]), dtype
-
-    def __call__(self, p):
-        x, dtype = self._vector(p)
-        return self._plain(x)[0].astype(dtype)
-
-    def with_shift(self, p):
-        x, dtype = self._vector(p)
-        log_l, shift = self._shifted(x)
-        return log_l.astype(dtype), shift.astype(dtype)
 
 
 def _spline_tables(f_edges, f_nodes, basis):
@@ -131,7 +105,7 @@ def precessing_binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, w
         raise NotImplementedError(f"no compiled likelihood for {waveform}")
     if waveform == "IMRPhenomXPHM_SpinTaylor" and "pieces" not in relbin:     # the summary data of the same waveform
         f_lo = float(fd.f[0] if f_min is None else f_min)
-        relbin["pieces"] = spintaylor_pieces(f_lo, float(fd.df), float(fd.f[-1]), end=spintaylor_end)
+        relbin["pieces"] = spintaylor_waveform_modes(f_lo, float(fd.df), float(fd.f[-1]), end=spintaylor_end)
     jax_l = jax_likelihood(fd, detectors, trigger_time, f_ref, fiducial, single=True, calibration=calibration, **relbin)
     s = jax_l.summary
     f_e, dets = np.asarray(s["f_edges"], float), s["detectors"]
@@ -176,42 +150,40 @@ def precessing_binned_likelihood(fd, detectors, trigger_time, f_ref, fiducial, w
     return CompiledPrecessingLikelihood(arrays, attributes, n_edges - 1, linear_free)
 
 
-def spintaylor_pieces(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
-    """The modes of IMRPhenomXPHM with the SpinTaylor angles (and LAL's MSA fallback) from the compiled waveform on the
-    CPU (``xphm_st.h``), for the summary data of the fiducial: a function of the physical parameters, the frequencies and
-    f_ref that returns h, t_plus and t_cross as ``gwsl.xphm.mode_pieces`` (the ``pieces`` of
-    ``gwsl.relbin.precessing_binned_likelihood``). end: the end of the inspiral angles (``SPINTAYLOR_END``)."""
+def spintaylor_waveform_modes(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
+    """Returns a function that evaluates the IMRPhenomXPHM-SpinTaylor waveform of one source with the CPU kernel.
+
+    The returned function takes the physical parameters ``p`` (a dictionary), the frequencies ``f`` and ``f_ref``.
+    It returns ``h``, ``t_plus`` and ``t_cross``, each of shape (5 modes, len(f)), as ``gwsl.xphm.mode_pieces`` does.
+    Pass it as the ``pieces`` argument of ``gwsl.relbin.precessing_binned_likelihood`` to build the summary data of a
+    SpinTaylor fiducial.
+
+    ``f_min``, ``delta_f`` and ``f_top`` are those of the data. ``end`` chooses where the inspiral angles end
+    (``SPINTAYLOR_END``). Where LAL falls back to the MSA angles, so does the kernel (``xphm_st.h``).
+    """
     from ..prior import component_masses, lal_frame_spins
 
-    if not available("cpu"):
-        raise RuntimeError("the kernel for the CPU is not built (see scripts/build_kernels.sh)")
-    lib = ctypes.cdll.LoadLibrary(str(library("cpu")))
-    entry = lib.gwsl_xphm_st_pieces
-    entry.restype = ctypes.c_int
-    settings = np.asarray([f_min, delta_f, f_top, tolerance, SPINTAYLOR_END[end]], float)
-    pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
+    batch = spintaylor_waveform_modes_batch(f_min, delta_f, f_top, tolerance, end)
 
     def pieces(p, f, f_ref):
         iota, chi_1, chi_2 = (np.asarray(x, float) for x in lal_frame_spins(p, f_ref))
         m_1, m_2 = (float(x) for x in component_masses(p["M_c"], p["q"]))
-        params = np.ascontiguousarray(np.concatenate([[m_1, m_2], chi_1, chi_2, [1.0, float(iota)]]), float)
-        f = np.ascontiguousarray(np.asarray(f, float))
-        out = np.empty((3, 5, len(f), 2))
-        ok = np.empty(1, np.int32)
-        if entry(ctypes.c_int(1), pointer(params), ctypes.c_int(len(f)), pointer(f), ctypes.c_double(f_ref),
-                 pointer(settings), pointer(out), pointer(ok)) != 0:
-            raise RuntimeError("the SpinTaylor pieces kernel failed")
+        z, ok = batch(np.concatenate([[m_1, m_2], chi_1, chi_2, [1.0, float(iota)]])[None], f, f_ref)
         if not ok[0]:      # the kernel then gives zeros, which relative binning cannot divide by
             raise RuntimeError(f"no SpinTaylor waveform for the fiducial {p}")
-        z = out[..., 0] + 1j * out[..., 1]
-        return z[0], z[1], z[2]
+        return z[0, 0], z[0, 1], z[0, 2]
 
     return pieces
 
-def spintaylor_pieces_many(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
-    """As ``spintaylor_pieces``, for many sources at once: a function of params (n, 10), m_1, m_2 [solar masses],
-    chi_1, chi_2 (LAL's frame), d_L [Mpc] and iota, of the frequencies and of f_ref, that returns h, t_plus and t_cross
-    (n, 3, 5 modes, n_f) and whether each source has a waveform (n,)."""
+
+def spintaylor_waveform_modes_batch(f_min, delta_f, f_top, tolerance=SPINTAYLOR_TOLERANCE, end="root"):
+    """As ``spintaylor_waveform_modes``, for many sources in one call of the kernel.
+
+    The returned function takes ``params`` of shape (n, 10), the frequencies ``f`` and ``f_ref``. A row of ``params``
+    is m_1, m_2 [solar masses], chi_1 (3), chi_2 (3) in LAL's frame, d_L [Mpc] and iota. It returns the modes, of
+    shape (n, 3, 5 modes, len(f)) with h, t_plus and t_cross along the second axis, and whether each source has a
+    waveform, of shape (n,).
+    """
     if not available("cpu"):
         raise RuntimeError("the kernel for the CPU is not built (see scripts/build_kernels.sh)")
     lib = ctypes.cdll.LoadLibrary(str(library("cpu")))

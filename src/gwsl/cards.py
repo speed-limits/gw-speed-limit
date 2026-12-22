@@ -75,7 +75,7 @@ def variant(run):
 def parameters(waveform):
     """The parameters on the card of a waveform: for the precessing ones, the effective spins rather than the six
     spin parameters."""
-    return PRECESSING if waveform.startswith("IMRPhenomXPHM") else PARAMETERS
+    return PRECESSING if waveform.startswith(("IMRPhenomXPHM", "SEOBNRv5PHM")) else PARAMETERS
 
 
 def load_samples(run, keys=PARAMETERS):
@@ -188,6 +188,8 @@ def reconstruction(run, draws, rng):
     from .waveforms import phenomd
 
     data = run["info"]["data"]
+    if run["info"]["waveform"] == "SEOBNRv5PHM":     # no reconstruction of this model on the cards yet
+        return None
     if "revision" in data:
         event, _ = get_event(run["info"]["event"], data["commit"])
     elif Path(data["source"]).is_dir():
@@ -299,14 +301,14 @@ def kernel_responses(info, event, fd, p, chunk=16):
 
     from .data import waveform_f_min
     from .detectors import OMEGA_EARTH, detector, response, sidereal_time
-    from .kernels import SPINTAYLOR_TOLERANCE, spintaylor_pieces_many
+    from .kernels import SPINTAYLOR_TOLERANCE, spintaylor_waveform_modes_batch
     from .kernels.exact import _source
     from .xphm import M_PRIME
 
     s = event.settings
     f = np.asarray(fd.f, float)
     end = info.get("settings", {}).get("spintaylor_end", "root")
-    pieces = spintaylor_pieces_many(waveform_f_min(event, fd), fd.df, float(f[-1]), SPINTAYLOR_TOLERANCE, end)
+    pieces = spintaylor_waveform_modes_batch(waveform_f_min(event, fd), fd.df, float(f[-1]), SPINTAYLOR_TOLERANCE, end)
     keys = ("M_c", "q", "a_1", "a_2", "tilt_1", "tilt_2", "phi_12", "phi_jl", "theta_jn")
     frame = np.asarray(_source({k: jax.numpy.asarray(p[k]) for k in keys}, float(s["f_ref"])), float)
     params = np.concatenate([frame[:, :8], np.asarray(p["d_L"], float)[:, None], frame[:, 8:9]], axis=1)
@@ -650,6 +652,9 @@ def card(runs, folder, reference=None, rng=None, warnings=(), chosen=None):
             ax.fill_between(d["t"][m], lo, hi, color=C["reference"], alpha=0.6, lw=0,
                             label=r"signal, 90\% of the posterior" if tex else "signal, 90% of the posterior")
             ax.plot(d["t"][m], med, color=C["truth"], lw=0.8)
+        elif j == 0:
+            ax.text(0.5, 0.5, f"no reconstruction of {info['waveform']} on the cards yet", transform=ax.transAxes,
+                    ha="center", va="center", fontsize=11, color="0.4")
         ax.set_xlim(tm + t_lo, tm + 0.05)
         ax.text(0.985, 0.92, det, transform=ax.transAxes, fontsize=13, va="top", ha="right")
         ax.set_ylabel(r"$\sigma$", fontsize=13)

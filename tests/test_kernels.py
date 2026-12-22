@@ -238,14 +238,14 @@ def test_the_spintaylor_pieces_are_finite_where_two_roots_of_the_msa_cubic_coinc
     # The first fiducial of a run on GW190403_051519 (from the aligned-spin stages: tilts of 1e-3 and pi - 1e-3), a
     # heavy source that takes the MSA angles. Two roots of the cubic of the spin magnitude coincide at some
     # frequencies, where the Jacobi sn is at its limit m = 1; the twist was NaN there, and so the likelihood.
-    from gwsl.kernels.precessing import spintaylor_pieces
+    from gwsl.kernels.precessing import spintaylor_waveform_modes
 
     fiducial = {"M_c": 57.69474973704341, "q": 0.13491871162084687, "d_L": 3487.272461220904,
                 "ra": 4.030964330714124, "dec": 0.7858802013514179, "psi": 1.7800933246263833,
                 "t_c": 0.05908722911878907, "a_1": 0.9025757469123861, "tilt_1": 0.001, "a_2": 0.48862429797649387,
                 "tilt_2": 3.1405926535897932, "phi_12": 0.0, "phi_jl": 0.0, "theta_jn": 2.2433049641190275}
     f = np.arange(20.0, 448.0 + 1e-9, 0.25)
-    pieces = spintaylor_pieces(20.0, 0.25, 448.0)
+    pieces = spintaylor_waveform_modes(20.0, 0.25, 448.0)
     h, t_plus, t_cross = pieces(fiducial, f, 5.0)
     assert all(np.isfinite(x).all() for x in (h, t_plus, t_cross))
     # and the polarisations are close to those of a source with its tilts moved by 1e-4, where the roots are apart

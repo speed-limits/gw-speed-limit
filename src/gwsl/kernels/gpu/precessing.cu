@@ -20,14 +20,15 @@ static bool precessing_device_tables(cudaStream_t stream, PrecessingTables& t, T
     std::vector<float> weights32((size_t)t.n_detectors * t.n_edges * COPR_STRIDE * 2, 0.0f);
     cudaMemcpyAsync(weights.data(), t.weights, sizeof(double) * weights.size(), cudaMemcpyDeviceToHost, stream);
     cudaStreamSynchronize(stream);
-    for (int d = 0; d < t.n_detectors; d++)         // a record of the five modes and a pad for each (detector, edge)
+    for (int d = 0; d < t.n_detectors; d++)  // a record of the five modes and a pad for each (detector, edge)
         for (int k = 0; k < 5; k++)
             for (int e = 0; e < t.n_edges; e++)
                 for (int c = 0; c < 2; c++)
                     weights32[(((size_t)d * t.n_edges + e) * COPR_STRIDE + k) * 2 + c] =
                         (float)weights[(((size_t)d * 5 + k) * t.n_edges + e) * 2 + c];
     if (t.n_nodes > 0) {
-        cudaMemcpyAsync(variances.data(), t.variances, sizeof(float) * variances.size(), cudaMemcpyDeviceToHost, stream);
+        cudaMemcpyAsync(variances.data(), t.variances, sizeof(float) * variances.size(), cudaMemcpyDeviceToHost,
+                        stream);
         cudaStreamSynchronize(stream);
         precessing_pre(t, variances.data(), pre.data());
     }
@@ -40,7 +41,7 @@ static bool precessing_device_tables(cudaStream_t stream, PrecessingTables& t, T
     cudaMemcpyAsync(p, powers.data(), sizeof(double) * powers.size(), cudaMemcpyHostToDevice, stream);
     cudaMemcpyAsync(q, phasors.data(), sizeof(float) * phasors.size(), cudaMemcpyHostToDevice, stream);
     cudaMemcpyAsync(v, pre.data(), sizeof(float) * pre.size(), cudaMemcpyHostToDevice, stream);
-    cudaStreamSynchronize(stream);     // the host copies go out of scope
+    cudaStreamSynchronize(stream);  // the host copies go out of scope
     t.powers = p;
     t.phasors = q;
     t.pre = v;
@@ -49,8 +50,8 @@ static bool precessing_device_tables(cudaStream_t stream, PrecessingTables& t, T
     *at = AcctTables{};
     if (t.n_nodes > 1) {
         const size_t D = t.n_detectors, B = t.n_bins;
-        std::vector<float> widths(B), a0(D * 5 * B * 2), a1(a0.size()), b0(D * 25 * B * 2), b1(b0.size()), b2(b0.size()),
-            phi(D * B * N_PHI), range(D * t.n_nodes), k1((size_t)(t.n_nodes - 1) * N_PHI * t.n_nodes),
+        std::vector<float> widths(B), a0(D * 5 * B * 2), a1(a0.size()), b0(D * 25 * B * 2), b1(b0.size()),
+            b2(b0.size()), phi(D * B * N_PHI), range(D * t.n_nodes), k1((size_t)(t.n_nodes - 1) * N_PHI * t.n_nodes),
             kk((size_t)(t.n_nodes - 1) * N_PHI_PAIRS * (t.n_nodes * (t.n_nodes + 1) / 2));
         auto get = [&](std::vector<float>& h, const float* dev) {
             cudaMemcpyAsync(h.data(), dev, sizeof(float) * h.size(), cudaMemcpyDeviceToHost, stream);
@@ -109,8 +110,10 @@ static BatchDensity precessing_density_of(cudaStream_t stream, const Chart& c, P
     const PrecessingRows r = precessing_rows(t, max_rows, base);
     cudaMemsetAsync(r.tally, 0, 2 * sizeof(unsigned long long), stream);
     if (rows_out) *rows_out = r;
-    const size_t acc_bytes = sizeof(float) * ((size_t)t.n_bins * N_HARMONICS + (size_t)(t.n_nodes > 0 ? t.n_nodes - 1 : 0) * N_MOMENTS);
-    if (cudaFuncSetAttribute(precessing_acc, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)acc_bytes) != cudaSuccess)
+    const size_t acc_bytes =
+        sizeof(float) * ((size_t)t.n_bins * N_HARMONICS + (size_t)(t.n_nodes > 0 ? t.n_nodes - 1 : 0) * N_MOMENTS);
+    if (cudaFuncSetAttribute(precessing_acc, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)acc_bytes)
+        != cudaSuccess)
         return {};
     if (cudaFuncSetAttribute(precessing_solve, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)SOLVE_SHARED)
         != cudaSuccess)
@@ -140,8 +143,11 @@ void report_resolves(cudaStream_t stream, const unsigned long long* device_tally
     unsigned long long tally[2] = {0, 0};
     cudaMemcpyAsync(tally, device_tally, sizeof(tally), cudaMemcpyDeviceToHost, stream);
     cudaStreamSynchronize(stream);
-    if (tally[0]) fprintf(stderr, "precessing stage: %llu rows filled %d nodes and were solved again; %llu of them "
-                          "found no place in the pool\n", tally[0], PRECESSING_CAPACITY, tally[1]);
+    if (tally[0])
+        fprintf(stderr,
+                "precessing stage: %llu rows filled %d nodes and were solved again; %llu of them "
+                "found no place in the pool\n",
+                tally[0], PRECESSING_CAPACITY, tally[1]);
 }
 
 __global__ void identity_rows(int n, int* count, int* index) {
@@ -198,8 +204,8 @@ static ffi::Error precessing_likelihood_cuda(cudaStream_t stream, ffi::ScratchAl
         return memory.has_value() ? *memory : nullptr;
     };
     int* rows = static_cast<int*>(take(sizeof(int) * (n + 1)));
-    BatchDensity density = precessing_density_of(stream, Chart{}, t, 0, n, take, nullptr, params.typed_data(),
-                                                 shift->typed_data());
+    BatchDensity density =
+        precessing_density_of(stream, Chart{}, t, 0, n, take, nullptr, params.typed_data(), shift->typed_data());
     if (!rows || !density) return ffi::Error::Internal("could not allocate the memory of the likelihood");
     identity_rows<<<(n + 127) / 128, 128, 0, stream>>>(n, rows, rows + 1);
     density(stream, nullptr, rows, rows + 1, n, log_likelihood->typed_data());
@@ -211,17 +217,12 @@ static ffi::Error precessing_likelihood_cuda(cudaStream_t stream, ffi::ScratchAl
 }  // namespace gwsl
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_likelihood_cuda, gwsl::precessing_likelihood_cuda,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                                       .Ctx<xla::ffi::ScratchAllocator>()
-                                                       .Arg<gwsl::Doubles>())   // params
-                                  .Ret<gwsl::Floats>()                          // log_likelihood
-                                  .Ret<gwsl::Floats>());                        // shift
+                              GWSL_BIND_PRECESSING(GWSL_BIND_CUDA.Arg<gwsl::Doubles>())  // params
+                                  .Ret<gwsl::Floats>()                                   // log_likelihood
+                                  .Ret<gwsl::Floats>());                                 // shift
 
 XLA_FFI_DEFINE_HANDLER_SYMBOL(gwsl_precessing_density_cuda, gwsl::precessing_density_cuda,
-                              GWSL_BIND_PRECESSING(xla::ffi::Ffi::Bind()
-                                                       .Ctx<xla::ffi::PlatformStream<cudaStream_t>>()
-                                                       .Ctx<xla::ffi::ScratchAllocator>()
-                                                       .Arg<gwsl::Floats>()     // points
-                                                       .Arg<gwsl::Floats>())    // chart
+                              GWSL_BIND_PRECESSING(GWSL_BIND_CUDA
+                                                       .Arg<gwsl::Floats>()   // points
+                                                       .Arg<gwsl::Floats>())  // chart
                                   .Ret<gwsl::Floats>());

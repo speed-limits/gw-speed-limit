@@ -26,13 +26,13 @@ enum { IMRPHENOMD, IMRPHENOMD_NRTIDALV2 };
 
 // The data of the binned likelihood for a fiducial (built in gwsl.kernels from gwsl.relbin's summary data)
 struct Tables {
-    const float* edges;       // (n_edges, 4): f, 1 / A_fiducial (0 where it vanishes), phase of the fiducial,
-                              // weight of the edge in the linear-free time shift
-    const float* widths;      // (n_bins,): the width of each bin [Hz]
-    const float* bins;        // (n_detectors, n_bins, 7): Re A0, Im A0, Re A1, Im A1, B0, B1, B2
-    const float* detectors;   // (n_detectors, 13): the response tensor, the vertex [m], the fiducial's arrival time [s]
-    const float* basis;       // (n_detectors, n_bins, n_nodes): the calibration spline at the centres of the bins
-    const float* variances;   // (n_detectors, 2, n_nodes): the prior variances of the amplitude and phase at the nodes
+    const float* edges;      // (n_edges, 4): f, 1 / A_fiducial (0 where it vanishes), phase of the fiducial,
+                             // weight of the edge in the linear-free time shift
+    const float* widths;     // (n_bins,): the width of each bin [Hz]
+    const float* bins;       // (n_detectors, n_bins, 7): Re A0, Im A0, Re A1, Im A1, B0, B1, B2
+    const float* detectors;  // (n_detectors, 13): the response tensor, the vertex [m], the fiducial's arrival time [s]
+    const float* basis;      // (n_detectors, n_bins, n_nodes): the calibration spline at the centres of the bins
+    const float* variances;  // (n_detectors, 2, n_nodes): the prior variances of the amplitude and phase at the nodes
     QNMTables qnm;
     int waveform;                               // IMRPHENOMD or IMRPHENOMD_NRTIDALV2
     int n_edges, n_bins, n_detectors, n_nodes;  // n_nodes = 0: no calibration
@@ -41,14 +41,14 @@ struct Tables {
     float calibration_shift_max;                // the validity bound of the calibration expansion [sigma]
     float log_variance_sum;                     // sum of ln sigma^2 over all nodes (set by finish_tables)
     const float* powers;                        // (n_edges, N_POWERS): the powers of f of each edge (fill_powers)
-    float inverse_variances[2 * MAX_DETECTORS * MAX_NODES];   // 1 / sigma^2 and 1 / sigma of each node (finish_tables)
+    float inverse_variances[2 * MAX_DETECTORS * MAX_NODES];  // 1 / sigma^2 and 1 / sigma of each node (finish_tables)
     float inverse_sigmas[2 * MAX_DETECTORS * MAX_NODES];
-    int n_active;                               // the edges below the fiducial's cutoff (set by finish_tables)
+    int n_active;  // the edges below the fiducial's cutoff (set by finish_tables)
 };
 
 // The values of the tables that are computed from the others once
 inline void finish_tables(Tables& t) {
-    t.n_active = 0;                             // the edges up to the last at which the fiducial does not vanish
+    t.n_active = 0;  // the edges up to the last at which the fiducial does not vanish
     for (int e = 0; e < t.n_edges; e++)
         if (t.edges[4 * e + 1] > 0.0f) t.n_active = e + 1;
     if (t.n_active < 2) t.n_active = t.n_edges;
@@ -74,9 +74,7 @@ GWSL_HD int n_moments(const Tables& t) {
     return 3 + (n > 0 ? t.n_detectors * (3 * n + n * (n + 1) / 2) : 0);
 }
 
-GWSL_HD int workspace_size(const Tables& t) {
-    return 2 * t.n_edges + 3 * t.n_detectors * t.n_bins + n_moments(t);
-}
+GWSL_HD int workspace_size(const Tables& t) { return 2 * t.n_edges + 3 * t.n_detectors * t.n_bins + n_moments(t); }
 
 GWSL_HD Workspace workspace(const Tables& t, float* base) {
     Workspace w;
@@ -98,9 +96,9 @@ GWSL_HD Waveform setup_waveform(const Tables& t, const float* p) {
     Waveform w;
     w.tidal = t.waveform == IMRPHENOMD_NRTIDALV2;
     if (w.tidal)
-        w.model = nrtidal_setup<PARTS>(p[M_C], p[Q], p[CHI_1], p[CHI_2], p[LAMBDA_1], p[LAMBDA_2], t.f_ref, t.df, t.qnm);
-    else
-        w.model.bbh = phenomd_setup<PARTS>(p[M_C], p[Q], p[CHI_1], p[CHI_2], t.f_ref, t.df, t.qnm);
+        w.model =
+            nrtidal_setup<PARTS>(p[M_C], p[Q], p[CHI_1], p[CHI_2], p[LAMBDA_1], p[LAMBDA_2], t.f_ref, t.df, t.qnm);
+    else w.model.bbh = phenomd_setup<PARTS>(p[M_C], p[Q], p[CHI_1], p[CHI_2], t.f_ref, t.df, t.qnm);
     return w;
 }
 
@@ -123,8 +121,8 @@ inline Waveform setup_waveform_double(const Tables& t, const double* p) {
         model = nrtidal_setup<BOTH_PARTS, double>(p[M_C], p[Q], p[CHI_1], p[CHI_2], p[LAMBDA_1], p[LAMBDA_2],
                                                   (double)t.f_ref, (double)t.df, t.qnm);
     else
-        model.bbh = phenomd_setup<BOTH_PARTS, double>(p[M_C], p[Q], p[CHI_1], p[CHI_2], (double)t.f_ref,
-                                                      (double)t.df, t.qnm);
+        model.bbh =
+            phenomd_setup<BOTH_PARTS, double>(p[M_C], p[Q], p[CHI_1], p[CHI_2], (double)t.f_ref, (double)t.df, t.qnm);
     round_to_single(model, w.model);
     return w;
 }

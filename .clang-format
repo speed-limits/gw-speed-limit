@@ -1,0 +1,14 @@
+# C++/CUDA style guide
+# Check: uv run clang-format --dry-run -Werror <files>
+# Fix: uv run clang-format -i
+BasedOnStyle: Google
+IndentWidth: 4
+AccessModifierOffset: -4
+ColumnLimit: 120
+DerivePointerAlignment: false
+PointerAlignment: Left
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+BreakBeforeBinaryOperators: NonAssignment
+AlignEscapedNewlines: Right
+SortIncludes: Never # keep the includes in the order written

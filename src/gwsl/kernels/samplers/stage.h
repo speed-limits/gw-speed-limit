@@ -1,8 +1,8 @@
 // One stage of nested sampling with differential-evolution moves, as gwsl.de's loop: the bookkeeping of each
 // iteration on the host (the sort, the deaths, the evidence for the stopping rule, the pairs of survivors and the
 // starts of the walkers), and the walkers' moves by a function of the device (de.h: the CPU with OpenMP in cpu.cc,
-// the GPU in gpu/samplers.cu). The dead points and the final live set are returned, from which gwsl.de.nested_run computes
-// the evidence and the posterior.
+// the GPU in gpu/samplers.cu). The dead points and the final live set are returned, from which gwsl.de.nested_run
+// computes the evidence and the posterior.
 #pragma once
 
 #include <algorithm>
@@ -22,14 +22,48 @@ inline double log_add_exp(double a, double b) {
     return m + std::log1p(std::exp(-std::fabs(a - b)));
 }
 
+// The start of an iteration, shared by the samplers, over the plain arrays of the stage.
+// Sorts the N live points (u, l) by density into (su, sl), ascending, with `order` as scratch, and applies the
+// stopping rule. Returns false when the stage is over: after max_iter iterations, or once the live points would add
+// less than dlogz to ln Z. Otherwise it records the K lowest points as the dead points of iteration `it` and updates
+// *log_z (the evidence of the dead points) and *log_x (the prior volume of the live points).
+inline bool kill_lowest(int N, int d, int K, int it, int max_iter, double dlogz, const float* u, float* l, int* order,
+                        float* su, float* sl, double* log_z, double* log_x, float* dead_u, float* dead_l) {
+    for (int i = 0; i < N; i++) {
+        if (l[i] != l[i]) l[i] = -INFINITY;
+        order[i] = i;
+    }
+    std::stable_sort(order, order + N, [&](int a, int b) { return l[a] < l[b]; });
+    for (int r = 0; r < N; r++) {
+        std::memcpy(&su[(size_t)r * d], &u[(size_t)order[r] * d], sizeof(float) * d);
+        sl[r] = l[order[r]];
+    }
+    double z = *log_z, x = *log_x;
+    double mx = sl[N - 1], sum = 0.0;
+    for (int i = 0; i < N; i++) sum += std::exp((double)sl[i] - mx);
+    double live = mx + std::log(sum) - std::log((double)N) + x;
+    if (it >= max_iter || !(log_add_exp(z, live) - z > dlogz)) return false;
+    std::memcpy(dead_u + (size_t)it * K * d, su, sizeof(float) * (size_t)K * d);
+    std::memcpy(dead_l + (size_t)it * K, sl, sizeof(float) * K);
+    double cumulative = 0.0;
+    for (int j = 0; j < K; j++) {
+        double dlx = -1.0 / (double)(N - j);
+        z = log_add_exp(z, (double)sl[j] + x + cumulative + std::log(-std::expm1(dlx)));
+        cumulative += dlx;
+    }
+    *log_z = z;
+    *log_x = x + cumulative;
+    return true;
+}
+
 // What the walkers of an iteration start from
 struct Iteration {
-    int index, n_pairs;              // the iteration, and H: the pairs of survivors
-    float lstar;                     // the likelihood constraint
-    const float* starts;             // (H, d): one side of each pair
-    const float* start_l;            // (H,)
-    const float* donors;             // (H, d): the other side
-    const int* start;                // (K,): the pair each walker starts from
+    int index, n_pairs;    // the iteration, and H: the pairs of survivors
+    float lstar;           // the likelihood constraint
+    const float* starts;   // (H, d): one side of each pair
+    const float* start_l;  // (H,)
+    const float* donors;   // (H, d): the other side
+    const int* start;      // (K,): the pair each walker starts from
 };
 
 // Runs the stage; evolve(const Iteration&, float* u, float* l) writes the K new points and their densities. Returns
@@ -44,29 +78,8 @@ int de_stage(int N, int d, int K, int max_iter, double dlogz, uint64_t seed, dou
     std::vector<int> order(N), start(K);
     double log_z = -INFINITY;
     int it = 0;
-    while (true) {
-        for (int i = 0; i < N; i++) {
-            if (l[i] != l[i]) l[i] = -INFINITY;
-            order[i] = i;
-        }
-        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return l[a] < l[b]; });
-        for (int r = 0; r < N; r++) {
-            std::memcpy(&su[(size_t)r * d], &u[(size_t)order[r] * d], sizeof(float) * d);
-            sl[r] = l[order[r]];
-        }
-        double mx = sl[N - 1], sum = 0.0;
-        for (int i = 0; i < N; i++) sum += std::exp((double)sl[i] - mx);
-        double live = mx + std::log(sum) - std::log((double)N) + log_x;
-        if (it >= max_iter || !(log_add_exp(log_z, live) - log_z > dlogz)) break;
-        std::memcpy(dead_u + (size_t)it * K * d, su.data(), sizeof(float) * (size_t)K * d);
-        std::memcpy(dead_l + (size_t)it * K, sl.data(), sizeof(float) * K);
-        double cumulative = 0.0;
-        for (int j = 0; j < K; j++) {
-            double dlx = -1.0 / (double)(N - j);
-            log_z = log_add_exp(log_z, (double)sl[j] + log_x + cumulative + std::log(-std::expm1(dlx)));
-            cumulative += dlx;
-        }
-        log_x += cumulative;
+    while (kill_lowest(N, d, K, it, max_iter, dlogz, u.data(), l.data(), order.data(), su.data(), sl.data(), &log_z,
+                       &log_x, dead_u, dead_l)) {
         const int side = (int)(split_mix(stream_key(seed, 0xB0B0ull, (uint64_t)it)) & 1u);
         for (int h = 0; h < H; h++)
             for (int k = 0; k < 2; k++) {

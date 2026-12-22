@@ -16,6 +16,8 @@
 // modes need double precision for their phase (xphm.h).
 #pragma once
 
+#include <vector>
+
 #include "waveforms/xphm/spintaylor.h"
 #include "waveforms/xphm/xphm.h"
 
@@ -33,8 +35,8 @@ struct SpinTaylorSettings {
 };
 
 struct XPHMST {
-    XPHM w;                 // the modes, the observer and the cut; the MSA angles where msa is true
-    bool msa;               // LAL's fallback to the MSA angles
+    XPHM w;    // the modes, the observer and the cut; the MSA angles where msa is true
+    bool msa;  // LAL's fallback to the MSA angles
     SpinTaylorRow row;
     SpinTaylorHead head;
     Nodes nodes;
@@ -66,9 +68,9 @@ GWSL_HD void xphm_st_modes(double m1, double m2, const double* chi1, const doubl
 }
 
 // After the solve of both sides (r; ignored where the row has no solve): the status in the head, and w->msa where LAL
-// falls back to the MSA angles (whose set-up, xphm_setup with final spin mod 2, replaces the modes). Returns VALID, FULL
-// (the slots are too small) or FAILED (a step of the solve became too small; no waveform); with VALID and not w->msa the
-// table is to be made (spintaylor_table).
+// falls back to the MSA angles (whose set-up, xphm_setup with final spin mod 2, replaces the modes). Returns VALID,
+// FULL (the slots are too small) or FAILED (a step of the solve became too small; no waveform); with VALID and not
+// w->msa the table is to be made (spintaylor_table).
 GWSL_HD int xphm_st_status(double m1, double m2, const double* chi1, const double* chi2, double distance,
                            double inclination, double phi_ref, double f_ref, const SideResult* r, XPHMST* w) {
     SpinTaylorHead& h = w->head;
@@ -88,8 +90,8 @@ GWSL_HD int xphm_st_status(double m1, double m2, const double* chi1, const doubl
     return VALID;
 }
 
-// xphm_st_status, then the set-up of the MSA angles or the end of the inspiral angles, the MRD continuation and the table
-// of gamma
+// xphm_st_status, then the set-up of the MSA angles or the end of the inspiral angles, the MRD continuation and the
+// table of gamma
 GWSL_HD int xphm_st_finish(double m1, double m2, const double* chi1, const double* chi2, double distance,
                            double inclination, double phi_ref, double f_ref, const SideResult* r,
                            const NodeSlots& slots, XPHMST* w) {
@@ -104,8 +106,8 @@ GWSL_HD int xphm_st_finish(double m1, double m2, const double* chi1, const doubl
 
 // The source (the arguments of xphm_setup) with the settings of the data, in turn. Returns VALID, FULL (the slots are
 // too small) or FAILED (a step of the solve became too small; the source has no waveform). gate, with s.lal_end: LAL's
-// integration of the end of the inspiral only where it is needed (spintaylor_end_needed); false runs it for every source
-// (the tests).
+// integration of the end of the inspiral only where it is needed (spintaylor_end_needed); false runs it for every
+// source (the tests).
 GWSL_HD int xphm_st_setup(double m1, double m2, const double* chi1, const double* chi2, double distance,
                           double inclination, double phi_ref, double f_ref, const SpinTaylorSettings& s,
                           const NodeSlots& slots, XPHMST* w, bool gate = true) {
@@ -120,6 +122,20 @@ GWSL_HD int xphm_st_setup(double m1, double m2, const double* chi1, const double
     return status;
 }
 
+// xphm_st_setup on the host, with slots that grow. A solve that fills its slots is run again with slots of twice the
+// size, up to MAX_CAPACITY nodes a side; the nodes do not depend on the size. memory holds the slots, and the nodes
+// of w point into it.
+inline int xphm_st_setup_growing(double m1, double m2, const double* chi1, const double* chi2, double distance,
+                                 double inclination, double phi_ref, double f_ref, const SpinTaylorSettings& s,
+                                 std::vector<double>& memory, XPHMST* w, bool gate = true) {
+    for (int capacity = 256;; capacity *= 2) {
+        memory.assign(node_doubles(capacity), 0.0);
+        const int status = xphm_st_setup(m1, m2, chi1, chi2, distance, inclination, phi_ref, f_ref, s,
+                                         node_slots(memory.data(), capacity), w, gate);
+        if (status != FULL) return status;
+    }
+}
+
 // The pieces at the frequency f [Hz]: h, t_plus, t_cross, each N_MODES values (see xphm.h)
 template <class T = double>
 GWSL_HD void xphm_st_pieces(const XPHMST& w, double f, Complex* h, Complex* t_plus, Complex* t_cross) {
@@ -130,7 +146,7 @@ GWSL_HD void xphm_st_pieces(const XPHMST& w, double f, Complex* h, Complex* t_pl
     xphm_coprecessing(w.w, f, h);
     const double Mf = f * w.w.m_sec;
     Angles a;
-    for (int j = 0; j < 4; ++j) {   // the angles of a mode with m' are those of the orbital frequency 2 Mf / m'
+    for (int j = 0; j < 4; ++j) {  // the angles of a mode with m' are those of the orbital frequency 2 Mf / m'
         double alpha;
         spintaylor_angles(w.row, w.head, w.nodes, Mf * (2.0 / (j + 1)), &alpha, &a.cos_beta[j], &a.epsilon[j]);
         a.exp_alpha[j] = phasor(alpha);
@@ -145,7 +161,8 @@ struct EdgeState {
     AngleCursor cursor[4];
 };
 
-// sequential: the cursors follow increasing frequencies from the first node; otherwise each finds its node by the search
+// sequential: the cursors follow increasing frequencies from the first node; otherwise each finds its node by the
+// search
 GWSL_HD EdgeState xphm_st_edges(const XPHMST& w, bool sequential = true) {
     EdgeState s;
     s.mass = mass_powers(w.w.m_sec);
@@ -189,7 +206,7 @@ GWSL_HD bool xphm_st_edge(const XPHMST& w, EdgeState* s, const double* p, Comple
 constexpr int MSA_NODES = 64, MSA_LOW = 56, MSA_POINTS = 4 * MSA_NODES + 1;
 
 struct MsaSpan {
-    double u0, u1, u2;      // u at the lowest angle frequency, at Mf = 0.3 and at Mf = 0.66
+    double u0, u1, u2;  // u at the lowest angle frequency, at Mf = 0.3 and at Mf = 0.66
 };
 
 GWSL_HD MsaSpan msa_span(const SpinTaylorRow& row) {

@@ -13,10 +13,10 @@ namespace gwsl {
 namespace xphm {
 
 constexpr double PI = 3.141592653589793238462643383279502884;
-constexpr double MTSUN = 4.925490947641266978197229498498379006e-6;     // G M_sun / c^3 [s]
-constexpr double MRSUN = 1.476625038050124729627979840144936351e3;      // G M_sun / c^2 [m]
-constexpr double MPC = 3.085677581491367278913937957796471611e22;       // [m]
-constexpr double MSUN = 1.988409870698050731911960804878414216e30;      // [kg]
+constexpr double MTSUN = 4.925490947641266978197229498498379006e-6;  // G M_sun / c^3 [s]
+constexpr double MRSUN = 1.476625038050124729627979840144936351e3;   // G M_sun / c^2 [m]
+constexpr double MPC = 3.085677581491367278913937957796471611e22;    // [m]
+constexpr double MSUN = 1.988409870698050731911960804878414216e30;   // [kg]
 constexpr double G_SI = 6.6743e-11;
 constexpr double C_SI = 299792458.0;
 
@@ -85,13 +85,11 @@ GWSL_HD double mod_2pi(double x) {
     return r < 0.0 ? r + 2.0 * PI : r;
 }
 
-GWSL_HD double sign_of(double x) {
-    return x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0);
-}
+GWSL_HD double sign_of(double x) { return x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0); }
 
 // The powers of the geometric frequency Mf that the five modes share
 struct Powers {
-    double mf, third, log, inv, m76;     // Mf, Mf^(1/3), log Mf, 1 / Mf, Mf^(-7/6)
+    double mf, third, log, inv, m76;  // Mf, Mf^(1/3), log Mf, 1 / Mf, Mf^(-7/6)
 };
 
 GWSL_HD Powers powers_of(double mf) {

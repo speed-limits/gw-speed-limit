@@ -13,7 +13,8 @@
 //                         numbers, on a side stream beside the fits
 //   independence_ahead    the candidates of every independence tick (they do not depend on the walker's point), on a
 //                         side stream after the modes
-//   the ticks             a tick is a move of every walker (the head, then the blocks; with adaptive blocks, block j > 1
+//   the ticks             a tick is a move of every walker (the head, then the blocks; with adaptive blocks, block j >
+//   1
 //                         in an if node whose condition is the budget): gather_rows makes the candidates of the tick
 //                         and puts the valid ones in a batch of rows (their number on the device), the density of the
 //                         batch is one call of the density's entry for rows, and accept_moves takes each walker's move
@@ -36,10 +37,10 @@ namespace gwsl {
 
 // The state of a stage on the device
 struct LatentState {
-    int iteration;                   // the iterations done
-    float lstar;                     // the likelihood constraint of this iteration
+    int iteration;  // the iterations done
+    float lstar;    // the likelihood constraint of this iteration
     double log_z, log_x;
-    double budget, smooth, jump;     // adaptive blocks: the budget, the smoothed ln(jump / target), the last median jump
+    double budget, smooth, jump;  // adaptive blocks: the budget, the smoothed ln(jump / target), the last median jump
 };
 
 // What the kernels of a stage share: the settings and the device's arrays
@@ -47,40 +48,40 @@ struct LatentArgs {
     int N, K, S, d, n_modes, n_mirrors, max_iter, n_blocks;
     uint32_t mode_mask;
     double width, radius, dlogz;
-    double min_blocks, target, smooth, factor;      // adaptive blocks
+    double min_blocks, target, smooth, factor;  // adaptive blocks
     uint64_t seed;
-    const double* mirrors;           // (n_mirrors, 4)
+    const double* mirrors;  // (n_mirrors, 4)
     LatentState* state;
-    float *live_u, *live_l;          // (N, d), (N): the live set in ascending order
-    float *next_u, *next_l;          // the merge's copy
-    float *dead_u, *dead_l;          // (max_iter K, d), (max_iter K)
+    float *live_u, *live_l;  // (N, d), (N): the live set in ascending order
+    float *next_u, *next_l;  // the merge's copy
+    float *dead_u, *dead_l;  // (max_iter K, d), (max_iter K)
     // the halves of the survivors
-    int* half;                       // (M) the half of each survivor
-    int* members;                    // (2, M) the survivors of each half, in order
-    int* n_members;                  // (2)
-    HalfFits* fits;                  // (2)
-    double* masked;                  // (2, M, d) the members in the coordinates of the modes
-    int* label;                      // (2, M) their modes
+    int* half;       // (M) the half of each survivor
+    int* members;    // (2, M) the survivors of each half, in order
+    int* n_members;  // (2)
+    HalfFits* fits;  // (2)
+    double* masked;  // (2, M, d) the members in the coordinates of the modes
+    int* label;      // (2, M) their modes
     // the walkers
-    int *start, *other, *inside;     // (K) the survivor it starts at, the half of its fits, its count of ellipsoids
-    float *x, *lx;                   // (K, d), (K)
+    int *start, *other, *inside;  // (K) the survivor it starts at, the half of its fits, its count of ellipsoids
+    float *x, *lx;                // (K, d), (K)
     // the candidates of a tick, and their densities
-    float *cand, *lc;                // (K S, d), (K S)
+    float *cand, *lc;  // (K S, d), (K S)
     // the moves made ahead of the ticks
-    double* slice_moves;             // (latent slice ticks, K S, d)
-    double* chi;                     // (CHI_SERIES) the series of the chi CDF of d (chi_series)
-    float* ind_points;               // (independence ticks, K S, d)
-    int *ind_valid, *ind_inside;     // (independence ticks, K S)
+    double* slice_moves;          // (latent slice ticks, K S, d)
+    double* chi;                  // (CHI_SERIES) the series of the chi CDF of d (chi_series)
+    float* ind_points;            // (independence ticks, K S, d)
+    int *ind_valid, *ind_inside;  // (independence ticks, K S)
     // the batch of rows of the density
-    float* rows;                     // (K S, d)
-    int *index, *count, *counters;   // (K S) the candidate of each row; (1) the rows; (2) the slots taken, blocks done
+    float* rows;                    // (K S, d)
+    int *index, *count, *counters;  // (K S) the candidate of each row; (1) the rows; (2) the slots taken, blocks done
     // the end of the iteration and the adaptive blocks
-    float* new_l;                    // (K) the new points' densities, sorted
-    int* new_index;                  // (K) and which walker
-    float *white, *log_nn;           // (N, d) the live set whitened, (N) ln of the distance to its nearest neighbour
+    float* new_l;           // (K) the new points' densities, sorted
+    int* new_index;         // (K) and which walker
+    float *white, *log_nn;  // (N, d) the live set whitened, (N) ln of the distance to its nearest neighbour
 };
 
-__device__ __forceinline__ double log_add(double a, double b) {     // stage.h's log_add_exp
+__device__ __forceinline__ double log_add(double a, double b) {  // stage.h's log_add_exp
     if (a == -INFINITY) return b;
     if (b == -INFINITY) return a;
     return fmax(a, b) + log1p(exp(-fabs(a - b)));
@@ -109,7 +110,7 @@ __global__ void __launch_bounds__(1024) begin_iteration(LatentArgs a) {
         for (int i = i0; i < i1; i++) c += 1.0 / (double)(N - i);
         scan[t] = c;
         __syncthreads();
-        for (int o = 1; o < 1024; o <<= 1) {                       // inclusive scan
+        for (int o = 1; o < 1024; o <<= 1) {  // inclusive scan
             const double v = t >= o ? scan[t - o] : 0.0;
             __syncthreads();
             scan[t] += v;
@@ -308,12 +309,12 @@ __global__ void __launch_bounds__(1024) fit_modes(LatentArgs a) {
                 s += partial[t * PARTS + p];
                 count += partial_count[t * PARTS + p];
             }
-            if (count > 0) centre[m][c] = s / count;          // an empty mode keeps its centre
+            if (count > 0) centre[m][c] = s / count;  // an empty mode keeps its centre
             if (c == 0) size[m] = count;
         }
         __syncthreads();
     }
-    if (t < n_modes * d * PARTS) {                             // the mean of each mode, in the cube
+    if (t < n_modes * d * PARTS) {  // the mean of each mode, in the cube
         const int m = t / (d * PARTS), c = (t / PARTS) % d, p = t % PARTS;
         double s = 0.0;
         for (int i = p; i < n; i += PARTS)
@@ -392,14 +393,14 @@ __global__ void independence_ahead(LatentArgs a, AheadTicks ticks) {
     const size_t KS = (size_t)a.K * a.S, i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= ticks.n_independence * KS) return;
     const int q = (int)(i / KS), r = (int)(i % KS), k = r / a.S, j = r % a.S;
-    a.ind_valid[i] = independence_candidate(a.seed, ticks.independence_tick[q], a.state->iteration, k, j,
-                                            a.fits[a.other[k]], a.n_modes, a.d, a.radius, a.ind_points + i * a.d,
-                                            a.ind_inside + i);
+    a.ind_valid[i] =
+        independence_candidate(a.seed, ticks.independence_tick[q], a.state->iteration, k, j, a.fits[a.other[k]],
+                               a.n_modes, a.d, a.radius, a.ind_points + i * a.d, a.ind_inside + i);
 }
 
 // ------------------------------------------------------------------------------------------- the ticks
 // The candidates of a tick for gather_rows: whether candidate i is valid (its point at points + i d)
-struct MirrorTick {                  // a candidate a walker (moves.h: mirror_candidate)
+struct MirrorTick {  // a candidate a walker (moves.h: mirror_candidate)
     static constexpr int SHARED = 1;
     Chart chart;
     int tick;
@@ -410,10 +411,10 @@ struct MirrorTick {                  // a candidate a walker (moves.h: mirror_ca
     }
 };
 
-struct SliceTick {                   // the walker's point plus the move made ahead (slice_candidate)
+struct SliceTick {  // the walker's point plus the move made ahead (slice_candidate)
     static constexpr int SHARED = 2 * MAX_DIMENSIONS * MAX_DIMENSIONS;
-    int g;                           // the place of the tick among the latent slice ticks
-    __device__ void setup(const LatentArgs& a, double* chol) const {    // the factors of both halves
+    int g;  // the place of the tick among the latent slice ticks
+    __device__ void setup(const LatentArgs& a, double* chol) const {  // the factors of both halves
         const int dd = a.d * a.d;
         for (int i = threadIdx.x; i < 2 * dd; i += blockDim.x) chol[i] = a.fits[i / dd].whole.chol[i % dd];
         __syncthreads();
@@ -431,7 +432,7 @@ struct SliceTick {                   // the walker's point plus the move made ah
 // and the counts of the candidates before it). That test does not read the density.
 struct IndependenceTick {
     static constexpr int SHARED = 1;
-    int q, tick;                     // the place of the tick among the independence ticks, and in the schedule
+    int q, tick;  // the place of the tick among the independence ticks, and in the schedule
     __device__ void setup(const LatentArgs&, double*) const {}
     __device__ bool operator()(const LatentArgs& a, int i, int it, const double*) const {
         const int k = i / a.S, j = i % a.S;
@@ -572,7 +573,7 @@ __global__ void __launch_bounds__(128) adapt_nearest(LatentArgs a) {
 }
 
 __global__ void __launch_bounds__(1024) adapt_budget(LatentArgs a) {
-    constexpr int BINS = 256;                    // log2 of the relative jump, 1/16 of an octave from 2^-8 to 2^8
+    constexpr int BINS = 256;  // log2 of the relative jump, 1/16 of an octave from 2^-8 to 2^8
     __shared__ int histogram[BINS];
     __shared__ float sum[1024];
     __shared__ int count[1024];
@@ -598,7 +599,7 @@ __global__ void __launch_bounds__(1024) adapt_budget(LatentArgs a) {
         __syncthreads();
     }
     if (h < 0 || count[0] < 8) return;
-    const float log_nn = sum[0] / count[0];      // ln of the geometric mean distance
+    const float log_nn = sum[0] / count[0];  // ln of the geometric mean distance
     for (int k = t; k < a.K; k += 1024) {
         float y[MAX_DIMENSIONS];
         whiten(a.fits[h].whole, a.x + (size_t)k * d, a.live_u + (size_t)(a.K + a.start[k]) * d, nullptr, d, y);
@@ -652,8 +653,8 @@ __global__ void __launch_bounds__(1024) sort_new(LatentArgs a, int P) {
                 if (j > i) {
                     const bool up = (i & size) == 0;
                     const float x = keys[i], y = keys[j];
-                    const bool swap = up ? (x > y || (x == y && order[i] > order[j]))
-                                         : (x < y || (x == y && order[i] < order[j]));
+                    const bool swap =
+                        up ? (x > y || (x == y && order[i] > order[j])) : (x < y || (x == y && order[i] < order[j]));
                     if (swap) {
                         keys[i] = y;
                         keys[j] = x;
@@ -678,7 +679,7 @@ __global__ void merge_new(LatentArgs a) {
     int lo = 0, hi, rank;
     const float* from;
     float key;
-    if (i < K) {                     // new point i of the sorted ones: after the survivors below it
+    if (i < K) {  // new point i of the sorted ones: after the survivors below it
         key = a.new_l[i];
         from = a.x + (size_t)a.new_index[i] * d;
         hi = N - K;
@@ -688,7 +689,7 @@ __global__ void merge_new(LatentArgs a) {
             else hi = mid;
         }
         rank = i + lo;
-    } else {                         // a survivor: after the new points below it or equal
+    } else {  // a survivor: after the new points below it or equal
         key = survivors[i - K];
         from = a.live_u + (size_t)i * d;
         hi = K;
@@ -841,7 +842,8 @@ inline bool begin_conditional(cudaStream_t stream, cudaStream_t body_stream, cud
         return false;
 #endif
     return cudaStreamBeginCaptureToGraph(body_stream, params.conditional.phGraph_out[0], nullptr, nullptr, 0,
-                                         cudaStreamCaptureModeRelaxed) == cudaSuccess;
+                                         cudaStreamCaptureModeRelaxed)
+           == cudaSuccess;
 }
 
 // A handle of the graph captured on stream
@@ -859,10 +861,11 @@ inline bool capture_handle(cudaStream_t stream, cudaGraphConditionalHandle* hand
 }
 
 // One stage of the sampler (latent_stage of latent.h) on the device: a has the settings and the memory (latent_memory),
-// with live_u, live_l, dead_u and dead_l those of the caller; u0, l0 and log_x0 are on the device. density(stream, rows,
-// count, index, max_rows, out) puts the launch of the density of a batch of rows (out[index[j]] for row j < *count).
-// head and block are latent.h's (without mirror moves when there are no mirror planes); adapt: adaptive blocks, from
-// initial_blocks. The graph is launched on stream; the number of iterations goes to iterations (on the device).
+// with live_u, live_l, dead_u and dead_l those of the caller; u0, l0 and log_x0 are on the device. density(stream,
+// rows, count, index, max_rows, out) puts the launch of the density of a batch of rows (out[index[j]] for row j <
+// *count). head and block are latent.h's (without mirror moves when there are no mirror planes); adapt: adaptive
+// blocks, from initial_blocks. The graph is launched on stream; the number of iterations goes to iterations (on the
+// device).
 template <class Density>
 bool latent_stage_gpu(cudaStream_t stream, LatentArgs a, const Chart& chart, std::string head, std::string block,
                       bool adapt, double initial_blocks, const float* u0, const float* l0, const float* log_x0,
@@ -891,11 +894,12 @@ bool latent_stage_gpu(cudaStream_t stream, LatentArgs a, const Chart& chart, std
     int P = 1;
     while (P < K) P <<= 1;
     const size_t sort_bytes = (size_t)P * (sizeof(float) + sizeof(int)), ahead_bytes = slice_ahead_bytes(a.S);
-    bool ok = cudaFuncSetAttribute(sort_new, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sort_bytes) == cudaSuccess
-              && cudaFuncSetAttribute(slice_moves_ahead, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)ahead_bytes)
-                     == cudaSuccess
-              && cudaFuncSetAttribute(sort_live, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)(sizeof(float) * a.N))
-                     == cudaSuccess;
+    bool ok =
+        cudaFuncSetAttribute(sort_new, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sort_bytes) == cudaSuccess
+        && cudaFuncSetAttribute(slice_moves_ahead, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)ahead_bytes)
+               == cudaSuccess
+        && cudaFuncSetAttribute(sort_live, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)(sizeof(float) * a.N))
+               == cudaSuccess;
     if (!ok) return false;
 
     // a tick on stream s: the candidates and their batch, the density, the walkers' moves
@@ -915,7 +919,7 @@ bool latent_stage_gpu(cudaStream_t stream, LatentArgs a, const Chart& chart, std
         accept_moves<<<(K + 127) / 128, 128, 0, s>>>(a, kind, t, kind == 'I' ? place[t] : 0, points);
     };
 
-    static double series[CHI_SERIES];             // the series of the chi CDF (host memory that outlives the copy)
+    static double series[CHI_SERIES];  // the series of the chi CDF (host memory that outlives the copy)
     chi_series(a.d, series);
     cudaMemcpyAsync(a.chi, series, sizeof(series), cudaMemcpyHostToDevice, stream);
     cudaStream_t main = streams.main, body = streams.body;
@@ -932,10 +936,10 @@ bool latent_stage_gpu(cudaStream_t stream, LatentArgs a, const Chart& chart, std
         // the body: an iteration
         begin_iteration<<<1, 1024, 0, body>>>(a);
         fit_halves<<<2, 1024, 0, body>>>(a);
-        if (ticks.n_slice) {             // after the fit of the halves, so that the blocks of the fits go first
+        if (ticks.n_slice) {  // after the fit of the halves, so that the blocks of the fits go first
             cudaEventRecord(streams.fork[0], body);
             cudaStreamWaitEvent(streams.side[0], streams.fork[0], 0);
-            slice_moves_ahead<<<ticks.n_slice * ((K + W - 1) / W), AHEAD_BLOCK, ahead_bytes, streams.side[0]>>>(a, ticks);
+            slice_moves_ahead<<<ticks.n_slice*((K + W - 1) / W), AHEAD_BLOCK, ahead_bytes, streams.side[0]>>>(a, ticks);
             cudaEventRecord(streams.join[0], streams.side[0]);
         }
         fit_modes<<<2, 1024, 0, body>>>(a);
@@ -976,7 +980,7 @@ bool latent_stage_gpu(cudaStream_t stream, LatentArgs a, const Chart& chart, std
             adapt_nearest<<<(a.N + 127) / 128, 128, 0, body>>>(a);
             adapt_budget<<<1, 1024, 0, body>>>(a);
         } else {
-            for (int t = 0; t < (int)schedule.size(); t++) {    // each kind's moves joined before its first tick
+            for (int t = 0; t < (int)schedule.size(); t++) {  // each kind's moves joined before its first tick
                 if (schedule[t] == 'G') join(0);
                 if (schedule[t] == 'I') join(1);
                 put_tick(body, t);
@@ -996,7 +1000,7 @@ bool latent_stage_gpu(cudaStream_t stream, LatentArgs a, const Chart& chart, std
     cudaGraphExec_t exec = nullptr;
     ok = ok && cudaGraphInstantiateWithFlags(&exec, graph, cudaGraphInstantiateFlagUseNodePriority) == cudaSuccess
          && cudaGraphLaunch(exec, stream) == cudaSuccess;
-    if (exec) cudaGraphExecDestroy(exec);                   // freed when the launch completes
+    if (exec) cudaGraphExecDestroy(exec);  // freed when the launch completes
     if (graph) cudaGraphDestroy(graph);
     if (ok) cudaMemcpyAsync(iterations, &a.state->iteration, sizeof(int), cudaMemcpyDeviceToDevice, stream);
     return ok;

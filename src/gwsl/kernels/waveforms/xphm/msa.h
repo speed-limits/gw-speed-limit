@@ -24,31 +24,27 @@ namespace xphm {
 // The constants of the MSA angles of a source
 struct Msa {
     double eta, eta2, eta3, eta4, inv_eta;
-    double s_av, s_av2, inv_s_av, inv_s_av2;    // the spin magnitude averaged over a nutation cycle
-    double q, delta;                            // m2 / m1 < 1 and (1 - q) / (1 + q)
-    double alpha_offset, epsilon_offset;        // the offsets that put the angles in the J frame at f_ref
+    double s_av, s_av2, inv_s_av, inv_s_av2;  // the spin magnitude averaged over a nutation cycle
+    double q, delta;                          // m2 / m1 < 1 and (1 - q) / (1 + q)
+    double alpha_offset, epsilon_offset;      // the offsets that put the angles in the J frame at f_ref
     double c1, c1_over_eta;
     double s_eff, dot_s1_ln, dot_s2_ln, s0_norm, s1_norm2, s2_norm2;
-    double psi0, psi1, psi2, g0;                // the phase of the nutation
-    double omega_z[6], phi_z0;                  // the coefficients of phi_z ...
-    double omega_zeta[6], zeta0;                // ... and of zeta
-    double l_coef[5];                           // the 3PN orbital angular momentum
+    double psi0, psi1, psi2, g0;  // the phase of the nutation
+    double omega_z[6], phi_z0;    // the coefficients of phi_z ...
+    double omega_zeta[6], zeta0;  // ... and of zeta
+    double l_coef[5];             // the 3PN orbital angular momentum
     // the values of the constants above that every frequency uses (msa_hoist)
-    double b2, b0, c1_, c2_, c3_, d1, d2, d3;   // the cubic of the spin magnitude, as polynomials in L and J^2 - L^2
-    double j[6];                                // phi_z: J (j0 / v^2 + j1 / v + j2 + j3 v + j4 v^2 + j5 v^3) ...
-    double log1, log2;                          // ... plus two logarithms
-    double z[6];                                // zeta: eta times omega_zeta
+    double b2, b0, c1_, c2_, c3_, d1, d2, d3;  // the cubic of the spin magnitude, as polynomials in L and J^2 - L^2
+    double j[6];                               // phi_z: J (j0 / v^2 + j1 / v + j2 + j3 v + j4 v^2 + j5 v^3) ...
+    double log1, log2;                         // ... plus two logarithms
+    double z[6];                               // zeta: eta times omega_zeta
 };
 
 // Clip that keeps a NaN, as jnp.clip
-GWSL_HD double clip(double x, double lo, double hi) {
-    return x < lo ? lo : (x > hi ? hi : x);
-}
+GWSL_HD double clip(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
 
 // acos as XLA computes it (jnp.arccos)
-GWSL_HD double xla_acos(double x) {
-    return atan2(sqrt((1.0 - x) * (1.0 + x)), x);
-}
+GWSL_HD double xla_acos(double x) { return atan2(sqrt((1.0 - x) * (1.0 + x)), x); }
 
 // jnp.nan_to_num(x, nan=0.0): NaN gives 0 and an infinity the largest finite value of its sign
 GWSL_HD double nan_to_num(double x) {
@@ -67,9 +63,7 @@ GWSL_HD double cbrt_refine(double x, double y) {
     return y - residual / (3.0 * y2);
 }
 
-GWSL_HD double cbrt_cr(double x) {
-    return cbrt_refine(x, cbrt(x));
-}
+GWSL_HD double cbrt_cr(double x) { return cbrt_refine(x, cbrt(x)); }
 
 // The values of the constants that every frequency uses: the coefficients of the spin cubic as polynomials in L and
 // J^2 - L^2, phi_z as J times a polynomial in v and 1 / v plus two logarithms, and zeta with eta in its coefficients
@@ -102,7 +96,7 @@ GWSL_HD void msa_hoist(Msa* r) {
     r->j[4] = w[4] * (0.5 * invSAv2 * SAv2) + w[5] * (c1 * invSAv2 * (1.0 / 6.0));
     r->j[5] = w[5] * (1.0 / 3.0);
     r->log1 = w[0] * (-0.5 * c1 * inveta) * (c12 * inveta4 - SAv2 * inveta2) + w[1] * (0.5 * inveta3 * g)
-            - w[2] * (c1 * inveta) - w[3] * eta;
+              - w[2] * (c1 * inveta) - w[3] * eta;
     r->log2 = w[2] * SAv + w[3] * (c1 * invSAv) - w[4] * (0.5 * invSAv3 * g) + w[5] * (0.5 * c1 * invSAv5 * g);
     for (int k = 0; k < 6; ++k) r->z[k] = eta * r->omega_zeta[k];
 }
@@ -163,8 +157,8 @@ GWSL_HD void msa_roots(const Msa& r, double L, double J2mL2, double* S32, double
     const double B2 = B * B, B3 = B2 * B, BC = B * C;
     const double p = C - B2 * third;
     const double qc = (2.0 / 27.0) * B3 - BC * third + D;
-    // with m3 = -p / 3 > 0 and k = 1 / sqrt(m3): sqrt(m3) = m3 k and 1.5 qc / (p sqrt(m3)) = -qc k^3 / 2. Other m3 (NaN,
-    // zero or negative) take ripple's form.
+    // with m3 = -p / 3 > 0 and k = 1 / sqrt(m3): sqrt(m3) = m3 k and 1.5 qc / (p sqrt(m3)) = -qc k^3 / 2. Other m3
+    // (NaN, zero or negative) take ripple's form.
     const double m3 = -p * third;
     double sqrtarg, acosarg;
     if (m3 > 0.0) {
@@ -178,7 +172,7 @@ GWSL_HD void msa_roots(const Msa& r, double L, double J2mL2, double* S32, double
     const double theta = xla_acos(acosarg) * third;
     const double s1 = r.dot_s1_ln, s2 = r.dot_s2_ln;
     const bool invalid = theta != theta || sqrtarg != sqrtarg || s1 == 1.0 || s2 == 1.0 || s1 == -1.0 || s2 == -1.0
-                      || r.s1_norm2 == 0.0 || r.s2_norm2 == 0.0;
+                         || r.s1_norm2 == 0.0 || r.s2_norm2 == 0.0;
     if (invalid) {
         *Smi2 = r.s0_norm * r.s0_norm;
         *Spl2 = *Smi2 + 1e-9;
@@ -201,7 +195,7 @@ GWSL_HD void msa_roots(const Msa& r, double L, double J2mL2, double* S32, double
     const double pair_sum = r_iso_dominates ? sum_deflated : sum_direct;
     const double pair_prod = r_iso_dominates ? prod_deflated : prod_direct;
     const double disc = pair_sum * pair_sum - 4.0 * pair_prod;
-    const double pair_diff = sqrt(disc < 0.0 ? 0.0 : disc);     // keeps a NaN
+    const double pair_diff = sqrt(disc < 0.0 ? 0.0 : disc);  // keeps a NaN
     const double pair_hi = 0.5 * (pair_sum + pair_diff), pair_lo = 0.5 * (pair_sum - pair_diff);
     *S32 = upper_pair_collides ? r_iso : pair_lo;
     *Smi2 = fabs(upper_pair_collides ? pair_lo : pair_hi);
@@ -228,16 +222,16 @@ GWSL_HD void msa_corrections(const Msa& r, double v, double L, double a, double 
     const double Cs = fma(b, b, -Smi2), gb = fma(b, b, -S32);
     const double As_direct = fma(-a, a, Smi2), ga_direct = fma(a, a, -S32);
     const double ka = a * (a - 2.0 * r.eta * r.s_eff) - r.delta * (r.s1_norm2 - r.s2_norm2);
-    const double ga_As = L * ka * ka / (v * A);      // L^2 / eta = L / v
+    const double ga_As = L * ka * ka / (v * A);  // L^2 / eta = L / v
     const bool near_s3 = fabs(As_direct) > fabs(ga_direct);
     const double quotient = ga_As / (near_s3 ? As_direct : ga_direct);
     const double ga = near_s3 ? quotient : ga_direct;
     const double As = near_s3 ? As_direct : quotient;
-    const double kc = As == 0.0 ? 0.0 : fabs(As) / sqrt(fabs(As * A));     // sqrt|As / A|
-    const double kd = Cs == 0.0 ? 0.0 : fabs(Cs) / sqrt(fabs(Cs * B));     // sqrt|Cs / B|
+    const double kc = As == 0.0 ? 0.0 : fabs(As) / sqrt(fabs(As * A));  // sqrt|As / A|
+    const double kd = Cs == 0.0 ? 0.0 : fabs(Cs) / sqrt(fabs(Cs * B));  // sqrt|Cs / B|
     // atan(x) - atan(k x) = atan((1 - k) x / (1 + k x^2)) for k >= 0. With x = tan psi this is
-    // atan((1 - k) s c / (c^2 + k s^2)), which also wraps psi as ripple's atan(tan psi). 1 - k = (1 - k^2) / (1 + k), with
-    // 1 - kc^2 = eps / A for A As >= 0 (thus ga >= 0) and 1 - kd^2 = -eps / B for B Cs >= 0.
+    // atan((1 - k) s c / (c^2 + k s^2)), which also wraps psi as ripple's atan(tan psi). 1 - k = (1 - k^2) / (1 + k),
+    // with 1 - kc^2 = eps / A for A As >= 0 (thus ga >= 0) and 1 - kd^2 = -eps / B for B Cs >= 0.
     const double s = sin(psi), c = cos(psi);
     const double sc = s * c, c2 = c * c, s2 = s * s;
     const bool pc = ga >= 0.0, pd = B * Cs >= 0.0;
@@ -257,7 +251,7 @@ GWSL_HD void msa_corrections(const Msa& r, double v, double L, double a, double 
 // phi_z (IMRPhenomX_Return_phiz_MSA): J times a polynomial in v and 1 / v, plus two logarithms
 GWSL_HD double msa_phiz(const Msa& r, double v, double inv_v, double J) {
     const double eta = r.eta, c1 = r.c1;
-    const double log1 = log(fabs(c1 + eta * (J + eta * inv_v)));     // c1 + J eta + eta L
+    const double log1 = log(fabs(c1 + eta * (J + eta * inv_v)));  // c1 + J eta + eta L
     const double log2 = log(fabs(c1 + v * (J * r.s_av + r.s_av2)));
     const double poly = fma(inv_v, fma(inv_v, r.j[0], r.j[1]), r.j[2]) + v * fma(v, fma(v, r.j[5], r.j[4]), r.j[3]);
     return nan_to_num(fma(J, poly, fma(r.log1, log1, r.log2 * log2)) + r.phi_z0);
@@ -265,8 +259,8 @@ GWSL_HD double msa_phiz(const Msa& r, double v, double inv_v, double J) {
 
 // zeta (IMRPhenomX_Return_zeta_MSA)
 GWSL_HD double msa_zeta(const Msa& r, double v, double inv_v, double log_v) {
-    const double inner = fma(inv_v, fma(inv_v, fma(inv_v, r.z[0], r.z[1]), r.z[2]),
-                             fma(r.z[3], log_v, v * fma(v, r.z[5], r.z[4])));
+    const double inner =
+        fma(inv_v, fma(inv_v, fma(inv_v, r.z[0], r.z[1]), r.z[2]), fma(r.z[3], log_v, v * fma(v, r.z[5], r.z[4])));
     return nan_to_num(inner + r.zeta0);
 }
 
@@ -293,7 +287,8 @@ GWSL_HD void msa_angles_v(const Msa& r, double v, double log_v, double* alpha, d
     if (!(fabs(Smi2 - Spl2) < 1e-5)) sn2 = jacobi_sn2(psi, (Smi2 - S32) * inv_ps);
     const double S2 = Spl2 + (Smi2 - Spl2) * sn2;
     double phiz_corr = 0.0, zeta_corr = 0.0;
-    if (fabs(Smi2 - Spl2) > 1.0e-5) msa_corrections(r, v, L, a, b, psi, Spl2, Smi2, S32, inv_ps, &phiz_corr, &zeta_corr);
+    if (fabs(Smi2 - Spl2) > 1.0e-5)
+        msa_corrections(r, v, L, a, b, psi, Spl2, Smi2, S32, inv_ps, &phiz_corr, &zeta_corr);
     *alpha = (msa_phiz(r, v, inv_v, J) + phiz_corr) - r.alpha_offset;
     *epsilon = (msa_zeta(r, v, inv_v, log_v) + zeta_corr) - r.epsilon_offset;
     *cos_beta = clip(0.5 * (J3_2 + L3 * L3 - S2) / (L3 * sqrt(J3_2)), -1.0, 1.0);
@@ -306,7 +301,7 @@ GWSL_HD void msa_angles(const Msa& r, double Mf, int m, double* alpha, double* e
         *alpha = *epsilon = *cos_beta = 0.0;
         return;
     }
-    const double v = cbrt_cr(PI * Mf * (2.0 / m));     // LAL's grouping of the argument
+    const double v = cbrt_cr(PI * Mf * (2.0 / m));  // LAL's grouping of the argument
     msa_angles_v(r, v, log(v), alpha, epsilon, cos_beta);
 }
 
@@ -329,9 +324,7 @@ GWSL_HD double carlson_rf(double x, double y, double z) {
 
 // The incomplete elliptic integral of the first kind F(phi, k) with s = sin(phi), |phi| <= pi / 2, k2 = k^2
 // (gsl_sf_ellint_F)
-GWSL_HD double ellint_f(double s, double k2) {
-    return s * carlson_rf(1.0 - s * s, 1.0 - k2 * (s * s), 1.0);
-}
+GWSL_HD double ellint_f(double s, double k2) { return s * carlson_rf(1.0 - s * s, 1.0 - k2 * (s * s), 1.0); }
 
 // The precession-averaged projections of the spins on L, which the final spin of PhenomXPFinalSpinMod 3 uses
 struct MsaAverages {
@@ -388,7 +381,7 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
     r->l_coef[2] = 27.0 / 8.0 + eta * (-19.0 / 8.0) + eta * eta * (1.0 / 24.0);
     r->l_coef[3] = beta(-5.5 + (133.0 / 72.0) * eta, -33.0 / 8.0 + 1.75 * eta);
     r->l_coef[4] = 135.0 / 16.0 + (-6889.0 / 144.0 + 41.0 / 24.0 * PI * PI) * eta + (31.0 / 24.0) * eta * eta
-                 + (7.0 / 1296.0) * eta * eta * eta;
+                   + (7.0 / 1296.0) * eta * eta * eta;
 
     // the roots of the spin cubic at f_ref; J^2 - L^2 = S^2 + 2 L S_z has no subtraction
     msa_hoist(r);
@@ -403,7 +396,7 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
     r->inv_s_av2 = 1.0 / SAv2;
     r->c1 = c1;
     r->c1_over_eta = c1n;
-    if (averages) {     // eqs. A9 - A14 of arXiv:1703.03967, zero at equal masses as in ripple
+    if (averages) {  // eqs. A9 - A14 of arXiv:1703.03967, zero at equal masses as in ripple
         const double omq2 = 1.0 - q * q;
         averages->s_av2 = SAv2;
         averages->s1l = omq2 == 0.0 ? 0.0 : (c1 * (1.0 + q) - q * eta * Seff) / (eta * omq2);
@@ -419,7 +412,7 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
         const double sigma = inveta * ((-494.0 / 5.0) * dotS1S2 - (-1442.0 / 5.0) * dotS1L * dotS2L);
         const double tau = (q * (S1n2 * (-233.0 / 5.0) - (-719.0 / 5.0) * dotS1L * dotS1L)
                             + ((-233.0 / 5.0) * S2n2 - (-719.0 / 5.0) * dotS2L * dotS2L) / q)
-                         / eta;
+                           / eta;
         const double a4 = eta * (34103.0 / 945.0 + eta * (13661.0 / 105.0 + eta * (944.0 / 15.0)) + sigma + tau);
         const double a02 = a0 * a0, a03 = a02 * a0;
         g0 = 1.0 / a0;
@@ -434,7 +427,8 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
     {
         const double opq2 = (1.0 + q) * (1.0 + q), omq2 = (1.0 - q) * (1.0 - q), omqq = (1.0 - q2) * (1.0 - q2);
         const double omq4 = omq2 * omq2;
-        const double d1 = 4.0 * c1n2 * opq2, d2 = 8.0 * c1n * q * (1.0 + q) * Seff, d3 = 4.0 * (omqq * S1n2 - q2 * Seff2);
+        const double d1 = 4.0 * c1n2 * opq2, d2 = 8.0 * c1n * q * (1.0 + q) * Seff,
+                     d3 = 4.0 * (omqq * S1n2 - q2 * Seff2);
         const double d4 = 4.0 * c1n2 * q2 * opq2, d5 = 8.0 * c1n * q2 * (1.0 + q) * Seff;
         const double d6 = 4.0 * (omqq * S2n2 - q2 * Seff2);
         const double big = sqrt(fabs((d1 - d2 - d3) * (d4 - d5 - d6)));
@@ -455,8 +449,8 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
         const double a1dD = 0.5 + 0.75 / eta, a2dD = -0.75 * Seff / eta;
         const double D2 = (cp - root) / eta2, D4 = -0.5 * Rm * root / eta2 - cp / eta4 * (root - cp);
         const double S0m = S1n2 - S2n2;
-        const double aw = -3.0 * (1.0 + q) / q
-                        * (2.0 * (1.0 + q) * eta2 * Seff * c1 - (1.0 + q) * c12 + (1.0 - q) * eta2 * S0m);
+        const double aw =
+            -3.0 * (1.0 + q) / q * (2.0 * (1.0 + q) * eta2 * Seff * c1 - (1.0 + q) * c12 + (1.0 - q) * eta2 * S0m);
         const double cw = 3.0 / 32.0 / eta * Rm2, dw = 4.0 * cp - 4.0 * D2 * eta2, hw = -2.0 * (2.0 * D2 - Rm) * c1;
         const double fw = Rm * D2 - D4 - 0.25 * Rm2, gw = 3.0 / 16.0 / eta2 / eta * Rm2 * (c1 - eta2 * Seff);
         const double adD = aw / dw, hdD = hw / dw, cdD = cw / dw, fdD = fw / dw, gdD = gw / dw;
@@ -487,7 +481,7 @@ GWSL_HD void msa_setup(double m1_in, double m2_in, const double* chi1, const dou
     double psi0 = 0.0;
     if (!(fabs(Smi2 - Spl2) < 1.0e-5)) {
         const double k2 = (Smi2 - Spl2) / (S32 - Spl2), b = (S0n2 - Spl2) / (Smi2 - Spl2);
-        const double volume = L0 * (ax * by - ay * bx);     // (L x S1) . S2
+        const double volume = L0 * (ax * by - ay * bx);  // (L x S1) . S2
         const double sign = sign_of(volume);
         const double bb = (b > 1.0 && b - 1.0 < 0.00001) ? 1.0 : (b < 0.0 && b > -0.00001) ? 0.0 : b;
         const double psi_v0 = -0.75 * g0 * delta * (1.0 + psi1 * v0 + psi2 * v02) / (v02 * v0);

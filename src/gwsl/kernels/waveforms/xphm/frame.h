@@ -21,15 +21,9 @@ struct Rotation {
     double c, s;
 };
 
-GWSL_HD Rotation rotation(double angle) {
-    return {cos(angle), sin(angle)};
-}
-GWSL_HD Vec3 rotate_z(Rotation r, Vec3 v) {
-    return {v.x * r.c - v.y * r.s, v.x * r.s + v.y * r.c, v.z};
-}
-GWSL_HD Vec3 rotate_y(Rotation r, Vec3 v) {
-    return {v.x * r.c + v.z * r.s, v.y, -v.x * r.s + v.z * r.c};
-}
+GWSL_HD Rotation rotation(double angle) { return {cos(angle), sin(angle)}; }
+GWSL_HD Vec3 rotate_z(Rotation r, Vec3 v) { return {v.x * r.c - v.y * r.s, v.x * r.s + v.y * r.c, v.z}; }
+GWSL_HD Vec3 rotate_y(Rotation r, Vec3 v) { return {v.x * r.c + v.z * r.s, v.y, -v.x * r.s + v.z * r.c}; }
 
 // The J frame of a source: the polar and azimuthal angles of J in the L frame, the angle kappa of the line of sight
 // about J, the angle theta_JN between J and the line of sight, and the rotation zeta of the polarisations
@@ -52,12 +46,13 @@ GWSL_HD JFrame j_frame(double m1, double m2, const double* chi1, const double* c
         const double sum = c1.z + c2.z, dif = c1.z - c2.z;
         l3 = (-7.0 * (sum + dif * delta) + 5.0 * sum * eta) / 6.0;
         l5 = (-1650.0 * (sum + dif * delta) + 1336.0 * sum * eta + 511.0 * dif * delta * eta + 28.0 * sum * eta * eta)
-           / 600.0;
+             / 600.0;
     } else {
         l3 = (5.0 * (c1.z * (-2 - 2 * delta + eta) + c2.z * (-2 + 2 * delta + eta))) / 6.0;
-        l5 = (-7 * (c1.z * (72 + delta * (72 - 31 * eta) + eta * (-121 + 2 * eta))
-                    + c2.z * (72 + eta * (-121 + 2 * eta) + delta * (-72 + 31 * eta))))
-           / 144.0;
+        l5 = (-7
+              * (c1.z * (72 + delta * (72 - 31 * eta) + eta * (-121 + 2 * eta))
+                 + c2.z * (72 + eta * (-121 + 2 * eta) + delta * (-72 + 31 * eta))))
+             / 144.0;
     }
     const double l6 = (10935 + eta * (-62001 + eta * (1674 + 7 * eta) + 2214 * PI * PI)) / 1296.0;
     const double l_ref = (eta / v) * (1.0 + l2 * x + l3 * (x * v) + l4 * x * x + l5 * (x * x * v) + l6 * x * x * x);
@@ -72,8 +67,8 @@ GWSL_HD JFrame j_frame(double m1, double m2, const double* chi1, const double* c
     const double kappa = (fabs(nj.y) < 1e-15 && fabs(nj.x) < 1e-15) ? 0.0 : atan2(nj.y, nj.x);
     const double theta_jn = acos((j.x * n.x + j.y * n.y + j.z * n.z) / j0);
     // zeta: the angle of the x axis of the wave frame in the plane of the sky of the J frame
-    const Vec3 xw = rotate_z(rotation(-kappa),
-                             rotate_y(rt, rotate_z(rp, {-ci * sin(phi_ref), -ci * cos(phi_ref), si})));
+    const Vec3 xw =
+        rotate_z(rotation(-kappa), rotate_y(rt, rotate_z(rp, {-ci * sin(phi_ref), -ci * cos(phi_ref), si})));
     return {theta_j, phi_j, kappa, theta_jn, atan2(xw.y, xw.x * cos(theta_jn) - xw.z * sin(theta_jn))};
 }
 

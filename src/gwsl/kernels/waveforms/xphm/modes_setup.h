@@ -22,7 +22,7 @@
 namespace gwsl {
 namespace xphm {
 
-constexpr double ETA_EMR = 0.05;     // etaEMR of IMRPhenomXHM: below it, a mode takes its extreme-mass-ratio branch
+constexpr double ETA_EMR = 0.05;  // etaEMR of IMRPhenomXHM: below it, a mode takes its extreme-mass-ratio branch
 
 // ------------------------------------------------------------------------------------------------------ the remnant
 // The final spin of aligned spins (XLALSimIMRPhenomXFinalSpin2017, m1 >= m2)
@@ -30,30 +30,33 @@ GWSL_HD double final_spin_aligned(double eta, double chi1, double chi2) {
     const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0)), m1 = 0.5 * (1.0 + delta), m2 = 0.5 * (1.0 - delta);
     const double m1s = m1 * m1, m2s = m2 * m2, eta2 = eta * eta, eta3 = eta2 * eta;
     const double s = (m1s * chi1 + m2s * chi2) / (m1s + m2s), s2 = s * s, s3 = s2 * s, dchi = chi1 - chi2;
-    return (3.4641016151377544 * eta + 20.0830030082033 * eta2 - 12.333573402277912 * eta3) / (1.0 + 7.2388440419467335 * eta)
-         + ((m1s + m2s) * s
-            + ((-0.8561951310209386 * eta - 0.09939065676370885 * eta2 + 1.668810429851045 * eta3) * s
-               + (0.5881660363307388 * eta - 2.149269067519131 * eta2 + 3.4768263932898678 * eta3) * s2
-               + (0.142443244743048 * eta - 0.9598353840147513 * eta2 + 1.9595643107593743 * eta3) * s3)
-                  / (1.0 + (-0.9142232693081653 + 2.3191363426522633 * eta - 9.710576749140989 * eta3) * s))
-         + (0.3223660562764661 * dchi * delta * (1.0 + 9.332575956437443 * eta) * eta2
-            - 0.059808322561702126 * dchi * dchi * eta3
-            + 2.3170397514509933 * dchi * delta * (1.0 - 3.2624649875884852 * eta) * eta3 * s);
+    return (3.4641016151377544 * eta + 20.0830030082033 * eta2 - 12.333573402277912 * eta3)
+               / (1.0 + 7.2388440419467335 * eta)
+           + ((m1s + m2s) * s
+              + ((-0.8561951310209386 * eta - 0.09939065676370885 * eta2 + 1.668810429851045 * eta3) * s
+                 + (0.5881660363307388 * eta - 2.149269067519131 * eta2 + 3.4768263932898678 * eta3) * s2
+                 + (0.142443244743048 * eta - 0.9598353840147513 * eta2 + 1.9595643107593743 * eta3) * s3)
+                    / (1.0 + (-0.9142232693081653 + 2.3191363426522633 * eta - 9.710576749140989 * eta3) * s))
+           + (0.3223660562764661 * dchi * delta * (1.0 + 9.332575956437443 * eta) * eta2
+              - 0.059808322561702126 * dchi * dchi * eta3
+              + 2.3170397514509933 * dchi * delta * (1.0 - 3.2624649875884852 * eta) * eta3 * s);
 }
 
 // The radiated energy of aligned spins: the final mass is 1 minus this
 GWSL_HD double radiated_energy(double eta, double chi1, double chi2) {
     const double delta = sqrt(fmax(1.0 - 4.0 * eta, 0.0)), m1 = 0.5 * (1.0 + delta), m2 = 0.5 * (1.0 - delta);
     const double eta2 = eta * eta, eta3 = eta2 * eta, eta4 = eta3 * eta;
-    const double s = (m1 * m1 * chi1 + m2 * m2 * chi2) / (m1 * m1 + m2 * m2), s2 = s * s, s3 = s2 * s, dchi = chi1 - chi2;
-    return ((0.057190958417936644 * eta + 0.5609904135313374 * eta2 - 0.84667563764404 * eta3 + 3.145145224278187 * eta4)
+    const double s = (m1 * m1 * chi1 + m2 * m2 * chi2) / (m1 * m1 + m2 * m2), s2 = s * s, s3 = s2 * s,
+                 dchi = chi1 - chi2;
+    return ((0.057190958417936644 * eta + 0.5609904135313374 * eta2 - 0.84667563764404 * eta3
+             + 3.145145224278187 * eta4)
             * (1.0 + (-0.13084389181783257 - 1.1387311580238488 * eta + 5.49074464410971 * eta2) * s
                + (-0.17762802148331427 + 2.176667900182948 * eta2) * s2
                + (-0.6320191645391563 + 4.952698546796005 * eta - 10.023747993978121 * eta2) * s3))
                / (1.0 + (-0.9919475346968611 + 0.367620218664352 * eta + 4.274567337924067 * eta2) * s)
-         + (-0.09803730445895877 * dchi * delta * (1.0 - 3.2283713377939134 * eta) * eta2
-            + 0.01118530335431078 * dchi * dchi * eta3
-            - 0.01978238971523653 * dchi * delta * (1.0 - 4.91667749015812 * eta) * eta * s);
+           + (-0.09803730445895877 * dchi * delta * (1.0 - 3.2283713377939134 * eta) * eta2
+              + 0.01118530335431078 * dchi * dchi * eta3
+              - 0.01978238971523653 * dchi * delta * (1.0 - 4.91667749015812 * eta) * eta * s);
 }
 
 // The ringdown and damping frequencies of the (2, 2) mode, and the damping frequency of the (2, 1) mode, for the final
@@ -63,22 +66,23 @@ GWSL_HD double qnm_ring22(double a) {
     return (0.05947169566573468 - 0.14989771215394762 * a + 0.09535606290986028 * a2 + 0.02260924869042963 * a3
             - 0.02501704155363241 * a4 - 0.005852438240997211 * a5 + 0.0027489038393367993 * a6
             + 0.0005821983163192694 * a7)
-         / (1 - 2.8570126619966296 * a + 2.373335413978394 * a2 - 0.6036964688511505 * a4 + 0.0873798215084077 * a6);
+           / (1 - 2.8570126619966296 * a + 2.373335413978394 * a2 - 0.6036964688511505 * a4 + 0.0873798215084077 * a6);
 }
 
 GWSL_HD double qnm_damp22(double a) {
     const double a2 = a * a, a3 = a2 * a, a4 = a3 * a, a5 = a4 * a, a6 = a5 * a;
     return (0.014158792290965177 - 0.036989395871554566 * a + 0.026822526296575368 * a2 + 0.0008490933750566702 * a3
             - 0.004843996907020524 * a4 - 0.00014745235759327472 * a5 + 0.0001504546201236794 * a6)
-         / (1 - 2.5900842798681376 * a + 1.8952576220623967 * a2 - 0.31416610693042507 * a4 + 0.009002719412204133 * a6);
+           / (1 - 2.5900842798681376 * a + 1.8952576220623967 * a2 - 0.31416610693042507 * a4
+              + 0.009002719412204133 * a6);
 }
 
 GWSL_HD double qnm_damp21(double a) {
     const double a2 = a * a, a3 = a2 * a, a4 = a2 * a2, a5 = a3 * a2;
     return (2.0696914454467294 - 3.1358071947583093 * a + 0.14456081596393977 * a2 + 1.2194717985037946 * a3
             - 0.2947372598589144 * a4 + 0.002943057145913646 * a5)
-         / (146.1779212636481 - 219.81790388304876 * a + 17.7141194900164 * a2 + 75.90115083917898 * a3
-            - 18.975287709794745 * a4);
+           / (146.1779212636481 - 219.81790388304876 * a + 17.7141194900164 * a2 + 75.90115083917898 * a3
+              - 18.975287709794745 * a4);
 }
 
 // The frequency of the minimum energy circular orbit of IMRPhenomX, in Mf
@@ -90,22 +94,27 @@ GWSL_HD double meco_frequency(double eta, double chi1, double chi2) {
     return (0.018744340279608845 + 0.0077903147004616865 * eta + 0.003940354686136861 * eta2
             - 0.00006693930988501673 * eta3)
                / (1.0 - 0.10423384680638834 * eta)
-         + (s * (0.00027180386951683135 - 0.00002585252361022052 * s
+           + (s
+              * (0.00027180386951683135 - 0.00002585252361022052 * s
                  + eta4 * (-0.0006807631931297156 + 0.022386313074011715 * s - 0.0230825153005985 * s2)
                  + eta2 * (0.00036556167661117023 - 0.000010021140796150737 * s - 0.00038216081981505285 * s2)
                  + eta * (0.00024422562796266645 - 0.00001049013062611254 * s - 0.00035182990586857726 * s2)
                  + eta3 * (-0.0005418851224505745 + 0.000030679548774047616 * s + 4.038390455349854e-6 * s2)
                  - 0.00007547517256664526 * s2))
-               / (0.026666543809890402
-                  + (-0.014590539285641243 - 0.012429476486138982 * eta + 1.4861197211952053 * eta4
-                     + 0.025066696514373803 * eta2 + 0.005146809717492324 * eta3) * s
-                  + (-0.0058684526275074025 - 0.02876774751921441 * eta - 2.551566872093786 * eta4
-                     - 0.019641378027236502 * eta2 - 0.001956646166089053 * eta3) * s2
-                  + (0.003507640638496499 + 0.014176504653145768 * eta + 1.0 * eta4 + 0.012622225233586283 * eta2
-                     - 0.00767768214056772 * eta3) * s3)
-         + (dchi * dchi * (0.00034375176678815234 + 0.000016343732281057392 * eta) * eta2
-            + dchi * delta * eta * (0.08064665214195679 * eta2 + eta * (-0.028476219509487793 - 0.005746537021035632 * s)
-                                    - 0.0011713735642446144 * s));
+                 / (0.026666543809890402
+                    + (-0.014590539285641243 - 0.012429476486138982 * eta + 1.4861197211952053 * eta4
+                       + 0.025066696514373803 * eta2 + 0.005146809717492324 * eta3)
+                          * s
+                    + (-0.0058684526275074025 - 0.02876774751921441 * eta - 2.551566872093786 * eta4
+                       - 0.019641378027236502 * eta2 - 0.001956646166089053 * eta3)
+                          * s2
+                    + (0.003507640638496499 + 0.014176504653145768 * eta + 1.0 * eta4 + 0.012622225233586283 * eta2
+                       - 0.00767768214056772 * eta3)
+                          * s3)
+           + (dchi * dchi * (0.00034375176678815234 + 0.000016343732281057392 * eta) * eta2
+              + dchi * delta * eta
+                    * (0.08064665214195679 * eta2 + eta * (-0.028476219509487793 - 0.005746537021035632 * s)
+                       - 0.0011713735642446144 * s));
 }
 
 // ---------------------------------------------------------------------------------------------- the fit values
@@ -177,18 +186,30 @@ struct Wf22 {
 
 GWSL_HD Wf22 wf22_of(const fits::Base& b, double total_mass, double f_ref, const double* F) {
     const double* o = F + fits::REMNANT;
-    return {b.chi1, b.chi2, b.eta, b.delta, b.s, b.s_tot, b.dchi, o[1], o[2], o[3], o[4], o[5],
-            sqrt(2.0 * b.eta / 3.0) * fits::PI_M16, f_ref * (total_mass * MTSUN)};
+    return {b.chi1,
+            b.chi2,
+            b.eta,
+            b.delta,
+            b.s,
+            b.s_tot,
+            b.dchi,
+            o[1],
+            o[2],
+            o[3],
+            o[4],
+            o[5],
+            sqrt(2.0 * b.eta / 3.0) * fits::PI_M16,
+            f_ref * (total_mass * MTSUN)};
 }
 
 // The phase of the (2, 2) mode (IMRPhenomXAS.Phase) without the factor 1 / eta, in its three regions
 struct XasPhase {
-    double tf2[10];         // phi0, phi2, phi3, phi4, phi5L, phi6, phi6L, phi7, phi8, phi8L
-    double sigma[4];        // the pseudo-PN coefficients
-    double c[12], l[3];     // the inspiral: sum_k (c_k + l_k log f) s^(k - 5), s = f^(1/3), l for k = 5, 6, 8
+    double tf2[10];      // phi0, phi2, phi3, phi4, phi5L, phi6, phi6L, phi7, phi8, phi8L
+    double sigma[4];     // the pseudo-PN coefficients
+    double c[12], l[3];  // the inspiral: sum_k (c_k + l_k log f) s^(k - 5), s = f^(1/3), l for k = 5, 6, 8
     double f1, f2, f_ring, f_damp;
-    double b[5], cl, alpha0, alpha1;    // the intermediate region: b0..b4, the Lorentzian, the shift to the inspiral
-    double r[4], beta0, beta1;          // the merger-ringdown: c0, c1, c2, c4 and the shift to the intermediate region
+    double b[5], cl, alpha0, alpha1;  // the intermediate region: b0..b4, the Lorentzian, the shift to the inspiral
+    double r[4], beta0, beta1;        // the merger-ringdown: c0, c1, c2, c4 and the shift to the intermediate region
     double inv_eta;
 };
 
@@ -222,7 +243,8 @@ GWSL_HD D2 xas_mrd(const XasPhase& p, double f) {
     return {(p.r[0] + p.beta1) * f + 1.5 * p.r[1] * s * s - p.r[2] * inv - (p.r[3] / 3.0) * i2 * inv
                 + (p.cl / p.f_damp) * atan(x / p.f_damp) + p.beta0,
             p.r[0] + p.beta1 + p.r[1] / s + p.r[2] * i2 + p.r[3] * i2 * i2 + p.cl / den,
-            -p.r[1] / (3.0 * s * f) - 2.0 * p.r[2] * i2 * inv - 4.0 * p.r[3] * i2 * i2 * inv - 2.0 * p.cl * x / (den * den)};
+            -p.r[1] / (3.0 * s * f) - 2.0 * p.r[2] * i2 * inv - 4.0 * p.r[3] * i2 * i2 * inv
+                - 2.0 * p.cl * x / (den * den)};
 }
 
 // IMRPhenomXAS.Phase at Mf = f, with 1 / eta, and its derivatives in Mf
@@ -263,8 +285,8 @@ GWSL_HD void xas_phase_setup(const Wf22& w, const double* F, XasPhase* p) {
         p->sigma[3] = (-5.0 / 6.0) * v[3];
     }
     const double* t = p->tf2;
-    const double c[12] = {t[0], 0.0, t[1], t[2], t[3], 0.0, t[5], t[7], t[8] + p->sigma[0], p->sigma[1], p->sigma[2],
-                          p->sigma[3]};
+    const double c[12] = {t[0],        0.0,         t[1],       t[2], t[3], 0.0, t[5], t[7], t[8] + p->sigma[0],
+                          p->sigma[1], p->sigma[2], p->sigma[3]};
     for (int k = 0; k < 12; ++k) p->c[k] = fits::PHI_N * c[k];
     p->l[0] = fits::PHI_N * t[4];
     p->l[1] = fits::PHI_N * t[6];
@@ -335,9 +357,9 @@ GWSL_HD void xas_phase_setup(const Wf22& w, const double* F, XasPhase* p) {
 // The (2, 2) phase with the values that every other mode needs from it
 struct Common {
     XasPhase p;
-    double t0;          // the linear term of the phase (IMRPhenomX_TimeShift_22)
-    double phi_ref;     // the constant that makes the phase of the (2, 2) mode pi / 4 at f_ref
-    double delta_t;     // -2 pi (500 + psi4tostrain)
+    double t0;       // the linear term of the phase (IMRPhenomX_TimeShift_22)
+    double phi_ref;  // the constant that makes the phase of the (2, 2) mode pi / 4 at f_ref
+    double delta_t;  // -2 pi (500 + psi4tostrain)
 };
 
 GWSL_HD void common_setup(const Wf22& w, const double* F, Common* c) {
@@ -349,10 +371,10 @@ GWSL_HD void common_setup(const Wf22& w, const double* F, Common* c) {
 
 // The amplitude of the (2, 2) mode (IMRPhenomXAS.Amp) without amp_norm and Mf^(-7/6)
 struct XasAmp {
-    double f_in, f_rd_min;                  // the bounds of the regions
-    double pn[5], rho[3];                   // the inspiral: A2..A6 and the pseudo-PN coefficients
-    double delta[5];                        // the intermediate region: Mf^(7/6) / (polynomial)
-    double gamma_r, gamma_d13, gamma_d2;    // the ringdown
+    double f_in, f_rd_min;                // the bounds of the regions
+    double pn[5], rho[3];                 // the inspiral: A2..A6 and the pseudo-PN coefficients
+    double delta[5];                      // the intermediate region: Mf^(7/6) / (polynomial)
+    double gamma_r, gamma_d13, gamma_d2;  // the ringdown
 };
 
 GWSL_HD void xas_amp_setup(const Wf22& w, const double* F, XasAmp* q) {
@@ -361,15 +383,16 @@ GWSL_HD void xas_amp_setup(const Wf22& w, const double* F, XasAmp* q) {
     const double f1 = w.f_meco + 0.25 * (w.f_isco - w.f_meco), s = cbrt(f1), s6 = sqrt(s);
     q->f_in = f1;
     for (int k = 0; k < 5; ++k) q->pn[k] = F[fits::AMP_PN + k];
-    fits::pseudo_pn(cv, q->rho);    // of (Mf / f_in)^(7/3), ^(8/3), ^3
+    fits::pseudo_pn(cv, q->rho);  // of (Mf / f_in)^(7/3), ^(8/3), ^3
     q->rho[0] /= f1 * f1 * s;
     q->rho[1] /= f1 * f1 * s * s;
     q->rho[2] /= f1 * f1 * f1;
     const double g2 = cv[4], g3 = cv[5];
-    q->f_rd_min = g2 <= 1.0 ? fabs(f_rd + fd * g3 * (sqrt(1.0 - g2 * g2) - 1.0) / g2) : fabs(f_rd + fd * (-1.0) * g3 / g2);
+    q->f_rd_min =
+        g2 <= 1.0 ? fabs(f_rd + fd * g3 * (sqrt(1.0 - g2 * g2) - 1.0) / g2) : fabs(f_rd + fd * (-1.0) * g3 / g2);
     const double f4 = q->f_rd_min;
     const double g1 = (cv[6] / (fd * g3)) * (f4 * f4 - 2.0 * f4 * f_rd + f_rd * f_rd + fd * fd * g3 * g3)
-                    * exp(((f4 - f_rd) * g2) / (fd * g3));
+                      * exp(((f4 - f_rd) * g2) / (fd * g3));
     q->gamma_r = g2 / (fd * g3);
     q->gamma_d2 = (g3 * fd) * (g3 * fd);
     q->gamma_d13 = fd * g1 * g3;
@@ -383,7 +406,7 @@ GWSL_HD void xas_amp_setup(const Wf22& w, const double* F, XasAmp* q) {
     }
     d_ins /= f1;
     const double x = f4 - f_rd, den = x * x + q->gamma_d2, rd = exp(-x * q->gamma_r) * q->gamma_d13 / den;
-    const double d_rd = rd * (-q->gamma_r - 2.0 * x / den), t6 = sqrt(cbrt(f4));     // s6, t6: f1^(1/6), f4^(1/6)
+    const double d_rd = rd * (-q->gamma_r - 2.0 * x / den), t6 = sqrt(cbrt(f4));  // s6, t6: f1^(1/6), f4^(1/6)
     const double d1 = ((7.0 / 6.0) * s6 / ins) - ((f1 * s6) * d_ins / (ins * ins));
     const double d4 = ((7.0 / 6.0) * t6 / rd) - ((f4 * t6) * d_rd / (rd * rd));
     fits::xas_amp_delta(f1, f1 + (1.0 / 2.0) * (f4 - f1), f4, d1, d4, (f1 * s6) / ins, 1.0 / cv[3], (f4 * t6) / rd,
@@ -403,7 +426,8 @@ GWSL_HD void mode22_setup(const Wf22& w, const Common& c, const XasAmp& q, Mode2
     m->f_damp = p.f_damp;
     for (int k = 0; k < 12; ++k) m->phase_ins[k] = p.c[k] * ie;
     for (int k = 0; k < 3; ++k) m->phase_ins_log[k] = p.l[k] * ie;
-    const double pi[7] = {p.b[0] + p.alpha1, p.b[1], -p.b[2], -p.b[3] / 2.0, -p.b[4] / 3.0, 2.0 * p.cl / p.f_damp, p.alpha0};
+    const double pi[7] = {p.b[0] + p.alpha1,     p.b[1],  -p.b[2], -p.b[3] / 2.0, -p.b[4] / 3.0,
+                          2.0 * p.cl / p.f_damp, p.alpha0};
     for (int k = 0; k < 7; ++k) m->phase_int[k] = pi[k] * ie;
     const double pr[6] = {p.r[0] + p.beta1, 1.5 * p.r[1], -p.r[2], -(p.r[3] / 3.0), p.cl / p.f_damp, p.beta0};
     for (int k = 0; k < 6; ++k) m->phase_rd[k] = pr[k] * ie;
@@ -418,23 +442,29 @@ GWSL_HD void mode22_setup(const Wf22& w, const Common& c, const XasAmp& q, Mode2
 // ----------------------------------------------------------------------------------------------- the higher modes
 // One higher mode (ripple's xhm_set_waveform_variables). j: 0, 1, 2 for (2, 1), (3, 3), (4, 4); 3 for (3, 2).
 struct Hm {
-    int ell, emm, tag, mode;            // mode: ripple's modeInt, 0..3 for (2, 1), (3, 3), (3, 2), (4, 4)
-    double f_ring, f_damp, f_meco;      // of this mode; f_meco = fMECO m / 2
-    const double* fit;                  // the values of this mode in the record
+    int ell, emm, tag, mode;        // mode: ripple's modeInt, 0..3 for (2, 1), (3, 3), (3, 2), (4, 4)
+    double f_ring, f_damp, f_meco;  // of this mode; f_meco = fMECO m / 2
+    const double* fit;              // the values of this mode in the record
 };
 
 GWSL_HD Hm hm_of(int j, const Wf22& w, const double* F) {
     constexpr int ell[4] = {2, 3, 4, 3}, emm[4] = {1, 3, 4, 2}, mode[4] = {0, 1, 3, 2};
     const double* fit = j < 3 ? F + fits::HM + j * fits::HM_SIZE : F + fits::M32;
     const int ring = j < 3 ? fits::HM_RING : fits::M32_RING;
-    return {ell[j], emm[j], ell[j] * 10 + emm[j], mode[j], fit[ring] / w.mass, fit[ring + 1] / w.mass,
-            w.f_meco * emm[j] / 2.0, fit};
+    return {ell[j],
+            emm[j],
+            ell[j] * 10 + emm[j],
+            mode[j],
+            fit[ring] / w.mass,
+            fit[ring + 1] / w.mass,
+            w.f_meco * emm[j] / 2.0,
+            fit};
 }
 
 // The inspiral amplitude of a higher mode: amp_norm Mf^(-7/6) (pn_gf |PN(Mf)| + sum_j rho_j (Mf / f_in)^((7 + j) / 3))
 struct InsAmp {
-    double pn_gf, rho[3], f_in, s_in;   // s_in: f_in^(1/3)
-    double v_in, dv_in;                 // the amplitude and its slope at f_in
+    double pn_gf, rho[3], f_in, s_in;  // s_in: f_in^(1/3)
+    double v_in, dv_in;                // the amplitude and its slope at f_in
 };
 
 // |PN(f)| and its derivative. pn: 7 complex coefficients of f^(k/3). s: f^(1/3).
@@ -466,14 +496,15 @@ GWSL_HD void ins_amp_setup(const Hm& h, const Wf22& w, const double* pn, const d
     double v[3], c[3], value = 0.0, slope = 0.0;
     for (int i = 0; i < 3; ++i) {
         pn_abs(pn, f[i], s[i], &value, &slope);
-        const double f76 = f[i] * sqrt(s[i]);   // f^(7/6)
+        const double f76 = f[i] * sqrt(s[i]);  // f^(7/6)
         v[i] = (fabs(iv[i]) - a->pn_gf * value * w.amp_norm / f76) * f76 / dominant;
     }
     fits::pseudo_pn(v, c);
     for (int i = 0; i < 3; ++i) a->rho[i] = c[i] * power;
     // the amplitude and its slope at f_in (value and slope are those at f_in after the loop)
     const double vv = a->pn_gf * value + a->rho[0] + a->rho[1] + a->rho[2];
-    const double dvv = a->pn_gf * slope + ((7.0 / 3.0) * a->rho[0] + (8.0 / 3.0) * a->rho[1] + 3.0 * a->rho[2]) / a->f_in;
+    const double dvv =
+        a->pn_gf * slope + ((7.0 / 3.0) * a->rho[0] + (8.0 / 3.0) * a->rho[1] + 3.0 * a->rho[2]) / a->f_in;
     const double fm = w.amp_norm / (a->f_in * sqrt(a->s_in));
     a->v_in = fm * vv;
     a->dv_in = fm * (dvv - (7.0 / 6.0) * vv / a->f_in);
@@ -534,8 +565,9 @@ GWSL_HD void hm_amp_setup(int j, const Wf22& w, const double* F, ModeHM* m) {
         poly[4] = at_im.v * at_im.d1;
         inter_amp_solve(5, f, poly, 1u << 4);
     } else {
-        const double f[8] = {ia.f_in, ia.f_in, ia.f_in + step, ia.f_in + 2.0 * step, ia.f_in + 3.0 * step,
-                             ia.f_in + 4.0 * step, f_im, f_im};
+        const double f[8] = {
+            ia.f_in, ia.f_in, ia.f_in + step, ia.f_in + 2.0 * step, ia.f_in + 3.0 * step, ia.f_in + 4.0 * step,
+            f_im,    f_im};
         poly[0] = vin;
         poly[1] = ia.dv_in;
         for (int i = 0; i < 4; ++i) poly[2 + i] = fabs(it[i]);
@@ -567,12 +599,16 @@ GWSL_HD void hm_phase_setup(int j, const Wf22& w, const double* F, const Common&
     const double eta = w.eta, fr = h.f_ring, fd = h.f_damp, m2 = 0.5 * emm;
     double a[MAX_SYSTEM][MAX_SYSTEM], v[MAX_SYSTEM];
     const double f_in = h.f_meco, f_im = fr - fd, fcut = (1.0 + 0.001 * (0.25 / eta - 1.0)) * m2 * w.f_meco;
-    const double fq[6] = {fcut, (sqrt(3.0) * (fcut - fr) + 2.0 * (fcut + fr)) / 4.0, (3.0 * fcut + fr) / 4.0,
-                          (fcut + fr) / 2.0, (fcut + 3.0 * fr) / 4.0, (fcut + 7.0 * fr) / 8.0};
+    const double fq[6] = {fcut,
+                          (sqrt(3.0) * (fcut - fr) + 2.0 * (fcut + fr)) / 4.0,
+                          (3.0 * fcut + fr) / 4.0,
+                          (fcut + fr) / 2.0,
+                          (fcut + 3.0 * fr) / 4.0,
+                          (fcut + 7.0 * fr) / 8.0};
     double val[6];
     for (int i = 0; i < 6; ++i) val[i] = h.fit[fits::HM_INTER_PHASE + i] + c.delta_t;
     const bool high = w.s_tot >= 0.8;
-    if (h.tag == 21 && high) {      // the first two values follow the slope of the (2, 2) phase
+    if (h.tag == 21 && high) {  // the first two values follow the slope of the (2, 2) phase
         const double i0 = xas_phase(p, (2.0 / emm) * fq[0]).d1, i1 = xas_phase(p, (2.0 / emm) * fq[1]).d1;
         const double i2 = xas_phase(p, (2.0 / emm) * fq[2]).d1;
         val[1] = val[2] + (i1 - i2);
@@ -614,13 +650,14 @@ GWSL_HD void hm_phase_setup(int j, const Wf22& w, const double* F, const Common&
     // the constant that aligns the mode with the (2, 2) mode at f_align
     const double f_align = eta > ETA_EMR ? 0.6 * m2 * w.f_meco : m2 * w.f_meco;
     const double phi22 = p.inv_eta * xas_ins(p, (1.0 / m2) * f_align).v;
-    const double phi_al = m2 * p.inv_eta * xas_ins(p, 2.0 * f_align / emm).v + lambda_pn * f_align + c1_insp * f_align
-                        + c_insp;
+    const double phi_al =
+        m2 * p.inv_eta * xas_ins(p, 2.0 * f_align / emm).v + lambda_pn * f_align + c1_insp * f_align + c_insp;
     double dphi = m2 * phi22 + c.t0 * f_align - 3.0 * PI / 4.0 * (1.0 - m2) - phi_al;
-    if (h.tag == 21) {      // the sign of the PN amplitude at Mf = 0.008
+    if (h.tag == 21) {  // the sign of the PN amplitude at Mf = 0.008
         const double d = w.delta;
-        const double sign = eta * (fits::SIGN21_A * d + fits::SIGN21_B * (w.chi1 - w.chi2 + d * (w.chi1 + w.chi2))
-                                   + fits::SIGN21_C * (306.0 * d - 360.0 * d * eta));
+        const double sign = eta
+                            * (fits::SIGN21_A * d + fits::SIGN21_B * (w.chi1 - w.chi2 + d * (w.chi1 + w.chi2))
+                               + fits::SIGN21_C * (306.0 * d - 360.0 * d * eta));
         if (sign >= 0.0) dphi += PI;
     }
     dphi = mod_2pi(dphi);
@@ -703,20 +740,20 @@ GWSL_HD void ringdown32(const Mode32& m, const Common& c, double f, Complex* z) 
             a2 = m.fall_slope * m.fall_slope * a;
         }
         const double fd = m.f_damp, x = f - m.f_ring, den = fd * fd + x * x, i2 = inv * inv;
-        const D2 phi = {m.s_phi0 + m.s_alpha0 * f - m.s_alpha2 * inv - (1.0 / 3.0) * m.s_alpha4 * i2 * inv
-                            + m.s_alpha_l * atan(x / fd),
-                        m.s_alpha0 + m.s_alpha2 * i2 + m.s_alpha4 * i2 * i2 + m.s_alpha_l * fd / den,
-                        -2.0 * m.s_alpha2 * i2 * inv - 4.0 * m.s_alpha4 * i2 * i2 * inv
-                            - 2.0 * m.s_alpha_l * fd * x / (den * den)};
+        const D2 phi = {
+            m.s_phi0 + m.s_alpha0 * f - m.s_alpha2 * inv - (1.0 / 3.0) * m.s_alpha4 * i2 * inv
+                + m.s_alpha_l * atan(x / fd),
+            m.s_alpha0 + m.s_alpha2 * i2 + m.s_alpha4 * i2 * i2 + m.s_alpha_l * fd / den,
+            -2.0 * m.s_alpha2 * i2 * inv - 4.0 * m.s_alpha4 * i2 * i2 * inv - 2.0 * m.s_alpha_l * fd * x / (den * den)};
         add_part({m.mu32[0], m.mu32[1]}, a, a1, a2, phi, z);
     }
 }
 
 // What the steps of the (3, 2) mode hand to each other
 struct Link32 {
-    double f_in, f_im, v_in, dv_in;     // the bounds of the amplitude; the inspiral amplitude and slope at f_in
-    double z_abs, d_abs;                // the ringdown at f_im: |z| and its slope ...
-    double phi0_rd, dphi0_rd, d2phi0_rd;        // ... arg z and its two derivatives
+    double f_in, f_im, v_in, dv_in;       // the bounds of the amplitude; the inspiral amplitude and slope at f_in
+    double z_abs, d_abs;                  // the ringdown at f_im: |z| and its slope ...
+    double phi0_rd, dphi0_rd, d2phi0_rd;  // ... arg z and its two derivatives
 };
 
 // The values that need only the record: the inspiral amplitude, the amplitude of the spheroidal part, the mixing
@@ -729,7 +766,7 @@ GWSL_HD void m32_first(const Wf22& w, const double* F, Mode32* m, Link32* k) {
     m->amp_norm = w.amp_norm;
     m->f_ring = fr;
     m->f_damp = fd;
-    const double* mu = fit + fits::M32_MU;    // mu322 = -(mu[0] + i mu[1]), mu323 = -(mu[2] + i mu[3]): their conjugates
+    const double* mu = fit + fits::M32_MU;  // mu322 = -(mu[0] + i mu[1]), mu323 = -(mu[2] + i mu[3]): their conjugates
     m->mu22[0] = -mu[0];
     m->mu22[1] = mu[1];
     m->mu32[0] = -mu[2];
@@ -824,8 +861,8 @@ GWSL_HD void m32_ringdown(const Wf22& w, const double* F, const Common& c, const
         const double slope = m->s_alpha0 + alpha2 * it2 + alpha4 * it2 * it2 + alpha_l * fd / (fd * fd + xt * xt);
         const double alpha0 = m->s_alpha0 + (xas_phase(p, ft).d1 + c.t0) + F[fits::M32 + fits::M32_TIME_SHIFT] - slope;
         const double fp = w.f_ring, phi22 = xas_phase(p, fp).v + c.t0 * fp + c.phi_ref;
-        const double phi32 = alpha0 * fp - alpha2 / fp - (1.0 / 3.0) * alpha4 / (fp * fp * fp)
-                           + alpha_l * atan((fp - fr) / fd);
+        const double phi32 =
+            alpha0 * fp - alpha2 / fp - (1.0 / 3.0) * alpha4 / (fp * fp * fp) + alpha_l * atan((fp - fr) / fd);
         m->s_phi0 = phi22 - phi32 + F[fits::M32 + fits::M32_PHASE_SHIFT];
         m->s_alpha0 = alpha0;
     }
@@ -847,8 +884,9 @@ GWSL_HD void m32_amp(const double* F, const Link32& k, Mode32* m) {
     const double* it = F + fits::M32 + fits::M32_INTER_AMP;
     const double f_in = k.f_in, f_im = k.f_im, step = (f_im - f_in) / 5.0;
     const double f[8] = {f_in, f_in, f_in + step, f_in + 2.0 * step, f_in + 3.0 * step, f_in + 4.0 * step, f_im, f_im};
-    double poly[8] = {fabs(k.v_in) < 1e-15 ? 1e-15 : k.v_in, k.dv_in, fabs(it[0]), fabs(it[1]), fabs(it[2]),
-                      fabs(it[3]), fabs(k.z_abs) < 1e-15 ? 1e-15 : k.z_abs, k.d_abs};
+    double poly[8] = {
+        fabs(k.v_in) < 1e-15 ? 1e-15 : k.v_in,   k.dv_in, fabs(it[0]), fabs(it[1]), fabs(it[2]), fabs(it[3]),
+        fabs(k.z_abs) < 1e-15 ? 1e-15 : k.z_abs, k.d_abs};
     inter_amp_solve(8, f, poly, (1u << 1) | (1u << 7));
     for (int i = 0; i < 8; ++i) m->amp_int[i] = poly[i];
 }

@@ -20,35 +20,35 @@
 
 namespace gwsl {
 
-constexpr int MAX_DIMENSIONS = 14;            // 10 for the aligned-spin charts, 14 for a precessing one
+constexpr int MAX_DIMENSIONS = 14;  // 10 for the aligned-spin charts, 14 for a precessing one
 constexpr double PI_D = 3.14159265358979323846;
 
 struct Chart {
-    int tidal;                                   // 1: tidal prior with a fixed sky
-    int precessing;                              // 1: the prior of a precessing waveform (gwsl.prior.PrecessingPrior)
+    int tidal;       // 1: tidal prior with a fixed sky
+    int precessing;  // 1: the prior of a precessing waveform (gwsl.prior.PrecessingPrior)
     int n_dimensions;
     float lo[MAX_DIMENSIONS], width[MAX_DIMENSIONS];
-    float log_volume;                            // of the box
-    float log_constant;                          // the constant terms of the log prior
-    float a_max;                                 // the largest spin magnitude
-    float M_c[2], q_min, d_L[2], t[2];           // the bounds of the prior (t: t_det or, with a fixed sky, t_c)
-    float t_c[2];                                // the bounds of t_c (sampled sky)
+    float log_volume;                   // of the box
+    float log_constant;                 // the constant terms of the log prior
+    float a_max;                        // the largest spin magnitude
+    float M_c[2], q_min, d_L[2], t[2];  // the bounds of the prior (t: t_det or, with a fixed sky, t_c)
+    float t_c[2];                       // the bounds of t_c (sampled sky)
     float lambda_max;
-    float basis[9];                              // the sky basis of the prior (row-major), the zenith along the baseline
-    float gmst;                                  // the sidereal time of the trigger (the prior's sky)
-    float ra, dec;                               // the fixed sky
-    float vertex[3];                             // of the first detector [m]
-    float weights[MAX_DETECTORS];                // the network weights of d_hat
-    int zenith, azimuth, psi, inclination, phi_jl;   // the places of these coordinates (phi_jl: -1 without precession);
-                                                     // the inclination is iota, or cos theta_jn with precession
+    float basis[9];                // the sky basis of the prior (row-major), the zenith along the baseline
+    float gmst;                    // the sidereal time of the trigger (the prior's sky)
+    float ra, dec;                 // the fixed sky
+    float vertex[3];               // of the first detector [m]
+    float weights[MAX_DETECTORS];  // the network weights of d_hat
+    int zenith, azimuth, psi, inclination, phi_jl;  // the places of these coordinates (phi_jl: -1 without precession);
+                                                    // the inclination is iota, or cos theta_jn with precession
 };
 
 // The physical parameters of a cube point (before the linear-free shift), and what the density needs besides
 struct ChartPoint {
-    float p[N_PARAMETERS];                       // the parameters of the likelihood, with t_c before the shift
-    float log_prior;                             // the log prior and log Jacobian, without the bounds of the time
-    float tau;                                   // the time coordinate before the shift
-    bool inside;                                 // inside the prior, apart from the bounds of the time
+    float p[N_PARAMETERS];  // the parameters of the likelihood, with t_c before the shift
+    float log_prior;        // the log prior and log Jacobian, without the bounds of the time
+    float tau;              // the time coordinate before the shift
+    bool inside;            // inside the prior, apart from the bounds of the time
 };
 
 GWSL_HD float log_aligned_spin(float chi, float a_max) {
@@ -108,7 +108,7 @@ GWSL_HD float arrival_t_c(const Chart& c, float tau, const float* n) {
 // The parameters of a cube point that the detectors' responses read (ra, dec, psi, and t_c before the shift), as
 // chart_point computes them
 GWSL_HD void chart_sky(const Chart& c, const float* u, float* p) {
-    const int k = c.n_dimensions - 4;                  // zenith, azimuth (sampled sky), psi, tau
+    const int k = c.n_dimensions - 4;  // zenith, azimuth (sampled sky), psi, tau
     float x[4];
     for (int i = 0; i < 4; i++) x[i] = c.lo[k + i] + c.width[k + i] * u[k + i];
     float n[3] = {0.0f, 0.0f, 0.0f};
@@ -163,14 +163,16 @@ GWSL_HD ChartPoint chart_point(const Chart& c, const Tables& t, const float* u) 
     out.p[T_C] = arrival_t_c(c, tau, n);
 
     bool inside = (lnq < 0.0f) & (d_hat > 0.0f) & (cum > 0.0f) & (cum < 1.0f);
-    inside &= (M_c > c.M_c[0]) & (M_c < c.M_c[1]) & (q > c.q_min) & (q < 1.0f) & (fabsf(chi_1) < a) & (fabsf(chi_2) < a);
+    inside &=
+        (M_c > c.M_c[0]) & (M_c < c.M_c[1]) & (q > c.q_min) & (q < 1.0f) & (fabsf(chi_1) < a) & (fabsf(chi_2) < a);
     inside &= (d_L > c.d_L[0]) & (d_L < c.d_L[1]) & (iota > 0.0f) & (iota < PI) & (psi > 0.0f) & (psi < PI);
-    if (c.tidal) inside &= (lambda_1 > 0.0f) & (lambda_1 < c.lambda_max) & (lambda_2 > 0.0f) & (lambda_2 < c.lambda_max);
+    if (c.tidal)
+        inside &= (lambda_1 > 0.0f) & (lambda_1 < c.lambda_max) & (lambda_2 > 0.0f) & (lambda_2 < c.lambda_max);
     else inside &= (zenith > 0.0f) & (zenith < PI) & (azimuth > 0.0f) & (azimuth < 2.0f * PI);
     out.inside = inside;
 
     float lp = logf(M_c) + 0.4f * log1pf(q) - 1.2f * lnq + log_aligned_spin(chi_1, a) + log_aligned_spin(chi_2, a)
-             + 2.0f * logf(d_L) + logf(sinf(iota)) + c.log_constant;
+               + 2.0f * logf(d_L) + logf(sinf(iota)) + c.log_constant;
     if (!c.tidal) lp += logf(sinf(zenith));
     // the Jacobian of the map from the sampling coordinates
     lp += lnq + logf((1.0f + q) * (hi - lo)) + logf(scale);
@@ -237,7 +239,7 @@ GWSL_HD Chart chart_from(const float* a) {
     return c;
 }
 
-constexpr int CHART_SIZE = 3 + 2 * MAX_DIMENSIONS + 13 + 9 + 3 + 3 + MAX_DETECTORS;   // 62
+constexpr int CHART_SIZE = 3 + 2 * MAX_DIMENSIONS + 13 + 9 + 3 + 3 + MAX_DETECTORS;  // 62
 
 }  // namespace gwsl
 
@@ -257,8 +259,12 @@ GWSL_HD double mirror_point(const Chart& c, const float* u, const double* move, 
     for (int i = 0; i < 3; i++) n[i] = c.basis[3 * i] * k[0] + c.basis[3 * i + 1] * k[1] + c.basis[3 * i + 2] * k[2];
     auto frame = [](const double* v, double* a, double* b) {
         double st = fmax(hypot(v[0], v[1]), 1e-30), cp = v[0] / st, sp = v[1] / st;
-        a[0] = cp * v[2]; a[1] = sp * v[2]; a[2] = -st;
-        b[0] = -sp; b[1] = cp; b[2] = 0.0;
+        a[0] = cp * v[2];
+        a[1] = sp * v[2];
+        a[2] = -st;
+        b[0] = -sp;
+        b[1] = cp;
+        b[2] = 0.0;
     };
     double a[3], b[3];
     frame(n, a, b);
@@ -279,7 +285,9 @@ GWSL_HD double mirror_point(const Chart& c, const float* u, const double* move, 
     if (move[3] < 0.0) {
         psi2 = PI_D * w;
     } else {
-        psi2 = fmod(atan2(-(m[0] * a[0] + m[1] * a[1] + m[2] * a[2]), -(m[0] * b[0] + m[1] * b[1] + m[2] * b[2])) + move[3], PI_D);
+        psi2 = fmod(
+            atan2(-(m[0] * a[0] + m[1] * a[1] + m[2] * a[2]), -(m[0] * b[0] + m[1] * b[1] + m[2] * b[2])) + move[3],
+            PI_D);
         if (psi2 < 0.0) psi2 += PI_D;
     }
     for (int i = 0; i < c.n_dimensions; i++) out[i] = u[i];
@@ -304,10 +312,10 @@ namespace gwsl {
 // The physical parameters of a cube point of the precessing chart, in double precision (before the linear-free shift)
 struct PrecessingChartPoint {
     double M_c, q, a[2], tilt[2], phi_12, phi_jl, theta_jn, d_L, ra, dec, psi;
-    double tau;                                  // the time coordinate before the shift
-    double t_c;                                  // t_c before the shift
-    double log_prior;                            // the log prior and log Jacobian, without the bounds of the time
-    bool inside;                                 // inside the prior, apart from the bounds of the time
+    double tau;        // the time coordinate before the shift
+    double t_c;        // t_c before the shift
+    double log_prior;  // the log prior and log Jacobian, without the bounds of the time
+    bool inside;       // inside the prior, apart from the bounds of the time
 };
 
 // The direction (zenith, azimuth) about the line between the first two detectors in the Earth frame, as Prior.sky
@@ -358,8 +366,7 @@ GWSL_HD PrecessingChartPoint precessing_chart_point(const Chart& c, const Preces
     log_jacobian += log(scale);
 
     const double a_max = c.a_max;
-    bool inside = (lnq < 0.0) & (d_hat > 0.0) & (fabs(cos_t[0]) < 1.0) & (fabs(cos_t[1]) < 1.0)
-                & (fabs(cos_jn) < 1.0);
+    bool inside = (lnq < 0.0) & (d_hat > 0.0) & (fabs(cos_t[0]) < 1.0) & (fabs(cos_t[1]) < 1.0) & (fabs(cos_jn) < 1.0);
     inside &= (M_c > c.M_c[0]) & (M_c < c.M_c[1]) & (out.q > c.q_min) & (out.q < 1.0);
     inside &= (out.a[0] > 0.0) & (out.a[0] < a_max) & (out.a[1] > 0.0) & (out.a[1] < a_max);
     inside &= (out.tilt[0] > 0.0) & (out.tilt[0] < PI_D) & (out.tilt[1] > 0.0) & (out.tilt[1] < PI_D);
@@ -369,7 +376,7 @@ GWSL_HD PrecessingChartPoint precessing_chart_point(const Chart& c, const Preces
     out.inside = inside;
     auto sine = [](double v) { return log(sin(v) / 2.0); };
     out.log_prior = log(M_c) + 0.4 * log1p(out.q) - 1.2 * lnq + sine(out.tilt[0]) + sine(out.tilt[1])
-                  + sine(out.theta_jn) + 2.0 * log(out.d_L) + sine(zenith) + (double)c.log_constant + log_jacobian;
+                    + sine(out.theta_jn) + 2.0 * log(out.d_L) + sine(zenith) + (double)c.log_constant + log_jacobian;
     return out;
 }
 
@@ -382,7 +389,7 @@ GWSL_HD bool precessing_time_inside(const Chart& c, const PrecessingChartPoint& 
 // The inclination and the spins in LAL's frame at f_ref (L along z, the line of sight in the x-z plane), from the
 // spin angles at f_ref, as gwsl.prior.lal_frame_spins: |L| to second post-Newtonian order, and a reference phase of 0
 GWSL_HD void lal_frame_spins(const PrecessingChartPoint& x, double f_ref, double m_1, double m_2, double* iota,
-                            double* chi_1, double* chi_2) {
+                             double* chi_1, double* chi_2) {
     struct V {
         double x, y, z;
     };
@@ -397,7 +404,8 @@ GWSL_HD void lal_frame_spins(const PrecessingChartPoint& x, double f_ref, double
     const double v_0 = cbrt((m_1 + m_2) * 4.925490947641267e-06 * PI_D * f_ref);
     const double eta = m_1 * m_2 / ((m_1 + m_2) * (m_1 + m_2));
     const double L = (m_1 + m_2) * (m_1 + m_2) * eta / v_0 * (1.0 + v_0 * v_0 * (1.5 + eta / 6.0));
-    const V j = {m_1 * m_1 * x.a[0] * s_1.x + m_2 * m_2 * x.a[1] * s_2.x, m_1 * m_1 * x.a[0] * s_1.y + m_2 * m_2 * x.a[1] * s_2.y,
+    const V j = {m_1 * m_1 * x.a[0] * s_1.x + m_2 * m_2 * x.a[1] * s_2.x,
+                 m_1 * m_1 * x.a[0] * s_1.y + m_2 * m_2 * x.a[1] * s_2.y,
                  m_1 * m_1 * x.a[0] * s_1.z + m_2 * m_2 * x.a[1] * s_2.z + L};
     double th_j, ph_j;
     polar(j, &th_j, &ph_j);

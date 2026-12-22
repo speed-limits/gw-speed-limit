@@ -25,15 +25,15 @@
 
 namespace gwsl {
 
-constexpr int N_PAIRS_GRAM = 16;    // the pairs (k, l) of modes with group(l) >= group(k)
+constexpr int N_PAIRS_GRAM = 16;  // the pairs (k, l) of modes with group(l) >= group(k)
 
 // The tables of a fiducial rearranged for the CPU, made once for a call
 struct PrecessingCpuTables {
     int n_pairs_gram;
     int pair_k[N_PAIRS_GRAM], pair_l[N_PAIRS_GRAM], pair_dk[N_PAIRS_GRAM];
-    std::vector<float> a0r, a0i, a1r, a1i;          // (n_detectors, 5, n_bins)
+    std::vector<float> a0r, a0i, a1r, a1i;            // (n_detectors, 5, n_bins)
     std::vector<float> b0r, b0i, b1r, b1i, b2r, b2i;  // (n_detectors, N_PAIRS_GRAM, n_bins)
-    std::vector<float> inv_widths;                  // (n_bins,)
+    std::vector<float> inv_widths;                    // (n_bins,)
 
     explicit PrecessingCpuTables(const PrecessingTables& t) {
         const int D = t.n_detectors, B = t.n_bins;
@@ -76,9 +76,9 @@ struct PrecessingCpuTables {
 
 // The memory of one thread besides PrecessingWorkspace
 struct PrecessingCpuScratch {
-    std::vector<float> uq;          // (5, 4, n_bins) and a row: Re u0, Im u0, Re u1, Im u1 of each mode
-    std::vector<float> harmonics;   // (N_HARMONICS, n_bins): the harmonics of the bins of one detector
-    std::vector<int> selected;      // (n_phase,): the phases with a calibration term
+    std::vector<float> uq;         // (5, 4, n_bins) and a row: Re u0, Im u0, Re u1, Im u1 of each mode
+    std::vector<float> harmonics;  // (N_HARMONICS, n_bins): the harmonics of the bins of one detector
+    std::vector<int> selected;     // (n_phase,): the phases with a calibration term
     explicit PrecessingCpuScratch(const PrecessingTables& t)
         : uq((size_t)(4 * 5 + 1) * t.n_bins), harmonics((size_t)N_HARMONICS * t.n_bins), selected(t.n_phase) {}
 };
@@ -92,8 +92,7 @@ inline void precessing_bins_cpu(const PrecessingTables& t, const PrecessingCpuTa
     const float* __restrict iw = c.inv_widths.data();
     for (int k = 0; k < 5; k++) {
         const float* u = u_all + 2 * (size_t)(d * 5 + k) * E;
-        float *__restrict u0r = uq + (size_t)(4 * k) * B, *__restrict u0i = u0r + B, *__restrict u1r = u0i + B,
-                          *__restrict u1i = u1r + B;
+        float* __restrict u0r = uq + (size_t)(4 * k) * B, * __restrict u0i = u0r + B, * __restrict u1r = u0i + B, * __restrict u1i = u1r + B;
 #pragma GCC ivdep
         for (int b = 0; b < B; b++) {
             const float lr = u[2 * b], li = u[2 * b + 1], hr = u[2 * b + 2], hi = u[2 * b + 3];
@@ -108,11 +107,10 @@ inline void precessing_bins_cpu(const PrecessingTables& t, const PrecessingCpuTa
     // z_k = u0 A0 + u1 A1 (gwsl.relbin: no conjugate)
     for (int k = 0; k < 5; k++) {
         const size_t o = ((size_t)d * 5 + k) * B;
-        const float *__restrict u0r = uq + (size_t)(4 * k) * B, *__restrict u0i = u0r + B, *__restrict u1r = u0i + B,
-                                *__restrict u1i = u1r + B;
+        const float* __restrict u0r = uq + (size_t)(4 * k) * B, * __restrict u0i = u0r + B, * __restrict u1r = u0i + B, * __restrict u1i = u1r + B;
         const float *__restrict ar = c.a0r.data() + o, *__restrict ai = c.a0i.data() + o,
                                 *__restrict cr = c.a1r.data() + o, *__restrict ci = c.a1i.data() + o;
-        float *__restrict hx = h + (size_t)(2 * mode_group(k)) * B, *__restrict hy = hx + B;
+        float* __restrict hx = h + (size_t)(2 * mode_group(k)) * B, * __restrict hy = hx + B;
 #pragma GCC ivdep
         for (int b = 0; b < B; b++) {
             hx[b] += u0r[b] * ar[b] - u0i[b] * ai[b] + u1r[b] * cr[b] - u1i[b] * ci[b];
@@ -123,10 +121,8 @@ inline void precessing_bins_cpu(const PrecessingTables& t, const PrecessingCpuTa
     for (int p = 0; p < c.n_pairs_gram; p++) {
         const int k = c.pair_k[p], l = c.pair_l[p], dk = c.pair_dk[p];
         const size_t o = ((size_t)d * N_PAIRS_GRAM + p) * B;
-        const float *__restrict akr = uq + (size_t)(4 * k) * B, *__restrict aki = akr + B, *__restrict ckr = aki + B,
-                                *__restrict cki = ckr + B;
-        const float *__restrict alr = uq + (size_t)(4 * l) * B, *__restrict ali = alr + B, *__restrict clr = ali + B,
-                                *__restrict cli = clr + B;
+        const float* __restrict akr = uq + (size_t)(4 * k) * B, * __restrict aki = akr + B, * __restrict ckr = aki + B, * __restrict cki = ckr + B;
+        const float* __restrict alr = uq + (size_t)(4 * l) * B, * __restrict ali = alr + B, * __restrict clr = ali + B, * __restrict cli = clr + B;
         const float *__restrict B0r = c.b0r.data() + o, *__restrict B0i = c.b0i.data() + o,
                                 *__restrict B1r = c.b1r.data() + o, *__restrict B1i = c.b1i.data() + o,
                                 *__restrict B2r = c.b2r.data() + o, *__restrict B2i = c.b2i.data() + o;
@@ -141,9 +137,9 @@ inline void precessing_bins_cpu(const PrecessingTables& t, const PrecessingCpuTa
             const float p10x = ckr[b] * alr[b] + cki[b] * ali[b], p10y = ckr[b] * ali[b] - cki[b] * alr[b];
             const float p11x = ckr[b] * clr[b] + cki[b] * cli[b], p11y = ckr[b] * cli[b] - cki[b] * clr[b];
             const float sx = (p00x * B0r[b] - p00y * B0i[b]) + (p01x * B1r[b] - p01y * B1i[b])
-                           + (p10x * B1r[b] - p10y * B1i[b]) + (p11x * B2r[b] - p11y * B2i[b]);
+                             + (p10x * B1r[b] - p10y * B1i[b]) + (p11x * B2r[b] - p11y * B2i[b]);
             const float sy = (p00x * B0i[b] + p00y * B0r[b]) + (p01x * B1i[b] + p01y * B1r[b])
-                           + (p10x * B1i[b] + p10y * B1r[b]) + (p11x * B2i[b] + p11y * B2r[b]);
+                             + (p10x * B1i[b] + p10y * B1r[b]) + (p11x * B2i[b] + p11y * B2r[b]);
             hx[b] += twice * sx;
             hy[b] += twice * sy;
         }
@@ -222,9 +218,10 @@ inline void precessing_sums_cpu(const PrecessingTables& t, const PrecessingCpuSc
 }
 
 // --------------------------------------------------------------------------------------------- step 4: the phases
-// calibration_term at eight phases, a lane each: cm[m], sm[m] = cos and sin of m phi (m = 1..4) in each lane. The
-// same operations as calibration_term, with the sum of the logarithms of the pivots taken as the logarithm of their
-// product.
+// The calibration term of detector d (gwsl.calibration.phase_terms) at eight phases, one per lane.
+// cm[m], sm[m]: cos and sin of m phi (m = 1..4) in each lane.
+// The matrices are packed as lower triangles. A lane is 0 where the expansion is not valid.
+// The log-determinant is the log of the product of the pivots.
 inline Float8 calibration_term8(const PrecessingTables& t, const float* sums, int d, const Float8* cm,
                                 const Float8* sm) {
     const int n = t.n_nodes;
@@ -279,7 +276,7 @@ inline Float8 calibration_term8(const PrecessingTables& t, const float* sums, in
             }
         }
         Float8 quad = splat(0.0f);
-        for (int r = 0; r < n; r++) {       // x = L^-1 g
+        for (int r = 0; r < n; r++) {  // x = L^-1 g
             Float8 v = x[r];
             for (int k = 0; k < r; k++) v = v - L[r * (r + 1) / 2 + k] * x[k];
             x[r] = v / L[r * (r + 1) / 2 + r];
@@ -296,7 +293,7 @@ inline Float8 calibration_term8(const PrecessingTables& t, const float* sums, in
     return select(good & isfinite8(term), term, splat(0.0f));
 }
 
-// ln L on the grid of phases and its log mean (as precessing_phases): the grid in turn, then the calibration terms of
+// ln L on the grid of phases and its log mean: the grid in turn, then the calibration terms of
 // the phases within `prune` of the largest value in groups of eight (the last group filled up with its last phase)
 inline float precessing_phases_cpu(const PrecessingTables& t, const float* sums, float* log_l, int* selected) {
     const int size = precessing_sums_size(t);
@@ -324,7 +321,8 @@ inline float precessing_phases_cpu(const PrecessingTables& t, const float* sums,
                     sm[m].v[lane] = e[2 * (m - 1) + 1];
                 }
             Float8 add = splat(0.0f);
-            for (int d = 0; d < t.n_detectors; d++) add = add + calibration_term8(t, sums + (size_t)d * size, d, cm, sm);
+            for (int d = 0; d < t.n_detectors; d++)
+                add = add + calibration_term8(t, sums + (size_t)d * size, d, cm, sm);
             for (int lane = 0; lane < 8 && i0 + lane < n_selected; lane++) log_l[selected[i0 + lane]] += add.v[lane];
         }
         top = -INFINITY;
@@ -350,7 +348,7 @@ inline float precessing_log_likelihood_cpu(const PrecessingTables& t, const Prec
     return precessing_phases_cpu(t, ws.sums, ws.log_l, s.selected.data());
 }
 
-// The density of a point of the precessing chart (as precessing_log_density)
+// The density of a point of the precessing chart
 inline float precessing_log_density_cpu(const Chart& ch, const PrecessingTables& t, const PrecessingCpuTables& c,
                                         const float* u, const PrecessingWorkspace& ws, PrecessingCpuScratch& s) {
     PrecessingPoint p;

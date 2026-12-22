@@ -7,7 +7,9 @@ from pathlib import Path
 
 import jax
 
-LIBRARIES = {"cpu": "libgwsl_cpu.so", "CUDA": "libgwsl_cuda.so"}
+LIBRARIES = {"cpu": "libgwsl_cpu.so", "CUDA": "libgwsl_cuda.so",
+             "cuda_aligned": "libgwsl_cuda_aligned.so", "cuda_eob": "libgwsl_cuda_eob.so",
+             "cuda_eob_1": "libgwsl_cuda_eob_1.so", "cuda_eob_3": "libgwsl_cuda_eob_3.so"}
 HANDLERS = {"cpu": {"gwsl_likelihood": "gwsl_likelihood_cpu", "gwsl_density": "gwsl_density_cpu",
                     "gwsl_de_stage": "gwsl_de_stage_cpu", "gwsl_latent_stage": "gwsl_latent_stage_cpu",
                     "gwsl_precessing_likelihood": "gwsl_precessing_likelihood_cpu",

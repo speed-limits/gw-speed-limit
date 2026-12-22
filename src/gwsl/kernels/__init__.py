@@ -19,6 +19,9 @@ waveforms and for IMRPhenomXPHM with the angles of the multiple-scale analysis o
 (``likelihood/precessing.h`` and ``waveforms/xphm/``, with ``precessing_binned_likelihood``). Each device has its own
 form of each step (``likelihood/*_cpu.h`` and ``*_gpu.cuh``); see docs/rung12.md.
 
+SEOBNRv5PHM uses the GPU only. ``EOB`` calls the CUDA sampler with the full or binned likelihood
+(``likelihood/seobnr_gpu.cuh`` and ``waveforms/seobnr/``).
+
 The kernels are built into shared libraries next to this file by ``pip install .`` (CMakeLists.txt), or into a
 folder of their own by ``scripts/build_kernels.sh``; ``available`` tells whether the library of a platform is there.
 The modules here find and register them (``library``), and build the aligned-spin (``aligned``) and precessing
@@ -37,13 +40,15 @@ from .precessing import (
     SPINTAYLOR_TOLERANCE,
     CompiledPrecessingLikelihood,
     precessing_binned_likelihood,
-    spintaylor_pieces,
-    spintaylor_pieces_many,
+    spintaylor_waveform_modes,
+    spintaylor_waveform_modes_batch,
 )
 from .sampling import CHART_SIZE, MAX_DIMENSIONS, chart_array, de_nested_sampling, density, latent_nested_sampling
+from .seobnr import EOB
 
-__all__ = ["ANGLES", "CHART_SIZE", "EXACT_KEYS", "EXACT_NODES", "EXACT_PRUNE", "HANDLERS", "LIBRARIES",
+__all__ = ["ANGLES", "CHART_SIZE", "EOB", "EXACT_KEYS", "EXACT_NODES", "EXACT_PRUNE", "HANDLERS", "LIBRARIES",
            "MAX_DIMENSIONS", "PARAMETERS", "PRECESSING_PARAMETERS", "PRECESSING_TARGET", "PRUNE", "SPINTAYLOR_END", "SPINTAYLOR_TOLERANCE", "TARGET", "WAVEFORMS",
            "CompiledLikelihood", "CompiledPrecessingLikelihood", "available", "binned_likelihood", "chart_array", "de_nested_sampling",
            "density", "exact_likelihood", "exact_precessing_likelihood", "latent_nested_sampling", "library",
-           "precessing_binned_likelihood", "register", "spintaylor_pieces", "spintaylor_pieces_many"]
+           "precessing_binned_likelihood", "register", "spintaylor_waveform_modes",
+           "spintaylor_waveform_modes_batch"]

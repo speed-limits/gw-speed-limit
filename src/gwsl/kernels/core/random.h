@@ -35,13 +35,15 @@ struct Random {
     GWSL_HD uint32_t bits() { return low_bias(key ^ low_bias(counter++ * 0x9E3779B9u + 0x7F4A7C15u)); }
     GWSL_HD float uniform() { return (float)(bits() >> 8) * (1.0f / 16777216.0f); }                 // [0, 1)
     GWSL_HD float uniform_positive() { return (float)((bits() >> 8) + 1) * (1.0f / 16777216.0f); }  // (0, 1]
-    GWSL_HD int below(int n) { return (int)(((uint64_t)bits() * (uint32_t)n) >> 32); }               // [0, n)
+    GWSL_HD int below(int n) { return (int)(((uint64_t)bits() * (uint32_t)n) >> 32); }              // [0, n)
 };
 
 // A uniform number in (0, 1) from a key of four integers and an index
 GWSL_HD double u01(uint64_t seed, uint64_t a, uint64_t b, uint64_t c, uint64_t i) {
-    const uint64_t h = split_mix(seed ^ split_mix(a * 0x100000001B3ull
-                                                   ^ split_mix(b * 0x9E3779B97F4A7C15ull ^ split_mix(c * 0xD6E8FEB86659FD93ull + i))));
+    const uint64_t h =
+        split_mix(seed
+                  ^ split_mix(a * 0x100000001B3ull
+                              ^ split_mix(b * 0x9E3779B97F4A7C15ull ^ split_mix(c * 0xD6E8FEB86659FD93ull + i))));
     return ((double)(h >> 11) + 0.5) * 0x1.0p-53;
 }
 

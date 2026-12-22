@@ -12,20 +12,17 @@ from .library import available, library
 from .precessing import SPINTAYLOR_END, SPINTAYLOR_TOLERANCE
 
 
-def exact_likelihood(fd, detectors, trigger_time, f_ref, calibration, waveform="IMRPhenomD"):
-    """The likelihood of ``gwsl.likelihood.calibrated_likelihood`` (with the same arguments) on the CPU in double
-    precision (``exact.h``), for the refits of the fiducial: a function of a dict of arrays of the parameters of the
-    candidates that returns their log likelihoods (a NumPy array). None where the kernel has not been built or the
-    calibration splines do not have the number of nodes of the kernel."""
-    from ripplegw.waveforms.cbc.IMRPhenomD.IMRPhenomD_QNMdata import QNMData_fdamp, QNMData_fRD
+def _pointer(a):
+    return a.ctypes.data_as(ctypes.c_void_p)       # keeps the array alive
 
+
+def _tables(fd, detectors, trigger_time, f_ref, calibration):
+    """The arguments that the two exact likelihoods share, as the entry points of ``exact.h`` take them: the
+    frequencies, the calibrated data and its weights, the spline basis, the geometry of the detectors and the prior
+    variances, then df, f_ref, the trigger time in the data, the sidereal time and the bound of the calibration."""
     from ..calibration import calibrated, spline_basis, variances
     from ..detectors import detector, sidereal_time
 
-    if waveform not in WAVEFORMS or not available("cpu"):
-        return None
-    if any(len(calibration[d]["f"]) != EXACT_NODES for d in detectors):
-        return None
     fd = calibrated(fd, calibration)
     f = np.ascontiguousarray(fd.f, float)
     weight = np.stack([4 * fd.df / np.asarray(fd.psd[d], float) for d in detectors])
@@ -35,24 +32,35 @@ def exact_likelihood(fd, detectors, trigger_time, f_ref, calibration, waveform="
     geometry = np.ascontiguousarray(np.stack([np.concatenate([detector(d).tensor.ravel(), detector(d).vertex])
                                               for d in detectors]), float)
     sigma2 = np.ascontiguousarray(variances(calibration, detectors), float)
+    return (ctypes.c_int(len(f)), ctypes.c_int(len(detectors)), ctypes.c_int(EXACT_NODES), _pointer(f),
+            _pointer(data), _pointer(weight), _pointer(basis), _pointer(geometry), _pointer(sigma2),
+            ctypes.c_double(fd.df), ctypes.c_double(f_ref), ctypes.c_double(trigger_time - fd.t_start),
+            ctypes.c_double(sidereal_time(trigger_time)), ctypes.c_double(CALIBRATION_SHIFT_MAX))
+
+
+def exact_likelihood(fd, detectors, trigger_time, f_ref, calibration, waveform="IMRPhenomD"):
+    """The likelihood of ``gwsl.likelihood.calibrated_likelihood`` (with the same arguments) on the CPU in double
+    precision (``exact.h``), for the refits of the fiducial: a function of a dict of arrays of the parameters of the
+    candidates that returns their log likelihoods (a NumPy array). None where the kernel has not been built or the
+    calibration splines do not have the number of nodes of the kernel."""
+    from ripplegw.waveforms.cbc.IMRPhenomD.IMRPhenomD_QNMdata import QNMData_fdamp, QNMData_fRD
+
+    if waveform not in WAVEFORMS or not available("cpu"):
+        return None
+    if any(len(calibration[d]["f"]) != EXACT_NODES for d in detectors):
+        return None
     qnm = [np.ascontiguousarray(q, np.float32) for q in (QNMData_fRD, QNMData_fdamp)]
     keys = EXACT_KEYS[waveform]
-    lib = ctypes.cdll.LoadLibrary(str(library("cpu")))
-    entry = lib.gwsl_exact_log_likelihood
+    entry = ctypes.cdll.LoadLibrary(str(library("cpu"))).gwsl_exact_log_likelihood
     entry.restype = ctypes.c_int
-    pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
-    fixed = (ctypes.c_int(len(f)), ctypes.c_int(len(detectors)), ctypes.c_int(EXACT_NODES), pointer(f),
-             pointer(data), pointer(weight), pointer(basis), pointer(geometry), pointer(sigma2),
-             ctypes.c_double(fd.df), ctypes.c_double(f_ref), ctypes.c_double(trigger_time - fd.t_start),
-             ctypes.c_double(sidereal_time(trigger_time)), ctypes.c_double(CALIBRATION_SHIFT_MAX),
-             pointer(qnm[0]), pointer(qnm[1]), ctypes.c_int(len(qnm[0])),
-             ctypes.c_int(waveform == "IMRPhenomD_NRTidalv2"))
+    fixed = (*_tables(fd, detectors, trigger_time, f_ref, calibration), _pointer(qnm[0]), _pointer(qnm[1]),
+             ctypes.c_int(len(qnm[0])), ctypes.c_int(waveform == "IMRPhenomD_NRTidalv2"))
 
     def log_likelihood(p):
         candidates = np.ascontiguousarray(np.stack([np.asarray(p[k], float) for k in keys], axis=-1))
         out = np.empty(len(candidates))
-        status = entry(*fixed, ctypes.c_int(len(candidates)), ctypes.c_int(len(keys)), pointer(candidates),
-                       pointer(out))
+        status = entry(*fixed, ctypes.c_int(len(candidates)), ctypes.c_int(len(keys)), _pointer(candidates),
+                       _pointer(out))
         if status != 0:
             raise RuntimeError("the exact likelihood kernel failed")
         return out
@@ -88,32 +96,18 @@ def exact_precessing_likelihood(fd, detectors, trigger_time, f_ref, calibration,
     phases within ``prune`` of the largest ln L. A function of a dict of arrays of the
     parameters of ``gwsl.likelihood.precessing_likelihood`` that returns their log likelihoods (a NumPy array); None
     where the kernel has not been built or the calibration splines do not have the number of nodes of the kernel."""
-    from ..calibration import calibrated, spline_basis, variances
-    from ..detectors import detector, sidereal_time
     from ..likelihood import N_PHASE
+
+    if waveform == "SEOBNRv5PHM":  # This CPU kernel would use the SpinTaylor angles.
+        return None
     if not available("cpu") or any(len(calibration[d]["f"]) != EXACT_NODES for d in detectors):
         return None
     f_lo, f_top = float(fd.f[0] if f_min is None else f_min), float(fd.f[-1])     # f_min: where the waveform starts
-    fd = calibrated(fd, calibration)
-    f = np.ascontiguousarray(fd.f, float)
-    weight = np.stack([4 * fd.df / np.asarray(fd.psd[d], float) for d in detectors])
-    data = np.stack([np.conj(np.asarray(fd.data[d])) * w for d, w in zip(detectors, weight, strict=True)])
-    data = np.ascontiguousarray(np.stack([data.real, data.imag], axis=-1))
-    basis = np.ascontiguousarray(np.stack([spline_basis(fd.f, calibration[d]["f"]) for d in detectors]), float)
-    geometry = np.ascontiguousarray(np.stack([np.concatenate([detector(d).tensor.ravel(), detector(d).vertex])
-                                              for d in detectors]), float)
-    sigma2 = np.ascontiguousarray(variances(calibration, detectors), float)
     settings = np.asarray([f_lo, fd.df, f_top, SPINTAYLOR_TOLERANCE, SPINTAYLOR_END[spintaylor_end]], float)
-    lib = ctypes.cdll.LoadLibrary(str(library("cpu")))
-    entry = lib.gwsl_exact_precessing_log_likelihood
+    entry = ctypes.cdll.LoadLibrary(str(library("cpu"))).gwsl_exact_precessing_log_likelihood
     entry.restype = ctypes.c_int
-    pointer = lambda a: a.ctypes.data_as(ctypes.c_void_p)
-    fixed = (ctypes.c_int(len(f)), ctypes.c_int(len(detectors)), ctypes.c_int(EXACT_NODES), pointer(f), pointer(data),
-             pointer(weight), pointer(basis), pointer(geometry), pointer(sigma2), ctypes.c_double(fd.df),
-             ctypes.c_double(f_ref), ctypes.c_double(trigger_time - fd.t_start),
-             ctypes.c_double(sidereal_time(trigger_time)), ctypes.c_double(CALIBRATION_SHIFT_MAX),
-             ctypes.c_int(waveform != "IMRPhenomXPHM"), pointer(settings), ctypes.c_int(N_PHASE),
-             ctypes.c_double(prune))
+    fixed = (*_tables(fd, detectors, trigger_time, f_ref, calibration), ctypes.c_int(waveform != "IMRPhenomXPHM"),
+             _pointer(settings), ctypes.c_int(N_PHASE), ctypes.c_double(prune))
 
     def log_likelihood(p):
         keys = ("M_c", "q", "a_1", "a_2", "tilt_1", "tilt_2", "phi_12", "phi_jl", "theta_jn")
@@ -121,7 +115,7 @@ def exact_precessing_likelihood(fd, detectors, trigger_time, f_ref, calibration,
         extrinsic = np.stack([np.asarray(p[k], float) for k in ("d_L", "ra", "dec", "psi", "t_c")], axis=1)
         candidates = np.ascontiguousarray(np.concatenate([frame, extrinsic], axis=1))
         out = np.empty(len(candidates))
-        if entry(*fixed, ctypes.c_int(len(candidates)), pointer(candidates), pointer(out)) != 0:
+        if entry(*fixed, ctypes.c_int(len(candidates)), _pointer(candidates), _pointer(out)) != 0:
             raise RuntimeError("the exact likelihood kernel failed")
         return out
 
